@@ -444,6 +444,9 @@ function renderBattleHandStrip() {
         renderBattleCardInspector();
       }
     });
+    const cardMaster = resolveCard(cardInst);
+    const rarityClass = getRarityCssClass(cardMaster?.rarity);
+    cardEl.classList.add(rarityClass);
 
     cardEl.style.setProperty("--card-angle", `${angleDeg}deg`);
     cardEl.style.setProperty("--card-drop", `${dropPx}px`);
@@ -488,6 +491,8 @@ function renderBattleCardInspector() {
   }
 
   overlay.classList.remove("hidden");
+  const rarityClass = getRarityCssClass(card.rarity);
+  inspector.className = `card-inspector-popup ${rarityClass}`;
 
   const selectedAlly = bs.allies.find(a => a.allyId === runState.selectedBattleAllyId);
   const consumeMap = getPlannedConsumeMap();
@@ -732,4 +737,20 @@ export function handleExecuteTurn({ onWaveVictory, onBattleFailed }) {
       if (onBattleFailed) onBattleFailed();
     }, 850);
   }
+}
+function getRarityCssClass(rarity) {
+  const map = {
+    n: "rarity-n",
+    common: "rarity-n",
+    r: "rarity-r",
+    uncommon: "rarity-r",
+    sr: "rarity-sr",
+    rare: "rarity-sr",
+    ssr: "rarity-ssr",
+    epic: "rarity-ssr",
+    ur: "rarity-ur",
+    legendary: "rarity-ur"
+  };
+  const key = String(rarity || "n").toLowerCase();
+  return map[key] || "rarity-n";
 }
