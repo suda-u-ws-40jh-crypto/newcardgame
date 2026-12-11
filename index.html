@@ -101,7 +101,7 @@
     </main>
 
     <!-- ==========================================
-         画面2：バトル画面（3ターン制限・プロット制）
+         画面2：バトル画面（横サイドバー＋中央下の手札＆詳細チェックボックス）
          ========================================== -->
     <main id="screen-battle" class="screen">
       <!-- バトル上部ステータスバー -->
@@ -112,48 +112,85 @@
           <span id="battle-wave-info" class="wave-label">WAVE 1 / 3</span>
         </div>
         <div class="turn-indicator">
-          残りターン制限: <span id="battle-turn-count" class="turn-number">1 / 3</span> ターン
+          経過ターン: <span id="battle-turn-count" class="turn-number">1 / 3</span>
         </div>
-        <div id="endless-limit-box" class="limit-badge hidden">
-          このバトルの消費カード上限: <span id="battle-consume-used">0</span> / <span id="battle-consume-max">3</span> 枚
+        <div id="endless-limit-box" class="limit-badge">
+          消費カード選択: <span id="battle-consume-used">0</span> / <span id="battle-consume-max">3</span> 枚
         </div>
+        <button id="btn-execute-turn" class="btn btn-primary btn-large">ターン実行（速度順に行動）</button>
       </div>
 
-      <!-- 戦場フィールド（上：敵 / 下：味方） -->
-      <div class="battle-arena">
-        <div class="field-section">
-          <div class="field-label">ENEMY</div>
-          <div id="enemy-field" class="combatant-row">
-            <!-- 敵ユニットカードを描画 -->
+      <!-- メイン2カラム（横側：キャラ一覧＆詳細 / 中央：戦場＆下部の手札カード） -->
+      <div class="battle-workspace">
+        <!-- 横側サイドパネル -->
+        <aside class="panel battle-sidebar">
+          <div class="sidebar-top-controls">
+            <button id="btn-toggle-party-list" class="btn btn-primary sidebar-main-btn">
+              キャラクター一覧 ▼
+            </button>
+            <button id="btn-toggle-battle-log" class="btn btn-secondary sidebar-sub-btn">
+              ログ
+            </button>
           </div>
+
+          <!-- キャラクターボタンを押すと開くパーティー一覧 -->
+          <div id="battle-party-drawer" class="party-drawer">
+            <!-- system.js でパーティーメンバーのボタンを描画 -->
+          </div>
+
+          <!-- 選択中キャラクターの細かい情報（装備・ステータス・技選択・消費予定カード） -->
+          <div id="battle-char-detail-panel" class="char-detail-panel">
+            <!-- system.js で描画 -->
+          </div>
+
+          <!-- バトルログ（ログボタン押下時に切替表示） -->
+          <div id="battle-log-drawer" class="log-drawer hidden">
+            <h3>バトルログ</h3>
+            <div id="battle-log" class="log-box battle-log-tall"></div>
+          </div>
+        </aside>
+
+        <!-- 中央メインエリア -->
+        <div class="battle-center">
+          <!-- 戦場フィールド（上：敵 / 中：味方） -->
+          <div class="battle-arena">
+            <div class="field-section">
+              <div class="field-label">ENEMY（強さ約2倍）</div>
+              <div id="enemy-field" class="combatant-row"></div>
+            </div>
+
+            <div class="field-section">
+              <div class="field-label">ALLY PARTY（クリックで左の詳細キャラを切替できます）</div>
+              <div id="ally-field" class="combatant-row"></div>
+            </div>
+          </div>
+
+          <!-- 中央下：手札カードずらーっと一覧＆詳細・消費チェックボックス -->
+          <section class="panel battle-hand-dock">
+            <div class="hand-dock-header">
+              <div>
+                <h3>手札カード一覧（クリックで詳細表示＆消費チェック）</h3>
+                <p class="sub-text" style="margin:0;">
+                  適用先の選択中キャラ: <strong id="hand-target-ally-name" class="highlight">未選択</strong>
+                  ／ 消費チェックを入れたカードはターン実行時に発動・消費されます
+                </p>
+              </div>
+              <div id="hand-count-badge" class="badge">手札: 0 枚</div>
+            </div>
+
+            <div class="hand-dock-body">
+              <!-- 手札カードがずらーっと並ぶエリア -->
+              <div id="battle-hand-cards" class="hand-strip">
+                <!-- system.js で描画 -->
+              </div>
+
+              <!-- 選んだカードの詳しい効果＆消費チェックボックス -->
+              <div id="battle-card-inspector" class="card-inspector">
+                <p class="sub-text">手札のカードをクリックすると、ここに詳しい効果と「消費する」チェックボックスが表示されます。</p>
+              </div>
+            </div>
+          </section>
         </div>
-
-        <div class="field-section">
-          <div class="field-label">PARTY</div>
-          <div id="ally-field" class="combatant-row">
-            <!-- 味方ユニットカード（現在の倍率・マイナス乗算の符号状態も表示）を描画 -->
-          </div>
-        </div>
-      </div>
-
-      <!-- 下部：コマンド選択＆バトルログ -->
-      <div class="battle-bottom">
-        <section class="panel command-panel">
-          <div class="command-header">
-            <h3>行動プロット（全キャラの技・カードを選択して実行）</h3>
-            <button id="btn-execute-turn" class="btn btn-primary btn-large">ターン実行（速度順に行動）</button>
-          </div>
-          <div id="command-selectors" class="command-grid">
-            <!-- キャラごとの「4つの技選択」＆「手札カード使用選択」を描画 -->
-          </div>
-        </section>
-
-        <section class="panel log-panel">
-          <h3>バトルログ</h3>
-          <div id="battle-log" class="log-box">
-            <!-- 速度順の行動・属性ボーナス・マイナス乗算反転の計算ログを表示 -->
-          </div>
-        </section>
       </div>
     </main>
 
