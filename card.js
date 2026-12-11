@@ -368,6 +368,9 @@ export function createCardElement(cardOrInstance, options = {}) {
   if (!card) return document.createElement("div");
 
   const el = document.createElement("div");
+  // card.js の createCardElement 内に追加（変数名は el / cardEl など既存の要素変数に合わせてください）
+  const rarityKey = String(card.rarity || "N").toLowerCase();
+  el.classList.add(`rarity-${rarityKey}`);
   el.className = `game-card rarity-${card.rarity}`;
   if (options.selected) el.classList.add("selected");
 
@@ -393,9 +396,3 @@ export function createCardElement(cardOrInstance, options = {}) {
   if (typeof options.onClick === "function") {
     el.addEventListener("click", () => options.onClick(cardOrInstance, card));
   }
-  // card.js の createCardElement 内に追加（変数名は el / cardEl など既存の要素変数に合わせてください）
-const rarityKey = String(card.rarity || "N").toLowerCase();
-el.classList.add(`rarity-${rarityKey}`);
-
-  return el;
-}
