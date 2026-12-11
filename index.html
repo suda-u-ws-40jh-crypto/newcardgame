@@ -148,12 +148,16 @@
           <section class="panel battle-hand-dock">
             <div class="hand-dock-header">
               <div>
-                <h3>手札カード（クリックで中央に詳細＆消費チェックを表示／1キャラ毎ターン3枚まで）</h3>
+                <h3>手札カード（クリック または ← → キーで選択・Enterで詳細／1キャラ毎ターン3枚まで）</h3>
                 <p class="sub-text" style="margin:0;">
                   適用先の選択中キャラ: <strong id="hand-target-ally-name" class="highlight">未選択</strong>
+                  ／ ⌨ <strong>← →</strong>: カード移動 <strong>Enter</strong>: 詳細・消費切替 <strong>Esc</strong>: 閉じる
                 </p>
               </div>
-              <div id="hand-count-badge" class="badge">手札: 0 枚</div>
+              <div style="display:flex; align-items:center; gap:8px;">
+                <button id="btn-open-focused-card" class="btn btn-small btn-primary">選択中カードの詳細</button>
+                <div id="hand-count-badge" class="badge">手札: 0 枚</div>
+              </div>
             </div>
 
             <div class="hand-arc-stage">
