@@ -101,7 +101,7 @@
     </main>
 
     <!-- ==========================================
-         画面2：バトル画面（横サイドバー＋円弧手札＋中央オーバーレイ詳細）
+         画面2：バトル画面（左サイドバー＋中央戦場＆円弧手札＋中央オーバーレイ詳細）
          ========================================== -->
     <main id="screen-battle" class="screen">
       <!-- バトル上部ステータスバー -->
@@ -120,9 +120,9 @@
         <button id="btn-execute-turn" class="btn btn-primary btn-large">ターン実行（速度順に行動）</button>
       </div>
 
-      <!-- メイン2カラム（横側：キャラ一覧＆詳細 / 中央：戦場＆下部の円弧手札） -->
+      <!-- メイン2カラム（左：キャラ一覧＆詳細 / 右：戦場＆下部の円弧手札） -->
       <div class="battle-workspace">
-        <!-- 横側サイドパネル -->
+        <!-- 左サイドパネル -->
         <aside class="panel battle-sidebar">
           <div class="sidebar-top-controls">
             <button id="btn-toggle-party-list" class="btn btn-primary sidebar-main-btn">
@@ -142,7 +142,7 @@
           </div>
         </aside>
 
-        <!-- 中央メインエリア（ここに上からカード詳細オーバーレイがかぶさる） -->
+        <!-- 中央メインエリア（戦場＋中央下の円弧手札＋上からかぶさる詳細オーバーレイ） -->
         <div class="battle-center">
           <!-- 戦場フィールド -->
           <div class="battle-arena">
@@ -157,7 +157,7 @@
             </div>
           </div>
 
-          <!-- 中央下：大きな円の一部が画面に隠れたような円弧状（扇形）の手札エリア -->
+          <!-- 中央下：少し高めに配置された円弧（扇形）の手札エリア -->
           <section class="panel battle-hand-dock">
             <div class="hand-dock-header">
               <div>
@@ -169,7 +169,7 @@
               <div id="hand-count-badge" class="badge">手札: 0 枚</div>
             </div>
 
-            <!-- 円弧状に並ぶ手札ステージ -->
+            <!-- 中央揃え・少し高めの円弧ステージ -->
             <div class="hand-arc-stage">
               <div id="battle-hand-cards" class="hand-arc-fan"></div>
             </div>
