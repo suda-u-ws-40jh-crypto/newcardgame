@@ -1,5 +1,5 @@
 // ==========================================
-// ui_battle.js : バトル画面UI（左サイドバー・中央下手札・詳細＆消費チェックボックス）
+// ui_battle.js : バトル画面UI（左サイドバー・円弧手札・中央オーバーレイ詳細＆消費チェック）
 // ==========================================
 
 import {
@@ -24,10 +24,22 @@ import {
   getShortAllyName
 } from "./state.js";
 
+let isOverlayBackgroundBound = false;
+
 export function renderBattleScreen() {
   const { runState } = appState;
   const bs = runState?.battleState;
   if (!bs) return;
+
+  if (!isOverlayBackgroundBound) {
+    const overlay = document.getElementById("battle-card-overlay");
+    overlay?.addEventListener("click", e => {
+      if (e.target === overlay) {
+        closeCardInspectorOverlay();
+      }
+    });
+    isOverlayBackgroundBound = true;
+  }
 
   if (!runState.selectedBattleAllyId && bs.allies.length > 0) {
     const firstAlive = bs.allies.find(a => a.currentHp > 0) || bs.allies[0];
@@ -66,6 +78,13 @@ export function renderBattleScreen() {
   renderBattleLogBox();
 }
 
+function closeCardInspectorOverlay() {
+  if (!appState.runState) return;
+  appState.runState.inspectedHandCardUid = null;
+  renderBattleHandStrip();
+  renderBattleCardInspector();
+}
+
 /**
  * 左サイドバー（キャラクター一覧ボタン＋選択キャラの詳細・装備・4つの技）
  */
@@ -98,7 +117,6 @@ export function renderBattleSidebar() {
   detailPanel.classList.remove("hidden");
   partyDrawer.classList.toggle("hidden", !runState.isPartyDrawerOpen);
 
-  // 1. パーティーメンバー一覧ボタン
   partyDrawer.innerHTML = "";
   for (const ally of bs.allies) {
     const isSelected = ally.allyId === runState.selectedBattleAllyId;
@@ -127,7 +145,6 @@ export function renderBattleSidebar() {
     partyDrawer.appendChild(btn);
   }
 
-  // 2. 選択中キャラクターの詳細情報
   const selectedAlly = bs.allies.find(a => a.allyId === runState.selectedBattleAllyId);
   if (!selectedAlly) {
     detailPanel.innerHTML = `<p class="sub-text">キャラクターを選択してください。</p>`;
@@ -367,7 +384,7 @@ function renderBattleArenaFields() {
 }
 
 /**
- * 中央下：ずらーっと並ぶ手札カード一覧
+ * 中央下：大きな円の一部が画面に隠れたような円弧（扇形）レイアウトで手札を描画
  */
 function renderBattleHandStrip() {
   const { saveData, runState } = appState;
@@ -383,22 +400,42 @@ function renderBattleHandStrip() {
 
   document.getElementById("hand-count-badge").textContent = `手札: ${handCards.length} 枚`;
 
-  const strip = document.getElementById("battle-hand-cards");
-  strip.innerHTML = "";
+  const fanContainer = document.getElementById("battle-hand-cards");
+  fanContainer.innerHTML = "";
 
   if (handCards.length === 0) {
-    strip.innerHTML = `<p class="sub-text" style="margin:auto;">消費できる手札カードがありません（装備していない所持カードがここに並びます）。</p>`;
+    fanContainer.innerHTML = `<p class="sub-text" style="margin:auto; padding-bottom:90px;">消費できる手札カードがありません（装備していない所持カードがここに並びます）。</p>`;
     return;
   }
 
   const consumeMap = getPlannedConsumeMap();
+  const total = handCards.length;
+  const centerIdx = (total - 1) / 2;
 
-  for (const cardInst of handCards) {
+  // 枚数が多いほど自然に重なり幅を詰めて1つの円弧に収める
+  const overlapPx =
+    total <= 4
+      ? -12
+      : total <= 7
+      ? -34
+      : total <= 11
+      ? -58
+      : -Math.min(108, 58 + (total - 11) * 5);
+
+  // 枚数に応じた弧の広がり係数（少ないときは緩やか、増えるとしっかりした円弧）
+  const spreadFactor = Math.min(1, (total - 1) / 5);
+
+  handCards.forEach((cardInst, index) => {
     const assignedAllyId = consumeMap.get(cardInst.uid) || null;
     const assignedAlly = assignedAllyId
       ? bs.allies.find(a => a.allyId === assignedAllyId)
       : null;
     const isInspected = runState.inspectedHandCardUid === cardInst.uid;
+
+    // -1（左端）〜 0（中央）〜 +1（右端）へ正規化して円弧の傾き＆沈み込みを算出
+    const norm = total > 1 ? (index - centerIdx) / centerIdx : 0;
+    const angleDeg = Math.round(norm * 26 * spreadFactor * 10) / 10;
+    const dropPx = Math.round(norm * norm * 62 * spreadFactor);
 
     const cardEl = createCardElement(cardInst, {
       onClick: () => {
@@ -408,36 +445,36 @@ function renderBattleHandStrip() {
       }
     });
 
+    cardEl.style.setProperty("--card-angle", `${angleDeg}deg`);
+    cardEl.style.setProperty("--card-drop", `${dropPx}px`);
+    cardEl.style.setProperty("--card-overlap", `${overlapPx}px`);
+    cardEl.style.setProperty("--card-z", `${index + 1}`);
+
     if (isInspected) cardEl.classList.add("inspected");
     if (assignedAlly) {
       cardEl.classList.add("consume-checked");
       const tag = document.createElement("div");
       tag.className = "consume-tag";
-      tag.textContent = `✓ 消費予定 (${getShortAllyName(assignedAlly.name)})`;
+      tag.textContent = `✓ ${getShortAllyName(assignedAlly.name)}`;
       cardEl.appendChild(tag);
     }
 
-    strip.appendChild(cardEl);
-  }
+    fanContainer.appendChild(cardEl);
+  });
 }
 
 /**
- * 手札クリック時の詳細効果表示＆消費するチェックボックス
+ * 真ん中の画面に上からかぶさるカード詳細オーバーレイ＆消費チェックボックス
  */
 function renderBattleCardInspector() {
   const { saveData, runState } = appState;
+  const overlay = document.getElementById("battle-card-overlay");
   const inspector = document.getElementById("battle-card-inspector");
   const bs = runState.battleState;
 
   if (!runState.inspectedHandCardUid) {
-    inspector.innerHTML = `
-      <div>
-        <h4>カード詳細 ＆ 消費設定</h4>
-        <p class="sub-text" style="margin-top:8px;">
-          左に並んでいる手札カードをクリックすると、ここに<strong>詳しい効果説明</strong>と<strong>「このカードを消費する」チェックボックス</strong>が表示されます。
-        </p>
-      </div>
-    `;
+    overlay.classList.add("hidden");
+    inspector.innerHTML = "";
     return;
   }
 
@@ -445,9 +482,12 @@ function renderBattleCardInspector() {
   const card = resolveCard(cardInst);
   if (!cardInst || !card) {
     runState.inspectedHandCardUid = null;
-    renderBattleCardInspector();
+    overlay.classList.add("hidden");
+    inspector.innerHTML = "";
     return;
   }
+
+  overlay.classList.remove("hidden");
 
   const selectedAlly = bs.allies.find(a => a.allyId === runState.selectedBattleAllyId);
   const consumeMap = getPlannedConsumeMap();
@@ -487,7 +527,7 @@ function renderBattleCardInspector() {
         ? `+${afterProf.signState.multiplier}倍`
         : `${afterProf.signState.multiplier}倍`;
 
-    const actionWord = isChecked ? "解除すると" : "消費すると";
+    const actionWord = isChecked ? "チェックを外すと" : "消費すると";
     const statusLabel = afterProf.signState.isFlippedPositive
       ? `<span style="color:var(--flipped-gold); font-weight:bold;">★ プラス反転！</span>`
       : afterProf.signState.isNegativeDanger
@@ -495,7 +535,7 @@ function renderBattleCardInspector() {
       : `通常倍率`;
 
     multiplySimHtml = `
-      <div class="inspector-section" style="border:1px solid rgba(251,191,36,0.4);">
+      <div class="inspector-section" style="border:1px solid rgba(251,191,36,0.45);">
         <strong>符号変化プレビュー（${getShortAllyName(checkAlly.name)}）</strong><br>
         ${actionWord}: ${beforeStr} → <strong>${afterStr}</strong>（${statusLabel}）
       </div>
@@ -504,7 +544,7 @@ function renderBattleCardInspector() {
 
   let checkboxLabel = "このカードを消費する";
   if (isChecked) {
-    checkboxLabel = `消費予約中（適用先: ${getShortAllyName(assignedAlly.name)}）※外すとキャンセル`;
+    checkboxLabel = `消費する（適用先: ${getShortAllyName(assignedAlly.name)}）`;
   } else if (isAtLimit) {
     checkboxLabel = `消費上限 (${bs.consumeCardLimit}枚) に達しています`;
   } else if (isTargetDead) {
@@ -514,45 +554,50 @@ function renderBattleCardInspector() {
   }
 
   inspector.innerHTML = `
-    <div style="display:flex; flex-direction:column; gap:8px;">
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <div>
+    <div class="inspector-header">
+      <div>
+        <div style="display:flex; align-items:center; gap:6px; margin-bottom:4px;">
           ${getElementBadgeHtml(card.element)}
-          <strong style="font-size:1rem;">${card.name}</strong>
+          <span class="card-category">${CATEGORY_LABELS[card.category]} / ${card.rarity}</span>
         </div>
-        <span class="card-category">${CATEGORY_LABELS[card.category]} / ${card.rarity}</span>
+        <strong style="font-size:1.15rem;">${card.name}</strong>
       </div>
-
-      ${
-        checkAlly
-          ? `<div style="font-size:0.78rem; color:${isElemMatch ? "var(--plus-color)" : "var(--text-sub)"};">
-              ${
-                isElemMatch
-                  ? `★ ${getShortAllyName(checkAlly.name)} と属性一致！（プラス効果1.25倍＆シナジー強化）`
-                  : `${getShortAllyName(checkAlly.name)} とは別属性（基本効果で発動）`
-              }
-            </div>`
-          : ""
-      }
-
-      <div class="inspector-section" style="border-left:3px solid var(--plus-color);">
-        <div style="color:var(--plus-color); font-weight:bold; margin-bottom:2px;">${formatPlusText(card.plus)}</div>
-        <div>${plusDetail}</div>
-      </div>
-
-      <div class="inspector-section" style="border-left:3px solid ${card.minus.type === "multiply" ? "var(--minus-multiply-color)" : "var(--minus-percent-color)"};">
-        <div style="color:${card.minus.type === "multiply" ? "var(--minus-multiply-color)" : "var(--minus-percent-color)"}; font-weight:bold; margin-bottom:2px;">${formatMinusText(card.minus)}</div>
-        <div>${minusDetail}</div>
-      </div>
-
-      ${multiplySimHtml}
+      <button id="btn-close-card-inspector" class="btn btn-secondary btn-small">閉じる ×</button>
     </div>
+
+    ${
+      checkAlly
+        ? `<div style="font-size:0.82rem; color:${isElemMatch ? "var(--plus-color)" : "var(--text-sub)"};">
+            ${
+              isElemMatch
+                ? `★ ${getShortAllyName(checkAlly.name)} と属性一致！（プラス効果1.25倍＆シナジー強化）`
+                : `${getShortAllyName(checkAlly.name)} とは別属性（基本効果で発動）`
+            }
+          </div>`
+        : ""
+    }
+
+    <div class="inspector-section" style="border-left:4px solid var(--plus-color);">
+      <div style="color:var(--plus-color); font-weight:bold; margin-bottom:3px;">${formatPlusText(card.plus)}</div>
+      <div>${plusDetail}</div>
+    </div>
+
+    <div class="inspector-section" style="border-left:4px solid ${card.minus.type === "multiply" ? "var(--minus-multiply-color)" : "var(--minus-percent-color)"};">
+      <div style="color:${card.minus.type === "multiply" ? "var(--minus-multiply-color)" : "var(--minus-percent-color)"}; font-weight:bold; margin-bottom:3px;">${formatMinusText(card.minus)}</div>
+      <div>${minusDetail}</div>
+    </div>
+
+    ${multiplySimHtml}
 
     <label class="consume-checkbox-box ${checkboxDisabled ? "disabled" : ""}">
       <input type="checkbox" id="chk-consume-card" ${isChecked ? "checked" : ""} ${checkboxDisabled ? "disabled" : ""}>
       <span>${checkboxLabel}</span>
     </label>
   `;
+
+  inspector
+    .querySelector("#btn-close-card-inspector")
+    ?.addEventListener("click", closeCardInspectorOverlay);
 
   const chk = inspector.querySelector("#chk-consume-card");
   chk?.addEventListener("change", () => {
@@ -643,7 +688,6 @@ export function handleExecuteTurn({ onWaveVictory, onBattleFailed }) {
   if (!bs || bs.status !== "ongoing") return;
 
   const resolvedPlans = {};
-  const consumedUidsThisTurn = new Set();
 
   for (const [allyId, plan] of Object.entries(runState.plannedActions)) {
     const tempCardObjs = [];
@@ -653,7 +697,6 @@ export function handleExecuteTurn({ onWaveVictory, onBattleFailed }) {
         tempCardObjs.push(saveData.ownedCards[idx]);
         saveData.ownedCards.splice(idx, 1);
         bs.consumedCardsCount += 1;
-        consumedUidsThisTurn.add(cUid);
       }
     }
 
@@ -666,9 +709,8 @@ export function handleExecuteTurn({ onWaveVictory, onBattleFailed }) {
     plan.tempCardUids = [];
   }
 
-  if (consumedUidsThisTurn.has(runState.inspectedHandCardUid)) {
-    runState.inspectedHandCardUid = null;
-  }
+  // ターン実行時は詳細オーバーレイを閉じて戦場の変化を見やすくする
+  runState.inspectedHandCardUid = null;
 
   persistSaveData();
 
