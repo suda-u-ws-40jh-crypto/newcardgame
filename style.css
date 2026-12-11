@@ -1,0 +1,845 @@
+/* ==========================================
+   ベース設定・カラー変数
+   ========================================== */
+:root {
+  --bg-dark: #0f121a;
+  --bg-panel: #181d2a;
+  --bg-card: #212838;
+  --bg-hover: #2a3347;
+  --border-color: #323d54;
+
+  --text-main: #f0f4f8;
+  --text-sub: #9aa5b8;
+  --text-muted: #647087;
+
+  --primary: #3b82f6;
+  --primary-hover: #2563eb;
+  --accent: #f59e0b;
+  --accent-hover: #d97706;
+  --danger: #ef4444;
+  --danger-hover: #dc2626;
+  --success: #10b981;
+
+  /* プラス・マイナス・符号反転カラー */
+  --plus-color: #34d399;
+  --minus-percent-color: #fb923c;
+  --minus-multiply-color: #f43f5e;
+  --flipped-gold: #fbbf24;
+
+  /* 属性カラー */
+  --elem-fire: #ef4444;
+  --elem-water: #38bdf8;
+  --elem-wind: #4ade80;
+  --elem-light: #fde047;
+  --elem-dark: #c084fc;
+  --elem-none: #94a3b8;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: "Segoe UI", "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif;
+  background-color: var(--bg-dark);
+  color: var(--text-main);
+  line-height: 1.5;
+  min-height: 100vh;
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* ==========================================
+   共通ヘッダー
+   ========================================== */
+#game-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 24px;
+  background-color: #0a0c12;
+  border-bottom: 1px solid var(--border-color);
+  position: sticky;
+  top: 0;
+  z-index: 100;
+}
+
+.header-left, .header-right {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.game-title {
+  font-size: 1.3rem;
+  font-weight: 800;
+  letter-spacing: 1px;
+}
+
+.accent-sign {
+  color: var(--minus-multiply-color);
+  font-size: 1.5rem;
+}
+
+.badge {
+  background-color: var(--primary);
+  color: #fff;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: bold;
+}
+
+.resource-box {
+  background-color: var(--bg-panel);
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  font-size: 0.9rem;
+}
+
+.resource-box .label {
+  color: var(--text-sub);
+  margin-right: 4px;
+}
+
+.resource-box .value {
+  font-weight: bold;
+  color: var(--accent);
+}
+
+/* ==========================================
+   ボタン共通
+   ========================================== */
+.btn {
+  padding: 8px 16px;
+  border: none;
+  border-radius: 6px;
+  font-weight: bold;
+  font-size: 0.9rem;
+  cursor: pointer;
+  color: #fff;
+  background-color: #374151;
+  transition: background-color 0.15s, transform 0.1s;
+}
+
+.btn:hover:not(:disabled) {
+  background-color: #4b5563;
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-small {
+  padding: 4px 10px;
+  font-size: 0.8rem;
+}
+
+.btn-large {
+  padding: 12px 24px;
+  font-size: 1.05rem;
+}
+
+.btn-primary {
+  background-color: var(--primary);
+}
+.btn-primary:hover:not(:disabled) {
+  background-color: var(--primary-hover);
+}
+
+.btn-secondary {
+  background-color: #475569;
+}
+.btn-secondary:hover:not(:disabled) {
+  background-color: #334155;
+}
+
+.btn-accent {
+  background-color: var(--accent);
+  color: #111827;
+}
+.btn-accent:hover:not(:disabled) {
+  background-color: var(--accent-hover);
+}
+
+.btn-danger {
+  background-color: var(--danger);
+}
+.btn-danger:hover:not(:disabled) {
+  background-color: var(--danger-hover);
+}
+
+/* ==========================================
+   画面切り替え＆共通パネル
+   ========================================== */
+.screen {
+  display: none;
+  padding: 20px;
+  max-width: 1500px;
+  margin: 0 auto;
+}
+
+.screen.active {
+  display: block;
+}
+
+.panel {
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 16px;
+}
+
+.full-panel {
+  width: 100%;
+}
+
+h2 {
+  font-size: 1.2rem;
+  margin-bottom: 10px;
+  border-left: 4px solid var(--primary);
+  padding-left: 10px;
+}
+
+h3 {
+  font-size: 1rem;
+  margin-bottom: 8px;
+  color: #e2e8f0;
+}
+
+.sub-text {
+  font-size: 0.85rem;
+  color: var(--text-sub);
+  margin-bottom: 12px;
+}
+
+.highlight {
+  color: var(--accent);
+}
+
+.scroll-list {
+  max-height: 62vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+/* ==========================================
+   画面1：拠点・出撃準備
+   ========================================== */
+.home-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.3fr 1.1fr;
+  gap: 16px;
+}
+
+.endless-banner {
+  background: linear-gradient(135deg, #2b193d, #1e293b);
+  border: 1px solid #7e22ce;
+  border-radius: 8px;
+  padding: 14px;
+  margin-bottom: 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.endless-banner .sub-text {
+  margin-bottom: 0;
+}
+
+/* ステージリスト項目 */
+.stage-item {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.stage-item.stage-locked {
+  opacity: 0.5;
+}
+
+.stage-rank-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background-color: #0f172a;
+  color: var(--flipped-gold);
+  font-weight: bold;
+  font-size: 0.85rem;
+  margin-left: 8px;
+}
+
+/* タブ切り替え */
+.tab-header {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border-color);
+  padding-bottom: 8px;
+}
+
+.tab-btn {
+  flex: 1;
+  padding: 8px;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  color: var(--text-sub);
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.tab-btn.active {
+  background-color: var(--primary);
+  color: #fff;
+  border-color: var(--primary);
+}
+
+.tab-content {
+  display: none;
+}
+
+.tab-content.active {
+  display: block;
+}
+
+.filter-bar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.filter-bar select {
+  flex: 1;
+  padding: 6px 10px;
+  background-color: var(--bg-card);
+  color: var(--text-main);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+}
+
+/* ==========================================
+   パーティー編成＆ユニットカード
+   ========================================== */
+.party-container {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.unit-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 12px;
+  position: relative;
+}
+
+.unit-card.unit-dead {
+  opacity: 0.4;
+  filter: grayscale(80%);
+}
+
+.unit-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.unit-name {
+  font-weight: bold;
+  font-size: 1.05rem;
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  font-size: 0.78rem;
+  background-color: rgba(0, 0, 0, 0.25);
+  padding: 6px;
+  border-radius: 6px;
+  margin-bottom: 8px;
+}
+
+.slot-section {
+  margin-top: 8px;
+  font-size: 0.82rem;
+}
+
+.slot-box {
+  background-color: #141923;
+  border: 1px dashed var(--border-color);
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-top: 4px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+}
+
+.slot-box:hover {
+  border-color: var(--primary);
+  background-color: var(--bg-hover);
+}
+
+.synergy-match {
+  color: var(--plus-color);
+  font-weight: bold;
+  font-size: 0.75rem;
+}
+
+/* ==========================================
+   カードデザイン＆マイナス乗算の符号反転演出
+   ========================================== */
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 10px;
+}
+
+.game-card {
+  background-color: var(--bg-card);
+  border: 2px solid var(--border-color);
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  cursor: pointer;
+  transition: transform 0.12s, box-shadow 0.12s, border-color 0.12s;
+}
+
+.game-card:hover {
+  transform: translateY(-2px);
+  background-color: var(--bg-hover);
+}
+
+.game-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.45);
+}
+
+/* レアリティ枠 */
+.rarity-N  { border-color: #64748b; }
+.rarity-R  { border-color: #38bdf8; }
+.rarity-SR { border-color: #c084fc; }
+.rarity-UR { border-color: #fbbf24; box-shadow: 0 0 8px rgba(251, 191, 36, 0.25); }
+
+.card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.75rem;
+}
+
+.card-category {
+  background-color: #0f172a;
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: var(--text-sub);
+}
+
+.card-title {
+  font-weight: bold;
+  font-size: 0.95rem;
+}
+
+.card-effect-plus {
+  font-size: 0.8rem;
+  color: var(--plus-color);
+  background-color: rgba(16, 185, 129, 0.1);
+  padding: 4px 6px;
+  border-radius: 4px;
+}
+
+.card-effect-minus-percent {
+  font-size: 0.8rem;
+  color: var(--minus-percent-color);
+  background-color: rgba(251, 146, 60, 0.1);
+  padding: 4px 6px;
+  border-radius: 4px;
+}
+
+.card-effect-minus-multiply {
+  font-size: 0.8rem;
+  color: var(--minus-multiply-color);
+  background-color: rgba(244, 63, 94, 0.15);
+  border: 1px solid rgba(244, 63, 94, 0.4);
+  padding: 4px 6px;
+  border-radius: 4px;
+  font-weight: bold;
+}
+
+/* マイナス乗算の現在倍率ステータス表示 */
+.sign-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 0.78rem;
+  font-weight: bold;
+}
+
+.sign-negative {
+  background-color: rgba(244, 63, 94, 0.2);
+  color: #fda4af;
+  border: 1px solid var(--minus-multiply-color);
+}
+
+.sign-positive-flipped {
+  background: linear-gradient(90deg, rgba(251, 191, 36, 0.25), rgba(52, 211, 153, 0.25));
+  color: var(--flipped-gold);
+  border: 1px solid var(--flipped-gold);
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.35);
+}
+
+/* 属性バッジ */
+.elem-badge {
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: bold;
+  color: #0f172a;
+}
+.elem-fire  { background-color: var(--elem-fire); color: #fff; }
+.elem-water { background-color: var(--elem-water); }
+.elem-wind  { background-color: var(--elem-wind); }
+.elem-light { background-color: var(--elem-light); }
+.elem-dark  { background-color: var(--elem-dark); color: #fff; }
+.elem-none  { background-color: var(--elem-none); }
+
+/* ==========================================
+   画面2：バトル画面
+   ========================================== */
+.battle-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 10px 18px;
+  margin-bottom: 14px;
+}
+
+.battle-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: bold;
+}
+
+.turn-indicator {
+  font-size: 1rem;
+  font-weight: bold;
+}
+
+.turn-number {
+  color: var(--accent);
+  font-size: 1.2rem;
+}
+
+.limit-badge {
+  background-color: #311042;
+  border: 1px solid #a855f7;
+  padding: 4px 12px;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  font-weight: bold;
+}
+
+.battle-arena {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.field-section {
+  background-color: rgba(24, 29, 42, 0.75);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 12px;
+}
+
+.field-label {
+  font-size: 0.78rem;
+  font-weight: bold;
+  color: var(--text-sub);
+  letter-spacing: 1px;
+  margin-bottom: 8px;
+}
+
+.combatant-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+/* HPバー */
+.hp-bar-bg {
+  width: 100%;
+  height: 10px;
+  background-color: #0f172a;
+  border-radius: 999px;
+  overflow: hidden;
+  margin: 6px 0;
+}
+
+.hp-bar-fill {
+  height: 100%;
+  background-color: var(--success);
+  transition: width 0.25s ease;
+}
+
+.hp-bar-fill.enemy-hp {
+  background-color: var(--danger);
+}
+
+/* 下部コマンド＆ログ */
+.battle-bottom {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr;
+  gap: 16px;
+}
+
+.command-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.command-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 10px;
+}
+
+.command-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.skill-btn-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.skill-choice-btn {
+  padding: 6px 8px;
+  background-color: #141923;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  color: var(--text-main);
+  font-size: 0.8rem;
+  cursor: pointer;
+  text-align: left;
+}
+
+.skill-choice-btn.active {
+  background-color: var(--primary);
+  border-color: #93c5fd;
+  font-weight: bold;
+}
+
+.log-box {
+  height: 240px;
+  overflow-y: auto;
+  background-color: #0b0e14;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 10px;
+  font-size: 0.83rem;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.log-entry {
+  border-bottom: 1px solid #1e2433;
+  padding-bottom: 3px;
+}
+
+.log-flip {
+  color: var(--flipped-gold);
+  font-weight: bold;
+}
+
+.log-damage {
+  color: #fca5a5;
+}
+
+.log-heal {
+  color: var(--plus-color);
+}
+
+/* ==========================================
+   画面3：パック開封＆画面4：ショップ
+   ========================================== */
+.pack-header, .shop-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.section-divider {
+  border: none;
+  border-top: 1px solid var(--border-color);
+  margin: 20px 0;
+}
+
+.shop-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.shop-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+}
+
+.shop-column {
+  background-color: #121621;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.shop-items {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.shop-item-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ==========================================
+   画面5：リザルト画面
+   ========================================== */
+.result-summary {
+  display: flex;
+  gap: 24px;
+  align-items: center;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 20px;
+  margin-bottom: 20px;
+}
+
+.rank-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-right: 24px;
+  border-right: 1px solid var(--border-color);
+}
+
+.rank-letter {
+  font-size: 3.5rem;
+  font-weight: 900;
+  color: var(--flipped-gold);
+  line-height: 1.1;
+}
+
+.carryover-box {
+  background-color: #121621;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 16px;
+  margin-bottom: 20px;
+}
+
+.result-footer {
+  text-align: center;
+}
+
+/* ==========================================
+   汎用モーダル
+   ========================================== */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(0, 0, 0, 0.72);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 999;
+  padding: 16px;
+}
+
+.modal-box {
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  width: 100%;
+  max-width: 720px;
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.modal-body {
+  padding: 16px 18px;
+  overflow-y: auto;
+}
+
+/* ==========================================
+   レスポンシブ調整
+   ========================================== */
+@media (max-width: 1024px) {
+  .home-grid {
+    grid-template-columns: 1fr;
+  }
+  .battle-bottom {
+    grid-template-columns: 1fr;
+  }
+  .shop-grid {
+    grid-template-columns: 1fr;
+  }
+}
