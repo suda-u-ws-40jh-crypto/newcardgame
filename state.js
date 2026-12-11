@@ -74,9 +74,32 @@ export function loadSaveData() {
       return;
     }
     const parsed = JSON.parse(raw);
+    const validIds = new Set(ALLIES.map(a => a.id));
+    const fallback = createDefaultSaveData();
+
+    const cleanedUnlocked = Array.isArray(parsed.unlockedAllyIds)
+      ? parsed.unlockedAllyIds.filter(id => validIds.has(id))
+      : [];
+    const cleanedParty = Array.isArray(parsed.partyAllyIds)
+      ? parsed.partyAllyIds.filter(id => validIds.has(id))
+      : [];
+
+    const cleanedAllyStates = {};
+    for (const id of cleanedUnlocked.length > 0 ? cleanedUnlocked : fallback.unlockedAllyIds) {
+      cleanedAllyStates[id] =
+        parsed.allyStates && parsed.allyStates[id]
+          ? parsed.allyStates[id]
+          : createAllyState(id);
+    }
+
     appState.saveData = {
-      ...createDefaultSaveData(),
-      ...parsed
+      ...fallback,
+      ...parsed,
+      unlockedAllyIds:
+        cleanedUnlocked.length > 0 ? cleanedUnlocked : fallback.unlockedAllyIds,
+      partyAllyIds:
+        cleanedParty.length > 0 ? cleanedParty : fallback.partyAllyIds,
+      allyStates: cleanedAllyStates
     };
   } catch (e) {
     console.warn("セーブデータの読み込みに失敗したため初期化します:", e);
