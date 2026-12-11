@@ -1,5 +1,5 @@
 // ==========================================
-// ui_home.js : 拠点画面（ステージ一覧・編成・仲間解放・倉庫・装備モーダル）
+// ui_home.js : 拠点画面（ステージ一覧・編成・ロール表示・仲間解放・倉庫）
 // ==========================================
 
 import {
@@ -15,7 +15,9 @@ import {
   createAllyState,
   changeCharacterSkill,
   formatStatsShort,
-  getElementBadgeHtml
+  getElementBadgeHtml,
+  getRoleBadgeHtml,
+  getRoleMaster
 } from "./character.js";
 
 import {
@@ -76,7 +78,8 @@ function renderStageList() {
     item.innerHTML = `
       <div>
         <div>
-          <strong>${stage.name}</strong>${rankHtml}
+          <strong>${stage.name}</strong>
+          ${rankHtml}
         </div>
         <p class="sub-text" style="margin: 4px 0;">${stage.description}</p>
         <div class="sub-text" style="margin: 0;">
@@ -105,9 +108,6 @@ function renderStageList() {
       : "エンドレス出撃";
 }
 
-/**
- * パーティー編成＆装備カスタマイズUI（拠点画面とパック開封画面で共通利用）
- */
 export function renderPartyEditor(containerId, isDuringRun = false) {
   const { saveData, runState } = appState;
   const container = document.getElementById(containerId);
@@ -125,6 +125,7 @@ export function renderPartyEditor(containerId, isDuringRun = false) {
     const allyMaster = getAllyMaster(allyId);
     if (!allyState || !allyMaster) continue;
 
+    const roleMaster = getRoleMaster(allyMaster.role);
     const profile = calculateAllyProfile(
       allyState,
       saveData.ownedWeapons,
@@ -134,12 +135,18 @@ export function renderPartyEditor(containerId, isDuringRun = false) {
       saveData.ownedWeapons.find(w => w.uid === allyState.equippedWeaponUid) || null;
     const weaponMaster = resolveWeapon(weaponInst);
 
-    let signHtml = "";
-    if (profile.signState.multiplyCount > 0) {
-      if (profile.signState.isFlippedPositive) {
-        signHtml = `<span class="sign-badge sign-positive-flipped">負乗算反転: +${profile.signState.multiplier}倍!</span>`;
-      } else {
-        signHtml = `<span class="sign-badge sign-negative">負乗算(奇数): ${profile.signState.multiplier}倍 [注意]</span>`; } }  const synergyTags = []; if (profile.synergy.weaponMatched) synergyTags.push("武器属性一致"); if (profile.synergy.matchedCardCount > 0) { synergyTags.push(`カード一致×${profile.synergy.matchedCardCount}`);
+    const signBadges = profile.typedSign.activeGroups
+      .map(grp =>
+        grp.isFlippedPositive
+          ? `<span class="sign-badge sign-positive-flipped">★[${grp.label}負乗算] +${grp.multiplier}倍反転!</span>`
+          : `<span class="sign-badge sign-negative">⚠[${grp.label}負乗算] ${grp.multiplier}倍(奇数)</span>`
+      )
+      .join(" ");
+
+    const synergyTags = [];
+    if (profile.synergy.weaponMatched) synergyTags.push("武器属性一致");
+    if (profile.synergy.matchedCardCount > 0) {
+      synergyTags.push(`カード一致×${profile.synergy.matchedCardCount}`);
     }
     if (profile.synergy.isTripleResonance) synergyTags.push("★三重共鳴");
 
@@ -150,12 +157,18 @@ export function renderPartyEditor(containerId, isDuringRun = false) {
         <div>
           ${getElementBadgeHtml(allyMaster.element)}
           <span class="unit-name">${allyMaster.name}</span>
+          ${getRoleBadgeHtml(allyMaster.role)}
         </div>
         ${!isDuringRun ? `<button class="btn btn-small btn-danger btn-remove-party">外す</button>` : ""}
       </div>
 
+      <div class="sub-text" style="margin:0 0 6px 0; font-size:0.76rem;">
+        ${roleMaster.description}
+      </div>
+
       <div style="margin-bottom: 6px; display: flex; gap: 6px; flex-wrap: wrap;">
-        ${signHtml}${synergyTags.length > 0 ? `<span class="synergy-match">${synergyTags.join(" / ")} (火力×${profile.synergy.synergyMultiplier})</span>` : ""}
+        ${signBadges}
+        ${synergyTags.length > 0 ? `<span class="synergy-match">${synergyTags.join(" / ")} (火力×${profile.synergy.synergyMultiplier})</span>` : ""}
       </div>
 
       <div class="stat-grid">
@@ -232,8 +245,42 @@ export function renderPartyEditor(containerId, isDuringRun = false) {
             if (!isDuringRun) renderOwnedCardsWarehouse();
           } else {
             openCardSelectModal({
-              title: `${weaponMaster.name} に挿入するカードを選択`, filterFn: cardM => canInsertCardToWeapon(cardM, weaponInst), onSelect: pickedInst => { insertCardToWeapon(weaponInst, pickedInst.uid, resolveCard(pickedInst)); persistSaveData(); renderPartyEditor(containerId, isDuringRun); if (!isDuringRun) renderOwnedCardsWarehouse(); } }); } }); wSlotContainer.appendChild(slotDiv); } }  const cSlotContainer = card.querySelector(".char-card-slots"); for (let cIdx = 0; cIdx < allyMaster.cardSlots; cIdx++) { const cUid = allyState.equippedCardUids[cIdx]; const cInst = saveData.ownedCards.find(c => c.uid === cUid); const cMaster = resolveCard(cInst);  const slotDiv = document.createElement("div"); slotDiv.className = "slot-box"; slotDiv.innerHTML = cMaster ? `<span>[キャラ枠${cIdx + 1}] ${cMaster.name} (${ELEMENT_LABELS[cMaster.element]})</span><span style="color:#f43f5e;">外す</span>`
-        : `<span class="sub-text" style="margin:0;">[キャラ枠${cIdx + 1}] 空き（キャラ専用/汎用カードを装備）</span><span>＋</span>`;  slotDiv.addEventListener("click", () => { if (cMaster) { allyState.equippedCardUids.splice(cIdx, 1); persistSaveData(); renderPartyEditor(containerId, isDuringRun); if (!isDuringRun) renderOwnedCardsWarehouse(); } else { openCardSelectModal({ title: `${allyMaster.name} に持たせるカードを選択`,
+              title: `${weaponMaster.name} に挿入するカードを選択`,
+              filterFn: cardM => canInsertCardToWeapon(cardM, weaponInst),
+              onSelect: pickedInst => {
+                insertCardToWeapon(weaponInst, pickedInst.uid, resolveCard(pickedInst));
+                persistSaveData();
+                renderPartyEditor(containerId, isDuringRun);
+                if (!isDuringRun) renderOwnedCardsWarehouse();
+              }
+            });
+          }
+        });
+        wSlotContainer.appendChild(slotDiv);
+      }
+    }
+
+    const cSlotContainer = card.querySelector(".char-card-slots");
+    for (let cIdx = 0; cIdx < allyMaster.cardSlots; cIdx++) {
+      const cUid = allyState.equippedCardUids[cIdx];
+      const cInst = saveData.ownedCards.find(c => c.uid === cUid);
+      const cMaster = resolveCard(cInst);
+
+      const slotDiv = document.createElement("div");
+      slotDiv.className = "slot-box";
+      slotDiv.innerHTML = cMaster
+        ? `<span>[キャラ枠${cIdx + 1}] ${cMaster.name} (${ELEMENT_LABELS[cMaster.element]})</span><span style="color:#f43f5e;">外す</span>`
+        : `<span class="sub-text" style="margin:0;">[キャラ枠${cIdx + 1}] 空き（キャラ専用/汎用カードを装備）</span><span>＋</span>`;
+
+      slotDiv.addEventListener("click", () => {
+        if (cMaster) {
+          allyState.equippedCardUids.splice(cIdx, 1);
+          persistSaveData();
+          renderPartyEditor(containerId, isDuringRun);
+          if (!isDuringRun) renderOwnedCardsWarehouse();
+        } else {
+          openCardSelectModal({
+            title: `${allyMaster.name} に持たせるカードを選択`,
             filterFn: cardM => canEquipCardToCharacter(cardM, allyState, allyMaster),
             onSelect: pickedInst => {
               allyState.equippedCardUids.push(pickedInst.uid);
@@ -268,6 +315,7 @@ function renderAllyRoster() {
   for (const ally of ALLIES) {
     const isUnlocked = saveData.unlockedAllyIds.includes(ally.id);
     const inParty = saveData.partyAllyIds.includes(ally.id);
+    const roleMaster = getRoleMaster(ally.role);
 
     const row = document.createElement("div");
     row.className = "stage-item";
@@ -276,8 +324,12 @@ function renderAllyRoster() {
         <div>
           ${getElementBadgeHtml(ally.element)}
           <strong>${ally.name}</strong>
+          ${getRoleBadgeHtml(ally.role)}
         </div>
-        <div class="sub-text" style="margin: 4px 0 0 0;">
+        <div class="sub-text" style="margin: 3px 0 0 0; font-size:0.75rem;">
+          ${roleMaster.description}
+        </div>
+        <div class="sub-text" style="margin: 3px 0 0 0;">
           ${formatStatsShort(ally.baseStats)} ／ カード枠:${ally.cardSlots}
         </div>
       </div>
@@ -344,9 +396,6 @@ export function renderOwnedCardsWarehouse() {
   }
 }
 
-// ==========================================
-// 装備・カード挿入・技変更モーダル
-// ==========================================
 function openWeaponSelectModal(allyId, onDone) {
   const { saveData } = appState;
   const allyState = saveData.allyStates[allyId];
