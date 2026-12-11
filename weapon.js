@@ -1,349 +1,187 @@
 // ==========================================
-// weapon.js : 武器マスター・カード挿入スロット・属性一致ボーナス管理
+// weapon.js : 4部位装備（武器・ヘルメット・ネックレス・指輪）＆7段階レアリティ
 // ==========================================
 
-import { ELEMENT_LABELS, STAT_LABELS, resolveCard } from "./card.js";
+import { RARITY_ORDER, RARITY_STAT_SCALE, rollCardRarity } from "./card.js";
 
-// ==========================================
-// 1. 武器マスターデータ
-// ------------------------------------------
-// 【武器の追加方法】
-// WEAPONS 配列に新しいオブジェクトを追記するだけで自動実装されます。
-// ・element  : "fire" | "water" | "wind" | "light" | "dark" | "none"
-// ・rarity   : "N" | "R" | "SR" | "UR"
-// ・slots    : 武器専用・汎用カードを挿入できるスロット数（1〜3）
-// ・statBonus: 装備時に加算される基礎ステータス補正
-// ・price    : 2ウェーブごとのショップでの購入価格
-// ==========================================
-export const WEAPONS = [
-  // --- 【N（ノーマル）】初期装備・序盤ドロップ ---
+export const EQUIPMENT_MASTERS = [
+  // --- 武器 (weapon) ---
   {
-    id: "wpn_001",
-    name: "鉄のロングソード",
-    element: "none",
-    rarity: "N",
-    slots: 1,
-    statBonus: { physAtk: 10, speed: 0 },
-    price: 80,
-    description: "癖のない無属性の剣。カードスロット1枠。"
-  },
-  {
-    id: "wpn_002",
-    name: "火打ちの短剣",
+    id: "eq_wp_iron_sword",
+    slot: "weapon",
+    name: "紅蓮の戦刃",
     element: "fire",
-    rarity: "N",
-    slots: 1,
-    statBonus: { physAtk: 12, speed: 3 },
-    price: 100,
-    description: "炎を帯びた短剣。火属性キャラと相性が良い。"
+    stats: { physAtk: 28, speed: 4 }
   },
   {
-    id: "wpn_003",
-    name: "蒼水のワンド",
+    id: "eq_wp_aqua_staff",
+    slot: "weapon",
+    name: "蒼氷の魔導杖",
     element: "water",
-    rarity: "N",
-    slots: 1,
-    statBonus: { specAtk: 13, specDef: 4 },
-    price: 100,
-    description: "水脈の魔力を宿す杖。水属性キャラと相性が良い。"
-  },
-
-  // --- 【R（レア）】2スロット搭載の主力装備 ---
-  {
-    id: "wpn_004",
-    name: "紅蓮の大剣",
-    element: "fire",
-    rarity: "R",
-    slots: 2,
-    statBonus: { physAtk: 22, hp: 20, speed: -2 },
-    price: 180,
-    description: "2枚のカードを挿入できる炎の大剣。マイナス乗算コンボの起点に最適。"
+    stats: { specAtk: 30, specDef: 6 }
   },
   {
-    id: "wpn_005",
-    name: "深海のトライデント",
-    element: "water",
-    rarity: "R",
-    slots: 2,
-    statBonus: { specAtk: 22, physDef: 8 },
-    price: 180,
-    description: "激流を操る三叉槍。特殊攻撃を大きく伸ばしカード2枚を格納。"
-  },
-  {
-    id: "wpn_006",
-    name: "疾風の双刃",
+    id: "eq_wp_gale_dagger",
+    slot: "weapon",
+    name: "疾風の双短剣",
     element: "wind",
-    rarity: "R",
-    slots: 2,
-    statBonus: { physAtk: 16, speed: 12 },
-    price: 180,
-    description: "圧倒的な速度補正を持つ風属性の双剣。先制行動を狙いやすい。"
+    stats: { physAtk: 20, speed: 16 }
   },
   {
-    id: "wpn_007",
+    id: "eq_wp_holy_mace",
+    slot: "weapon",
     name: "聖光の戦鎚",
     element: "light",
-    rarity: "R",
-    slots: 2,
-    statBonus: { physAtk: 14, specAtk: 16, physDef: 10, specDef: 10 },
-    price: 190,
-    description: "攻守のバランスに優れた光属性の戦鎚。"
+    stats: { specAtk: 22, physDef: 10 }
+  },
+  {
+    id: "eq_wp_abyss_scythe",
+    slot: "weapon",
+    name: "深淵の大鎌",
+    element: "dark",
+    stats: { physAtk: 24, specAtk: 24 }
   },
 
-  // --- 【SR（スーパーレア）】高補正＆2〜3スロット ---
+  // --- ヘルメット (helmet) ---
   {
-    id: "wpn_008",
-    name: "獄炎の魔剣・イグニス",
+    id: "eq_hm_knight_helm",
+    slot: "helmet",
+    name: "重装騎士の兜",
+    element: "none",
+    stats: { maxHp: 90, physDef: 18, specDef: 10 }
+  },
+  {
+    id: "eq_hm_flame_crown",
+    slot: "helmet",
+    name: "業火のサークレット",
     element: "fire",
-    rarity: "SR",
-    slots: 2,
-    statBonus: { physAtk: 34, speed: 4 },
-    price: 320,
-    description: "灼熱の魔力を秘めた魔剣。火属性カードとの三重一致で真価を発揮。"
+    stats: { maxHp: 65, physAtk: 14, physDef: 12 }
   },
   {
-    id: "wpn_009",
-    name: "嵐帝の弓・テンペスト",
-    element: "wind",
-    rarity: "SR",
-    slots: 2,
-    statBonus: { physAtk: 26, specAtk: 18, speed: 18 },
-    price: 320,
-    description: "神速の一撃を放つ風属性の名弓。"
-  },
-  {
-    id: "wpn_010",
-    name: "漆黒の魔導器・アビス",
-    element: "dark",
-    rarity: "SR",
-    slots: 3, // 3スロットで武器単体でもマイナス乗算コンボが完結可能
-    statBonus: { physAtk: 20, specAtk: 28, hp: -15 },
-    price: 360,
-    description: "3枚のカードを挿入可能な闇の禁忌武器。多重乗算コンボの核。"
+    id: "eq_hm_mist_hood",
+    slot: "helmet",
+    name: "水霧のフード",
+    element: "water",
+    stats: { maxHp: 75, specDef: 20, speed: 5 }
   },
 
-  // --- 【UR（ウルトラレア）】エンドレス深層・終盤の切り札 ---
+  // --- ネックレス (necklace) ---
   {
-    id: "wpn_011",
-    name: "太陽神の聖剣・ソル",
+    id: "eq_nk_sun_amulet",
+    slot: "necklace",
+    name: "太陽神のアミュレット",
     element: "light",
-    rarity: "UR",
-    slots: 3,
-    statBonus: { physAtk: 38, specAtk: 38, speed: 10 },
-    price: 550,
-    description: "3スロットを備えた伝説の聖剣。全能力を極限まで底上げする。"
+    stats: { specAtk: 18, specDef: 15, maxHp: 50 }
   },
   {
-    id: "wpn_012",
-    name: "終焉の鎌・タナトス",
+    id: "eq_nk_shadow_pendant",
+    slot: "necklace",
+    name: "夜闇のペンダント",
     element: "dark",
-    rarity: "UR",
-    slots: 3,
-    statBonus: { physAtk: 48, specAtk: 32, speed: 8 },
-    price: 580,
-    description: "圧倒的攻撃力と3つのカード枠を誇る闇の大鎌。"
+    stats: { physAtk: 16, specAtk: 16, speed: 6 }
+  },
+  {
+    id: "eq_nk_breeze_choker",
+    slot: "necklace",
+    name: "翠風のチョーカー",
+    element: "wind",
+    stats: { speed: 14, specDef: 12 }
+  },
+
+  // --- 指輪 (ring) ---
+  {
+    id: "eq_rg_ruby_ring",
+    slot: "ring",
+    name: "紅玉の闘気指輪",
+    element: "fire",
+    stats: { physAtk: 18, speed: 6 }
+  },
+  {
+    id: "eq_rg_sapphire_ring",
+    slot: "ring",
+    name: "蒼玉の叡智指輪",
+    element: "water",
+    stats: { specAtk: 20, specDef: 8 }
+  },
+  {
+    id: "eq_rg_wind_band",
+    slot: "ring",
+    name: "神速の風精リング",
+    element: "wind",
+    stats: { speed: 18, physAtk: 8 }
+  },
+  {
+    id: "eq_rg_eclipse_ring",
+    slot: "ring",
+    name: "日蝕の双極リング",
+    element: "dark",
+    stats: { physAtk: 14, specAtk: 14, maxHp: 45 }
   }
 ];
 
-// ==========================================
-// 2. 武器マスター検索＆インスタンス生成
-// ==========================================
-let weaponUidCounter = 1;
+const EQUIPMENT_MASTER_MAP = new Map(EQUIPMENT_MASTERS.map(e => [e.id, e]));
 
-export function getWeaponMaster(weaponId) {
-  return WEAPONS.find(w => w.id === weaponId) || null;
+export function getEquipmentMaster(masterId) {
+  return EQUIPMENT_MASTER_MAP.get(masterId) || null;
 }
 
 /**
- * プレイヤーが所持・カスタマイズできる武器インスタンスを生成する
+ * 装備インスタンスからレアリティ補正済みの最終ステータスを解決
  */
-export function createWeaponInstance(weaponId) {
-  const master = getWeaponMaster(weaponId);
+export function resolveEquipment(eqInst) {
+  if (!eqInst) return null;
+  const master = EQUIPMENT_MASTER_MAP.get(eqInst.masterId);
   if (!master) return null;
 
+  const rarity = RARITY_ORDER.includes(eqInst.rarity) ? eqInst.rarity : "N";
+  const scale = RARITY_STAT_SCALE[rarity] || 1.0;
+
+  const scaledStats = {};
+  for (const [k, v] of Object.entries(master.stats)) {
+    scaledStats[k] = Math.round(v * scale);
+  }
+
   return {
-    uid: `wpninst_${Date.now()}_${weaponUidCounter++}`,
-    weaponId: master.id,
-    insertedCardUids: [] // 挿入されたカードインスタンスUIDの配列（最大 master.slots 枚）
+    ...master,
+    uid: eqInst.uid,
+    rarity,
+    socketedCardUids: eqInst.socketedCardUids || [],
+    stats: scaledStats
   };
 }
 
-export function resolveWeapon(weaponOrInstance) {
-  if (!weaponOrInstance) return null;
-  if (typeof weaponOrInstance === "string") return getWeaponMaster(weaponOrInstance);
-  if (weaponOrInstance.weaponId) return getWeaponMaster(weaponOrInstance.weaponId);
-  return weaponOrInstance;
-}
-
-// ==========================================
-// 3. カード装備・挿入ルール判定（3分類の厳密チェック）
-// ==========================================
-
-/**
- * 武器スロットにカードを挿入できるか判定する
- * 許可される分類: "weapon"（武器専用）または "universal"（汎用）
- */
-export function canInsertCardToWeapon(cardOrInstance, weaponInstance) {
-  const card = resolveCard(cardOrInstance);
-  const weapon = resolveWeapon(weaponInstance);
-  if (!card || !weapon) return false;
-
-  const isCategoryValid = card.category === "weapon" || card.category === "universal";
-  const hasEmptySlot = (weaponInstance.insertedCardUids?.length || 0) < weapon.slots;
-
-  return isCategoryValid && hasEmptySlot;
-}
-
-/**
- * キャラクター自身にカードを持たせられるか判定する
- * 許可される分類: "character"（キャラ専用）または "universal"（汎用）
- */
-export function canEquipCardToCharacter(cardOrInstance, allyState, allyMaster) {
-  const card = resolveCard(cardOrInstance);
-  if (!card || !allyState || !allyMaster) return false;
-
-  const isCategoryValid = card.category === "character" || card.category === "universal";
-  const hasEmptySlot = (allyState.equippedCardUids?.length || 0) < allyMaster.cardSlots;
-
-  return isCategoryValid && hasEmptySlot;
-}
-
-/**
- * 武器にカードを挿入する（成功したら true）
- */
-export function insertCardToWeapon(weaponInstance, cardUid, cardMaster) {
-  if (!canInsertCardToWeapon(cardMaster, weaponInstance)) return false;
-  if (weaponInstance.insertedCardUids.includes(cardUid)) return false;
-
-  weaponInstance.insertedCardUids.push(cardUid);
-  return true;
-}
-
-/**
- * 武器から指定位置のカードを取り外す（取り外した cardUid を返す）
- */
-export function removeCardFromWeapon(weaponInstance, slotIndex) {
-  if (!weaponInstance || !Array.isArray(weaponInstance.insertedCardUids)) return null;
-  if (slotIndex < 0 || slotIndex >= weaponInstance.insertedCardUids.length) return null;
-
-  const [removedUid] = weaponInstance.insertedCardUids.splice(slotIndex, 1);
-  return removedUid || null;
-}
-
-// ==========================================
-// 4. 三重の属性一致ボーナス判定＆ロードアウト集約
-// ==========================================
-
-/**
- * キャラクターに紐づく「武器の挿入カード」と「キャラ装備カード」をすべて集約する
- * （マイナス乗算の符号反転判定やステータス計算で使用）
- */
-export function collectCharacterAllCards(allyState, ownedWeapons, ownedCards) {
-  const result = [];
-
-  // 1. 装備中の武器に挿入されているカード
-  const weaponInst = ownedWeapons.find(w => w.uid === allyState.equippedWeaponUid) || null;
-  if (weaponInst && Array.isArray(weaponInst.insertedCardUids)) {
-    for (const cUid of weaponInst.insertedCardUids) {
-      const cardInst = ownedCards.find(c => c.uid === cUid);
-      if (cardInst) {
-        result.push({ source: "weapon", instance: cardInst, master: resolveCard(cardInst) });
-      }
-    }
-  }
-
-  // 2. キャラクター自身に装備しているカード
-  if (Array.isArray(allyState.equippedCardUids)) {
-    for (const cUid of allyState.equippedCardUids) {
-      const cardInst = ownedCards.find(c => c.uid === cUid);
-      if (cardInst) {
-        result.push({ source: "character", instance: cardInst, master: resolveCard(cardInst) });
-      }
-    }
-  }
-
-  return result;
-}
-
-/**
- * キャラクターの属性に対して、武器・カードの属性が一致しているか判定しボーナスを算出する
- *
- * 【属性一致ボーナス仕様】
- * ・キャラ属性 ＝ 武器属性（無属性除く）: 武器補正1.2倍 ＋ 総合火力ボーナス +15%
- * ・キャラ属性 ＝ カード属性（無属性除く）: 一致1枚ごとに、そのカードのプラス効果1.25倍 ＋ 総合火力ボーナス +10%
- * ・キャラ・武器・カードの3つすべて一致（三重共鳴）: 追加で総合火力ボーナス +15%
- */
-export function evaluateElementSynergy(allyMaster, weaponMaster, equippedCardMasters) {
-  const charElem = allyMaster?.element || "none";
-  let weaponMatched = false;
-  let matchedCardCount = 0;
-
-  if (charElem !== "none") {
-    if (weaponMaster && weaponMaster.element === charElem) {
-      weaponMatched = true;
-    }
-    for (const card of equippedCardMasters) {
-      if (card && card.element === charElem) {
-        matchedCardCount++;
-      }
-    }
-  }
-
-  const isTripleResonance = weaponMatched && matchedCardCount >= 1;
-
-  // 総合ダメージ・回復などの最終シナジー倍率
-  let synergyMultiplier = 1.0;
-  if (weaponMatched) synergyMultiplier += 0.15;
-  synergyMultiplier += matchedCardCount * 0.10;
-  if (isTripleResonance) synergyMultiplier += 0.15;
-
-  synergyMultiplier = Math.round(synergyMultiplier * 100) / 100;
-
+export function createEquipmentInstance(masterId, rarity = "N") {
   return {
-    weaponMatched,
-    matchedCardCount,
-    isTripleResonance,
-    weaponStatScale: weaponMatched ? 1.2 : 1.0,
-    matchingCardPlusScale: 1.25, // 属性一致したカードのプラス効果倍率
-    synergyMultiplier
+    uid: `eq_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    masterId,
+    rarity,
+    socketedCardUids: []
   };
 }
 
-// ==========================================
-// 5. ショップ用武器ラインナップ生成＆表示整形
-// ==========================================
-
 /**
- * 2ウェーブごとのショップに並べる武器をランダム抽出する
+ * ショップ用のランダム装備を1つ生成（運気レベル反映）
  */
-export function generateShopWeapons(count = 3, waveNumber = 2) {
-  const pool = WEAPONS.filter(w => {
-    // 序盤（ウェーブ4未満）はURが出にくいように調整
-    if (waveNumber < 4 && w.rarity === "UR") return false;
-    return true;
-  });
-
-  const targetPool = pool.length > 0 ? pool : WEAPONS;
-  const picked = [];
-
-  for (let i = 0; i < count; i++) {
-    const item = targetPool[Math.floor(Math.random() * targetPool.length)];
-    picked.push(item);
-  }
-  return picked;
+export function generateShopEquipment(luckLevel = 0) {
+  const master =
+    EQUIPMENT_MASTERS[Math.floor(Math.random() * EQUIPMENT_MASTERS.length)];
+  const rarity = rollCardRarity(luckLevel);
+  const inst = createEquipmentInstance(master.id, rarity);
+  const resolved = resolveEquipment(inst);
+  const scale = RARITY_STAT_SCALE[rarity] || 1.0;
+  const price = Math.round(120 * scale);
+  return { inst, resolved, price };
 }
 
-/**
- * 武器の補正ステータスを1行テキストに整形する
- */
-export function formatWeaponStats(weaponMaster) {
-  if (!weaponMaster || !weaponMaster.statBonus) return "";
+export function formatWeaponStats(eqOrMaster) {
+  if (!eqOrMaster || !eqOrMaster.stats) return "";
+  const s = eqOrMaster.stats;
   const parts = [];
-  for (const [stat, val] of Object.entries(weaponMaster.statBonus)) {
-    if (val === 0) continue;
-    const label = STAT_LABELS[stat] || stat;
-    parts.push(`${label}${val > 0 ? `+${val}` : val}`);
-  }
-  const elemLabel = ELEMENT_LABELS[weaponMaster.element] || "無";
-  return `[${elemLabel}属性 / 枠:${weaponMaster.slots}] ${parts.join(" ")}`;
+  if (s.maxHp) parts.push(`HP+${s.maxHp}`);
+  if (s.physAtk) parts.push(`物攻+${s.physAtk}`);
+  if (s.specAtk) parts.push(`特攻+${s.specAtk}`);
+  if (s.physDef) parts.push(`物防+${s.physDef}`);
+  if (s.specDef) parts.push(`特防+${s.specDef}`);
+  if (s.speed) parts.push(`速度+${s.speed}`);
+  return parts.join(" / ");
 }
