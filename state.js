@@ -22,6 +22,9 @@ export const appState = {
 
 // ==========================================
 // セーブデータの作成・読み込み・保存・初期化
+// ------------------------------------------
+// 最初のステージからしっかり戦えるよう、初期所持カードを16枚に増量！
+// （同じ種類の負乗算ペアを含めており、1ターン目から符号反転を体験できます）
 // ==========================================
 export function createDefaultSaveData() {
   const initialAllies = ALLIES.filter(a => a.unlockCost === 0);
@@ -35,10 +38,20 @@ export function createDefaultSaveData() {
   const w3 = createWeaponInstance("wpn_001");
 
   const starterCardIds = [
-    "crd_001", "crd_004", "crd_005", "crd_002",
-    "crd_006", "crd_003", "crd_009", "crd_007"
+    // 物理攻撃負乗算ペア（2枚揃えると物攻が+2.25倍反転！）
+    "crd_004", "crd_004",
+    // 特殊攻撃負乗算ペア（2枚揃えると特攻が+2.25倍反転！）
+    "crd_005", "crd_005",
+    // 最終攻撃負乗算ペア（2枚揃えると与ダメが+2.56倍反転！）
+    "crd_025", "crd_025",
+    // 基本強化・属性一致用カード群
+    "crd_001", "crd_001",
+    "crd_002", "crd_002",
+    "crd_003", "crd_003",
+    "crd_006", "crd_007",
+    "crd_008", "crd_009"
   ];
-  const ownedCards = starterCardIds.map(id => createCardInstance(id));
+  const ownedCards = starterCardIds.map(id => createCardInstance(id)).filter(Boolean);
 
   return {
     gold: 200,
