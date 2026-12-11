@@ -437,13 +437,35 @@ function renderBattleHandStrip() {
     const angleDeg = Math.round(norm * 26 * spreadFactor * 10) / 10;
     const dropPx = Math.round(norm * norm * 62 * spreadFactor);
 
-    const cardEl = createCardElement(cardInst, {
-      onClick: () => {
-        runState.inspectedHandCardUid = cardInst.uid;
-        renderBattleHandStrip();
-        renderBattleCardInspector();
-      }
+    // 動かない当たり判定スロット
+    const slotEl = document.createElement("div");
+    slotEl.className = "hand-card-slot";
+    slotEl.style.setProperty("--card-overlap", `${overlapPx}px`);
+    slotEl.style.setProperty("--card-z", `${index + 1}`);
+    if (isInspected) slotEl.classList.add("inspected");
+
+    slotEl.addEventListener("click", () => {
+      runState.inspectedHandCardUid = cardInst.uid;
+      renderBattleHandStrip();
+      renderBattleCardInspector();
     });
+
+    // アニメーションするカード本体
+    const cardEl = createCardElement(cardInst);
+    cardEl.style.setProperty("--card-angle", `${angleDeg}deg`);
+    cardEl.style.setProperty("--card-drop", `${dropPx}px`);
+
+    if (assignedAlly) {
+      cardEl.classList.add("consume-checked");
+      const tag = document.createElement("div");
+      tag.className = "consume-tag";
+      tag.textContent = `✓ ${getShortAllyName(assignedAlly.name)}`;
+      cardEl.appendChild(tag);
+    }
+
+    slotEl.appendChild(cardEl);
+    fanContainer.appendChild(slotEl);
+  });
     const cardMaster = resolveCard(cardInst);
     const rarityClass = getRarityCssClass(cardMaster?.rarity);
     cardEl.classList.add(rarityClass);
