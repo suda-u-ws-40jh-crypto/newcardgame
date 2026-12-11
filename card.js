@@ -1,5 +1,5 @@
 // ==========================================
-// card.js : カードデータ定義・パック抽選・マイナス乗算判定
+// card.js : カードマスターデータ・パック抽選・カードDOM生成
 // ==========================================
 
 export const ELEMENT_LABELS = {
@@ -14,385 +14,433 @@ export const ELEMENT_LABELS = {
 export const CATEGORY_LABELS = {
   weapon: "武器専用",
   character: "キャラ専用",
-  universal: "汎用"
+  general: "汎用"
 };
 
 export const STAT_LABELS = {
-  hp: "最大HP",
-  physAtk: "物理攻撃",
-  physDef: "物理防御",
-  specAtk: "特殊攻撃",
-  specDef: "特殊防御",
-  speed: "速度",
-  finalDamage: "最終ダメージ"
+  hp: "HP",
+  physAtk: "物攻",
+  physDef: "物防",
+  specAtk: "特攻",
+  specDef: "特防",
+  speed: "速度"
 };
 
+export const RARITY_CLASS_MAP = {
+  n: "rarity-n",
+  common: "rarity-n",
+  r: "rarity-r",
+  uncommon: "rarity-r",
+  sr: "rarity-sr",
+  rare: "rarity-sr",
+  ssr: "rarity-ssr",
+  epic: "rarity-ssr",
+  ur: "rarity-ur",
+  legendary: "rarity-ur"
+};
+
+export function getRarityCssClass(rarity) {
+  const key = String(rarity || "n").toLowerCase();
+  return RARITY_CLASS_MAP[key] || "rarity-n";
+}
+
 // ==========================================
-// 1. カードマスターデータ
+// カードマスターデータ
 // ------------------------------------------
-// 【カード追加方法】
-// 以下の配列に新しいオブジェクトを追記するだけで自動実装されます。
-// ・category: "weapon"(武器専用) | "character"(キャラ専用) | "universal"(汎用)
-// ・element : "fire" | "water" | "wind" | "light" | "dark" | "none"
-// ・rarity  : "N" | "R" | "SR" | "UR"
-// ・plus    : プラス効果（比率 1）
-// ・minus   : マイナス効果（比率 1.5）
-//    - type: "percent"  -> 割合弱体化（重ねるほどマイナスが加算される）
-//    - type: "multiply" -> マイナス乗算（偶数枚揃うと負×負＝正でプラス反転！）
+// plus.type  : "statMult" | "statFlat" | "damageBonus" | "healTurn" | "lifesteal"
+// minus.type : "percent"（割合弱体化・HP代償） | "multiply"（負乗算：偶数枚でプラス反転）
+// category   : "weapon" | "character" | "general"
+// rarity     : "N" | "R" | "SR" | "SSR" | "UR"
 // ==========================================
 export const CARDS = [
-  // --- 【N（ノーマル）】扱いやすい入門用 ---
+  // --- 初期配布にも使われる基本・乗算カード群 (crd_001 ~ crd_009) ---
   {
     id: "crd_001",
-    name: "火打ちの砥石",
-    category: "weapon",
+    name: "紅蓮の刃",
     element: "fire",
+    category: "weapon",
     rarity: "N",
-    plus: { type: "statMult", stat: "physAtk", value: 1.25 },
-    minus: { type: "percent", stat: "physDef", value: -35 }
+    plus: { type: "statMult", stat: "physAtk", value: 1.3 },
+    minus: { type: "percent", stat: "physDef", value: -15 }
   },
   {
     id: "crd_002",
-    name: "流水の護符",
-    category: "character",
+    name: "蒼氷の魔核",
     element: "water",
+    category: "weapon",
     rarity: "N",
-    plus: { type: "statMult", stat: "specDef", value: 1.3 },
-    minus: { type: "percent", stat: "speed", value: -40 }
+    plus: { type: "statMult", stat: "specAtk", value: 1.3 },
+    minus: { type: "percent", stat: "specDef", value: -15 }
   },
   {
     id: "crd_003",
-    name: "疾風の羽根",
-    category: "universal",
+    name: "疾風の羽飾り",
     element: "wind",
+    category: "character",
     rarity: "N",
-    plus: { type: "statFlat", stat: "speed", value: 14 },
-    minus: { type: "percent", stat: "hp", value: -30 }
+    plus: { type: "statFlat", stat: "speed", value: 25 },
+    minus: { type: "percent", stat: "physDef", value: -12 }
   },
   {
     id: "crd_004",
-    name: "歪んだ鏡片",
-    category: "universal",
-    element: "none",
-    rarity: "N",
-    plus: { type: "statMult", stat: "physAtk", value: 1.15 },
-    minus: { type: "multiply", stat: "finalDamage", value: -1.15 }
+    name: "反転の烙印・火",
+    element: "fire",
+    category: "general",
+    rarity: "R",
+    plus: { type: "statFlat", stat: "physAtk", value: 28 },
+    minus: { type: "multiply", value: -1.5 }
   },
-
-  // --- 【R（レア）】マイナス乗算の起点となる中核パーツ ---
   {
     id: "crd_005",
-    name: "業火の呪印",
-    category: "weapon",
-    element: "fire",
+    name: "反転の烙印・水",
+    element: "water",
+    category: "general",
     rarity: "R",
-    plus: { type: "statMult", stat: "physAtk", value: 1.35 },
-    minus: { type: "multiply", stat: "finalDamage", value: -1.3 }
+    plus: { type: "statFlat", stat: "specAtk", value: 28 },
+    minus: { type: "multiply", value: -1.5 }
   },
   {
     id: "crd_006",
-    name: "逆流する魔導書",
+    name: "聖光の祈り",
+    element: "light",
     category: "character",
-    element: "water",
     rarity: "R",
-    plus: { type: "statMult", stat: "specAtk", value: 1.35 },
-    minus: { type: "multiply", stat: "finalDamage", value: -1.3 }
+    plus: { type: "healTurn", value: 0.15 },
+    minus: { type: "percent", stat: "speed", value: -15 }
   },
   {
     id: "crd_007",
-    name: "真空の刃",
+    name: "吸血の契約",
+    element: "dark",
     category: "weapon",
-    element: "wind",
     rarity: "R",
-    plus: { type: "statFlat", stat: "speed", value: 20 },
-    minus: { type: "percent", stat: "physDef", value: -55 }
+    plus: { type: "lifesteal", value: 0.25 },
+    minus: { type: "percent", stat: "hp", value: -10 }
   },
   {
     id: "crd_008",
-    name: "聖光の代償",
+    name: "鉄壁の重甲",
+    element: "none",
     category: "character",
-    element: "light",
-    rarity: "R",
-    plus: { type: "healTurn", value: 0.3 },
-    minus: { type: "percent", stat: "physAtk", value: -45 }
+    rarity: "N",
+    plus: { type: "statMult", stat: "physDef", value: 1.4 },
+    minus: { type: "percent", stat: "speed", value: -20 }
   },
   {
     id: "crd_009",
-    name: "影縫いの契約",
-    category: "universal",
-    element: "dark",
-    rarity: "R",
-    plus: { type: "lifesteal", value: 0.25 },
-    minus: { type: "multiply", stat: "finalDamage", value: -1.25 }
+    name: "無色の楔",
+    element: "none",
+    category: "general",
+    rarity: "N",
+    plus: { type: "damageBonus", value: 1.2 },
+    minus: { type: "percent", stat: "hp", value: -8 }
   },
 
-  // --- 【SR（スーパーレア）】ハイリスク・ハイリターン ---
+  // --- SR（スーパーレア） ---
   {
     id: "crd_010",
-    name: "紅蓮の狂戦士",
-    category: "character",
+    name: "烈火の逆理",
     element: "fire",
+    category: "weapon",
     rarity: "SR",
-    plus: { type: "statMult", stat: "physAtk", value: 1.55 },
-    minus: { type: "multiply", stat: "finalDamage", value: -1.45 }
+    plus: { type: "statMult", stat: "physAtk", value: 1.45 },
+    minus: { type: "multiply", value: -1.8 }
   },
   {
     id: "crd_011",
-    name: "深淵の氷晶コア",
-    category: "weapon",
+    name: "深淵の渦流",
     element: "water",
+    category: "character",
     rarity: "SR",
-    plus: { type: "statMult", stat: "specAtk", value: 1.6 },
-    minus: { type: "percent", stat: "hp", value: -65 }
+    plus: { type: "statMult", stat: "specAtk", value: 1.45 },
+    minus: { type: "multiply", value: -1.8 }
   },
   {
     id: "crd_012",
-    name: "暴風の逆転装置",
-    category: "universal",
+    name: "嵐翼の加速陣",
     element: "wind",
+    category: "general",
     rarity: "SR",
-    plus: { type: "statFlat", stat: "speed", value: 30 },
-    minus: { type: "multiply", stat: "finalDamage", value: -1.4 }
+    plus: { type: "statFlat", stat: "speed", value: 45 },
+    minus: { type: "multiply", value: -1.6 }
   },
   {
     id: "crd_013",
-    name: "天罰のプリズム",
-    category: "weapon",
+    name: "白夜の聖印",
     element: "light",
+    category: "weapon",
     rarity: "SR",
-    plus: { type: "damageBonus", value: 1.5 },
-    minus: { type: "percent", stat: "specDef", value: -75 }
+    plus: { type: "damageBonus", value: 1.4 },
+    minus: { type: "percent", stat: "physDef", value: -20 }
   },
   {
     id: "crd_014",
-    name: "奈落の共鳴石",
-    category: "universal",
+    name: "常闇の代償",
     element: "dark",
+    category: "general",
     rarity: "SR",
-    plus: { type: "statMult", stat: "specAtk", value: 1.5 },
-    minus: { type: "multiply", stat: "finalDamage", value: -1.5 }
+    plus: { type: "lifesteal", value: 0.35 },
+    minus: { type: "multiply", value: -1.7 }
   },
-
-  // --- 【UR（ウルトラレア）】極限のリスク（1:1.5）を背負う切り札 ---
   {
     id: "crd_015",
-    name: "太陽炉・オーバーロード",
-    category: "weapon",
+    name: "狂戦士の血誓",
     element: "fire",
-    rarity: "UR",
-    plus: { type: "damageBonus", value: 1.8 },
-    minus: { type: "multiply", stat: "finalDamage", value: -1.75 }
+    category: "character",
+    rarity: "SR",
+    plus: { type: "damageBonus", value: 1.5 },
+    minus: { type: "percent", stat: "hp", value: -18 }
   },
+
+  // --- SSR（ダブルスーパーレア） ---
   {
     id: "crd_016",
-    name: "創世と終焉の天秤",
-    category: "character",
-    element: "light",
-    rarity: "UR",
-    plus: { type: "statMult", stat: "physAtk", value: 1.85 },
-    minus: { type: "percent", stat: "hp", value: -85 }
+    name: "業火の反転天秤",
+    element: "fire",
+    category: "general",
+    rarity: "SSR",
+    plus: { type: "statMult", stat: "physAtk", value: 1.6 },
+    minus: { type: "multiply", value: -2.2 }
   },
   {
     id: "crd_017",
-    name: "虚無の特異点",
-    category: "universal",
+    name: "零度の虚数鏡",
+    element: "water",
+    category: "weapon",
+    rarity: "SSR",
+    plus: { type: "statMult", stat: "specAtk", value: 1.6 },
+    minus: { type: "multiply", value: -2.2 }
+  },
+  {
+    id: "crd_018",
+    name: "天翔ける神風",
+    element: "wind",
+    category: "character",
+    rarity: "SSR",
+    plus: { type: "statFlat", stat: "speed", value: 70 },
+    minus: { type: "multiply", value: -2.0 }
+  },
+  {
+    id: "crd_019",
+    name: "星輝の再生律",
+    element: "light",
+    category: "character",
+    rarity: "SSR",
+    plus: { type: "healTurn", value: 0.3 },
+    minus: { type: "multiply", value: -1.9 }
+  },
+  {
+    id: "crd_020",
+    name: "奈落の覇印",
     element: "dark",
+    category: "weapon",
+    rarity: "SSR",
+    plus: { type: "damageBonus", value: 1.7 },
+    minus: { type: "percent", stat: "hp", value: -22 }
+  },
+
+  // --- UR（ウルトラレア） ---
+  {
+    id: "crd_021",
+    name: "虚無乗算・Ω",
+    element: "dark",
+    category: "general",
     rarity: "UR",
-    plus: { type: "damageBonus", value: 1.75 },
-    minus: { type: "multiply", stat: "finalDamage", value: -1.8 }
+    plus: { type: "damageBonus", value: 1.8 },
+    minus: { type: "multiply", value: -2.8 }
+  },
+  {
+    id: "crd_022",
+    name: "創世の反転核",
+    element: "light",
+    category: "general",
+    rarity: "UR",
+    plus: { type: "statMult", stat: "specAtk", value: 1.85 },
+    minus: { type: "multiply", value: -2.6 }
+  },
+  {
+    id: "crd_023",
+    name: "終焉の紅蓮星",
+    element: "fire",
+    category: "weapon",
+    rarity: "UR",
+    plus: { type: "statMult", stat: "physAtk", value: 1.9 },
+    minus: { type: "multiply", value: -2.7 }
+  },
+  {
+    id: "crd_024",
+    name: "無限回廊の鍵",
+    element: "none",
+    category: "character",
+    rarity: "UR",
+    plus: { type: "lifesteal", value: 0.5 },
+    minus: { type: "multiply", value: -2.5 }
   }
 ];
 
-// ==========================================
-// 2. カードマスター検索＆インスタンス生成（無限所持対応）
-// ==========================================
-let instanceCounter = 1;
+const CARD_MAP = new Map(CARDS.map(c => [c.id, c]));
 
-/**
- * カードIDからマスターデータを取得する
- */
+let cardInstanceSeq = 1;
+
 export function getCardMaster(cardId) {
-  return CARDS.find(c => c.id === cardId) || null;
+  return CARD_MAP.get(cardId) || null;
 }
 
-/**
- * プレイヤーの無限倉庫で個別管理するためのカードインスタンスを生成する
- * 同じ種類のカードを何枚でも所持・同時装備できるようにするための一意IDを付与
- */
 export function createCardInstance(cardId) {
   const master = getCardMaster(cardId);
-  if (!master) return null;
+  if (!master) {
+    console.warn(`[card.js] 未定義のカードIDです: ${cardId}`);
+    return null;
+  }
   return {
-    uid: `cinst_${Date.now()}_${instanceCounter++}`,
+    uid: `cinst_${Date.now().toString(36)}_${cardInstanceSeq++}_${Math.random().toString(36).slice(2, 6)}`,
     cardId: master.id
   };
 }
 
-/**
- * インスタンスまたはIDからマスターデータを解決するヘルパー
- */
-export function resolveCard(cardOrInstance) {
-  if (!cardOrInstance) return null;
-  if (typeof cardOrInstance === "string") return getCardMaster(cardOrInstance);
-  if (cardOrInstance.cardId) return getCardMaster(cardOrInstance.cardId);
-  return cardOrInstance;
-}
-
-// ==========================================
-// 3. カードパック生成（通常10枚 / エンドレスでは枚数増加）
-// ==========================================
-const RARITY_WEIGHTS = [
-  { rarity: "N", weight: 45 },
-  { rarity: "R", weight: 32 },
-  { rarity: "SR", weight: 17 },
-  { rarity: "UR", weight: 6 }
-];
-
-/**
- * 指定枚数のカードパックを抽選してインスタンス配列で返す
- * @param {number} count 封入枚数（デフォルト10枚）
- * @param {number} waveBonus 高レア率へのボーナス（エンドレス深層用）
- */
-export function generateCardPack(count = 10, waveBonus = 0) {
-  const pack = [];
-
-  for (let i = 0; i < count; i++) {
-    const rolledRarity = rollRarity(waveBonus);
-    const pool = CARDS.filter(c => c.rarity === rolledRarity);
-    const targetPool = pool.length > 0 ? pool : CARDS;
-    const chosen = targetPool[Math.floor(Math.random() * targetPool.length)];
-    pack.push(createCardInstance(chosen.id));
+export function resolveCard(cardInstanceOrId) {
+  if (!cardInstanceOrId) return null;
+  if (typeof cardInstanceOrId === "string") {
+    return getCardMaster(cardInstanceOrId);
   }
-
-  return pack;
-}
-
-function rollRarity(waveBonus = 0) {
-  // waveBonusに応じてNの重みを少し下げ、SR/URを少し出やすくする
-  const adjusted = RARITY_WEIGHTS.map(item => {
-    if (item.rarity === "N") return { ...item, weight: Math.max(15, item.weight - waveBonus * 2) };
-    if (item.rarity === "SR") return { ...item, weight: item.weight + waveBonus };
-    if (item.rarity === "UR") return { ...item, weight: item.weight + waveBonus * 0.5 };
-    return item;
-  });
-
-  const totalWeight = adjusted.reduce((sum, item) => sum + item.weight, 0);
-  let rand = Math.random() * totalWeight;
-
-  for (const item of adjusted) {
-    if (rand < item.weight) return item.rarity;
-    rand -= item.weight;
+  if (cardInstanceOrId.cardId) {
+    return getCardMaster(cardInstanceOrId.cardId);
   }
-  return "N";
-}
-
-// ==========================================
-// 4. マイナス乗算の符号反転計算（(-) × (-) ＝ (+)）
-// ==========================================
-/**
- * 装備・使用されているカード群から「マイナス乗算」の合成倍率を計算する
- * 奇数枚ならマイナス（逆効果）、偶数枚ならプラス（超強化）に反転する
- *
- * @param {Array} cardList カードマスターまたはインスタンスの配列
- * @returns {{
- *   multiplier: number,
- *   multiplyCount: number,
- *   isFlippedPositive: boolean,
- *   isNegativeDanger: boolean
- * }}
- */
-export function evaluateMultiplySign(cardList) {
-  let multiplier = 1.0;
-  let multiplyCount = 0;
-
-  for (const item of cardList) {
-    const card = resolveCard(item);
-    if (!card || !card.minus) continue;
-
-    if (card.minus.type === "multiply") {
-      multiplier *= card.minus.value; // 負の数をそのまま掛け合わせる
-      multiplyCount++;
-    }
+  if (cardInstanceOrId.id) {
+    return getCardMaster(cardInstanceOrId.id);
   }
-
-  // 小数点誤差を丸める（例: 1.6900000000000002 -> 1.69）
-  multiplier = Math.round(multiplier * 1000) / 1000;
-
-  return {
-    multiplier,
-    multiplyCount,
-    isFlippedPositive: multiplyCount >= 2 && multiplier > 0,
-    isNegativeDanger: multiplyCount % 2 === 1 && multiplier < 0
-  };
+  return null;
 }
 
 // ==========================================
-// 5. 効果テキスト整形＆カードDOM要素生成（UI共通部品）
+// 効果テキスト整形
 // ==========================================
 export function formatPlusText(plus) {
+  if (!plus) return "";
   const statName = STAT_LABELS[plus.stat] || "";
   switch (plus.type) {
     case "statMult":
-      return `【＋】${statName} ×${plus.value}`;
+      return `＋ ${statName} ×${plus.value}`;
     case "statFlat":
-      return `【＋】${statName} +${plus.value}`;
+      return `＋ ${statName} +${plus.value}`;
     case "damageBonus":
-      return `【＋】与ダメージ ×${plus.value}`;
+      return `＋ 与ダメ ×${plus.value}`;
     case "healTurn":
-      return `【＋】ターン終了時HP ${Math.round(plus.value * 100)}%回復`;
+      return `＋ 毎ターン回復 ${Math.round(plus.value * 100)}%`;
     case "lifesteal":
-      return `【＋】与ダメの ${Math.round(plus.value * 100)}%HP吸収`;
+      return `＋ HP吸収 ${Math.round(plus.value * 100)}%`;
     default:
-      return "【＋】特殊強化";
+      return "＋ 特殊強化";
   }
 }
 
 export function formatMinusText(minus) {
-  const statName = STAT_LABELS[minus.stat] || "";
-  if (minus.type === "percent") {
-    return `【－割合】${statName} ${minus.value}%`;
-  }
+  if (!minus) return "";
   if (minus.type === "multiply") {
-    return `【×負乗算】${statName} ×(${minus.value})`;
+    return `× (${minus.value}) 負乗算`;
   }
-  return "【－】弱体化";
+  if (minus.type === "percent") {
+    const statName = STAT_LABELS[minus.stat] || "";
+    if (minus.stat === "hp") {
+      return `－ 現在HP ${Math.abs(minus.value)}% 消費`;
+    }
+    return `－ ${statName} ${Math.abs(minus.value)}% 低下`;
+  }
+  return "－ デメリット効果";
 }
 
-/**
- * カードのHTML要素を生成する
- * @param {Object} cardOrInstance カードマスターまたはインスタンス
- * @param {Object} options { selected: boolean, onClick: Function, extraBadge: string }
- */
-export function createCardElement(cardOrInstance, options = {}) {
-  const card = resolveCard(cardOrInstance);
-  if (!card) return document.createElement("div");
+// ==========================================
+// パック抽選（進行度 rarityBoostLevel に応じて高レア確率上昇）
+// ==========================================
+export function generateCardPack(count = 10, rarityBoostLevel = 0) {
+  const boost = Math.max(0, Number(rarityBoostLevel) || 0);
+  const weights = {
+    N: Math.max(12, 42 - boost * 6),
+    R: Math.max(18, 32 - boost * 2),
+    SR: 18 + boost * 3,
+    SSR: 6 + boost * 3,
+    UR: 2 + boost * 2
+  };
+
+  const byRarity = {
+    N: CARDS.filter(c => c.rarity === "N"),
+    R: CARDS.filter(c => c.rarity === "R"),
+    SR: CARDS.filter(c => c.rarity === "SR"),
+    SSR: CARDS.filter(c => c.rarity === "SSR"),
+    UR: CARDS.filter(c => c.rarity === "UR")
+  };
+
+  const totalWeight = Object.values(weights).reduce((a, b) => a + b, 0);
+  const result = [];
+
+  for (let i = 0; i < count; i++) {
+    let roll = Math.random() * totalWeight;
+    let pickedRarity = "N";
+    for (const [rar, w] of Object.entries(weights)) {
+      roll -= w;
+      if (roll <= 0) {
+        pickedRarity = rar;
+        break;
+      }
+    }
+    const pool = byRarity[pickedRarity]?.length ? byRarity[pickedRarity] : CARDS;
+    const pickedMaster = pool[Math.floor(Math.random() * pool.length)];
+    result.push(createCardInstance(pickedMaster.id));
+  }
+
+  return result;
+}
+
+// ==========================================
+// カードDOM要素の生成（レアリティ別デザイン対応）
+// ==========================================
+export function createCardElement(cardInst, options = {}) {
+  const { selected = false, extraBadge = "", onClick = null } = options;
+  const card = resolveCard(cardInst);
 
   const el = document.createElement("div");
-  // card.js の createCardElement 内に追加（変数名は el / cardEl など既存の要素変数に合わせてください）
-  const rarityKey = String(card.rarity || "N").toLowerCase();
-  el.classList.add(`rarity-${rarityKey}`);
-  el.className = `game-card rarity-${card.rarity}`;
-  if (options.selected) el.classList.add("selected");
+  el.className = "game-card";
 
-  const elemName = ELEMENT_LABELS[card.element] || "無";
-  const catName = CATEGORY_LABELS[card.category] || "汎用";
-  const minusClass =
+  if (!card) {
+    el.textContent = "不明なカード";
+    return el;
+  }
+
+  el.classList.add(getRarityCssClass(card.rarity));
+  if (selected) el.classList.add("selected");
+
+  const minusColor =
     card.minus.type === "multiply"
-      ? "card-effect-minus-multiply"
-      : "card-effect-minus-percent";
+      ? "var(--minus-multiply-color)"
+      : "var(--minus-percent-color)";
 
   el.innerHTML = `
-    <div class="card-top">
-      <span class="card-category">${catName}</span>
-      <span class="elem-badge elem-${card.element}">${elemName}</span>
-      <strong>${card.rarity}</strong>
+    <div class="card-top-row" style="display:flex; justify-content:space-between; align-items:center; gap:4px; margin-bottom:4px;">
+      <span class="elem-badge elem-${card.element}">${ELEMENT_LABELS[card.element] || "無"}</span>
+      <span class="card-category">${CATEGORY_LABELS[card.category] || "汎用"} / ${card.rarity}</span>
     </div>
-    <div class="card-title">${card.name}</div>
-    <div class="card-effect-plus">${formatPlusText(card.plus)}</div>
-    <div class="${minusClass}">${formatMinusText(card.minus)}</div>
-    ${options.extraBadge ? `<div class="sign-badge sign-positive-flipped">${options.extraBadge}</div>` : ""}
+    <div class="card-name" style="font-weight:bold; font-size:0.9rem; margin-bottom:6px; line-height:1.25;">
+      ${card.name}
+    </div>
+    <div class="card-effects" style="display:flex; flex-direction:column; gap:4px; font-size:0.78rem; margin-top:auto;">
+      <div class="card-plus" style="color:var(--plus-color); font-weight:600;">
+        ${formatPlusText(card.plus)}
+      </div>
+      <div class="card-minus" style="color:${minusColor}; font-weight:600;">
+        ${formatMinusText(card.minus)}
+      </div>
+    </div>
+    ${
+      extraBadge
+        ? `<div class="card-extra-badge" style="margin-top:6px; font-size:0.72rem; font-weight:bold; text-align:center; padding:2px 6px; border-radius:4px; background:rgba(59,130,246,0.28); color:#bfdbfe;">${extraBadge}</div>`
+        : ""
+    }
   `;
 
-  if (typeof options.onClick === "function") {
-    el.addEventListener("click", () => options.onClick(cardOrInstance, card));
+  if (typeof onClick === "function") {
+    el.style.cursor = "pointer";
+    el.addEventListener("click", () => onClick(cardInst, card));
   }
+
+  return el;
+}
