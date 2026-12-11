@@ -1,159 +1,245 @@
 // ==========================================
-// system.js : ゲーム全体の進行管理・中間ショップ4大上限解放・パック開封・リザルト制御
+// system.js : ゲーム全体のエントリーポイント・進行制御・ウェーブ遷移・中断再開
 // ==========================================
 
-import {
-  RARITY_ORDER,
-  getRarityDropRatesPercent,
-  createCardInstance,
-  generatePackCards,
-  createCardElement
-} from "./card.js";
-
-import {
-  createEquipmentInstance,
-  generateShopEquipment,
-  formatWeaponStats
-} from "./weapon.js";
+import * as StateMod from "./state.js";
+import * as CharMod from "./character.js";
 
 import {
   appState,
-  createDefaultUpgrades,
+  EQUIP_SLOT_KEYS,
   createDefaultCardFilter,
-  getMaxSocketsPerEquipment,
-  getCurrentPackDrawCount,
+  createDefaultUpgrades,
   getCurrentTurnConsumeLimit,
-  loadSaveData,
   persistSaveData,
-  resumeSuspendedBattleRun,
   clearSuspendedBattleRun
 } from "./state.js";
 
 import {
-  renderHomeScreen,
-  renderPartySlotsEditor,
-  updateTopResourceHeader,
-  getAllyMasterById
-} from "./ui_home.js";
-
-import {
   renderBattleScreen,
+  renderBattleSidebar,
   handleExecuteTurn
 } from "./ui_battle.js";
 
-/**
- * 1ターン1キャラあたりの消費枚数解放ステップ（3枚 → … → 無限∞）
- */
-const CONSUME_LIMIT_STEPS = [3, 4, 5, 6, 8, 10, Infinity];
+import {
+  initShopStock,
+  renderShopScreen
+} from "./ui_shop.js";
+
+import {
+  syncGlobalHeaderStats,
+  switchScreen,
+  openWavePackScreen,
+  openResultScreen
+} from "./ui_flow.js";
+
+import {
+  renderHomeScreen
+} from "./ui_home.js";
 
 /**
- * 初期セーブデータの生成（初回起動・リセット時）
+ * ステージマスター定義
  */
-function createInitialSaveData() {
-  const initialEquipments = [
-    createEquipmentInstance("eq_wp_iron_sword", "N"),
-    createEquipmentInstance("eq_wp_aqua_staff", "N"),
-    createEquipmentInstance("eq_wp_gale_dagger", "N"),
-    createEquipmentInstance("eq_hm_knight_helm", "N"),
-    createEquipmentInstance("eq_nk_sun_amulet", "N"),
-    createEquipmentInstance("eq_rg_ruby_ring", "N")
-  ];
+export const STAGE_LIST = [
+  {
+    id: "stage_1",
+    name: "第1章：境界の廃墟",
+    description: "負乗算反転の基本を学ぶ全3ウェーブの入門ステージ。",
+    totalWaves: 3,
+    maxTurns: 7,
+    levelScale: 1.0,
+    unlockCost: 0
+  },
+  {
+    id: "stage_2",
+    name: "第2章：紅蓮と蒼流の峡谷",
+    description: "属性相性と役割分担（後衛保護・防御役）が鍵となる全4ウェーブ。",
+    totalWaves: 4,
+    maxTurns: 8,
+    levelScale: 1.35,
+    unlockCost: 0
+  },
+  {
+    id: "stage_3",
+    name: "第3章：反転魔導の尖塔",
+    description: "2ウェーブ突破ごとに中間ショップが開く全4ウェーブの難関。",
+    totalWaves: 4,
+    maxTurns: 8,
+    levelScale: 1.75,
+    unlockCost: 0
+  },
+  {
+    id: "stage_4",
+    name: "第4章：虚無と星辰の回廊",
+    description: "高火力ボスが待ち受ける全6ウェーブ。中間ショップ2回経由。",
+    totalWaves: 6,
+    maxTurns: 9,
+    levelScale: 2.25,
+    unlockCost: 0
+  }
+];
 
-  const initialCards = [
-    createCardInstance("c_phys_brand_fire", "N"),
-    createCardInstance("c_phys_brand_wind", "N"),
-    createCardInstance("c_spec_brand_water", "N"),
-    createCardInstance("c_spec_brand_light", "N"),
-    createCardInstance("c_final_brand_dark", "N"),
-    createCardInstance("c_final_brand_none", "N"),
-    createCardInstance("c_berserk_fire", "N"),
-    createCardInstance("c_aegis_water", "N"),
-    createCardInstance("c_regen_light", "N")
-  ];
+/**
+ * 敵テンプレートプール
+ */
+const ENEMY_TEMPLATES = [
+  { name: "シャドウハウンド", element: "dark", hp: 165, physAtk: 34, specAtk: 14, physDef: 18, specDef: 16, speed: 35, gold: 45 },
+  { name: "フレイムインプ", element: "fire", hp: 155, physAtk: 18, specAtk: 36, physDef: 16, specDef: 22, speed: 38, gold: 48 },
+  { name: "アクアゴーレム", element: "water", hp: 230, physAtk: 30, specAtk: 20, physDef: 32, specDef: 24, speed: 20, gold: 55 },
+  { name: "ゲイルワイバーン", element: "wind", hp: 175, physAtk: 38, specAtk: 24, physDef: 20, specDef: 20, speed: 46, gold: 55 },
+  { name: "セラフィムナイト", element: "light", hp: 210, physAtk: 36, specAtk: 32, physDef: 28, specDef: 28, speed: 33, gold: 65 },
+  { name: "アビスキメラ（BOSS）", element: "dark", hp: 360, physAtk: 48, specAtk: 46, physDef: 34, specDef: 34, speed: 36, gold: 130, isBoss: true }
+];
 
-  return {
-    gold: 350,
-    maxPartySize: 3,
-    unlockedAllyIds: ["ally_ignis", "ally_aqua", "ally_ventus"],
-    partyAllyIds: ["ally_ignis", "ally_aqua", "ally_ventus"],
-    ownedEquipments: initialEquipments,
-    ownedCards: initialCards,
-    upgrades: createDefaultUpgrades(),
-    allyLoadouts: {
-      ally_ignis: {
-        weapon: initialEquipments[0].uid,
-        helmet: null,
-        necklace: null,
-        ring: initialEquipments[5].uid,
-        charCardUids: [],
-        selectedSkills: ["sk_slash", "sk_flame_burst", "sk_power_charge", "sk_all_cleave"]
-      },
-      ally_aqua: {
-        weapon: initialEquipments[1].uid,
-        helmet: null,
-        necklace: initialEquipments[4].uid,
-        ring: null,
-        charCardUids: [],
-        selectedSkills: ["sk_aqua_bolt", "sk_heal_single", "sk_heal_all", "sk_party_buff"]
-      },
-      ally_ventus: {
-        weapon: initialEquipments[2].uid,
-        helmet: initialEquipments[3].uid,
-        necklace: null,
-        ring: null,
-        charCardUids: [],
-        selectedSkills: ["sk_shield_bash", "sk_gale_pierce", "sk_iron_guard", "sk_party_buff"]
+/**
+ * キャラクターマスター一覧を取得（character.js のエクスポート形式を柔軟に吸収）
+ */
+export function getAllCharacterMasters() {
+  if (Array.isArray(CharMod.ALLY_ROSTER)) return CharMod.ALLY_ROSTER;
+  if (Array.isArray(CharMod.ALLY_MASTER)) return CharMod.ALLY_MASTER;
+  if (CharMod.ALLY_MASTER && typeof CharMod.ALLY_MASTER === "object") {
+    return Object.values(CharMod.ALLY_MASTER);
+  }
+  return [];
+}
+
+export function findCharacterMaster(allyId) {
+  if (typeof CharMod.getAllyMaster === "function") {
+    const found = CharMod.getAllyMaster(allyId);
+    if (found) return found;
+  }
+  return getAllCharacterMasters().find(a => (a.id || a.allyId) === allyId) || null;
+}
+
+/**
+ * セーブデータの初期読み込みと欠損フィールドの安全な補完
+ */
+function ensureInitializedSaveData() {
+  if (typeof StateMod.loadSaveData === "function") {
+    StateMod.loadSaveData();
+  } else if (!appState.saveData) {
+    const raw = localStorage.getItem("neg_rpg_save_v1");
+    if (raw) {
+      try {
+        appState.saveData = JSON.parse(raw);
+      } catch {
+        appState.saveData = null;
       }
     }
-  };
+  }
+
+  if (!appState.saveData) {
+    appState.saveData = {
+      gold: 300,
+      ownedCards: [],
+      ownedEquipments: [],
+      unlockedAllyIds: [],
+      partyAllyIds: [],
+      allyLoadouts: {},
+      clearedStageIds: [],
+      upgrades: createDefaultUpgrades(),
+      suspendedRun: null
+    };
+  }
+
+  const sd = appState.saveData;
+  if (typeof sd.gold !== "number") sd.gold = 300;
+  if (!Array.isArray(sd.ownedCards)) sd.ownedCards = [];
+  if (!Array.isArray(sd.ownedEquipments)) sd.ownedEquipments = [];
+  if (!Array.isArray(sd.clearedStageIds)) sd.clearedStageIds = [];
+  if (!sd.upgrades) sd.upgrades = createDefaultUpgrades();
+  if (!sd.allyLoadouts) sd.allyLoadouts = {};
+
+  const roster = getAllCharacterMasters();
+  if (!Array.isArray(sd.unlockedAllyIds) || sd.unlockedAllyIds.length === 0) {
+    sd.unlockedAllyIds = roster
+      .filter(c => c.unlockedByDefault || !c.unlockCost)
+      .map(c => c.id || c.allyId);
+    if (sd.unlockedAllyIds.length === 0 && roster.length > 0) {
+      sd.unlockedAllyIds = roster.slice(0, 3).map(c => c.id || c.allyId);
+    }
+  }
+
+  if (!Array.isArray(sd.partyAllyIds) || sd.partyAllyIds.length === 0) {
+    sd.partyAllyIds = sd.unlockedAllyIds.slice(0, 3);
+  }
+
+  for (const allyId of sd.unlockedAllyIds) {
+    if (!sd.allyLoadouts[allyId]) {
+      const m = findCharacterMaster(allyId);
+      sd.allyLoadouts[allyId] = {
+        weapon: null,
+        helmet: null,
+        necklace: null,
+        ring: null,
+        charCardUids: [],
+        selectedSkills: m?.defaultSkills ? [...m.defaultSkills] : ["sk_slash"]
+      };
+    } else {
+      for (const slotKey of EQUIP_SLOT_KEYS) {
+        if (!(slotKey in sd.allyLoadouts[allyId])) {
+          sd.allyLoadouts[allyId][slotKey] = null;
+        }
+      }
+      if (!Array.isArray(sd.allyLoadouts[allyId].charCardUids)) {
+        sd.allyLoadouts[allyId].charCardUids = [];
+      }
+    }
+  }
+
+  persistSaveData();
 }
 
 /**
- * 画面切り替えヘルパー
+ * 拠点画面へ遷移して描画
  */
-function switchScreen(screenId, badgeLabel) {
-  document.querySelectorAll(".screen").forEach(el => el.classList.remove("active"));
-  document.getElementById(screenId)?.classList.add("active");
-  const badge = document.getElementById("mode-badge");
-  if (badge && badgeLabel) badge.textContent = badgeLabel;
-  updateTopResourceHeader();
+export function goToHomeScreen() {
+  ensureInitializedSaveData();
+  switchScreen("screen-home", "拠点・出撃準備");
+  renderHomeScreen({
+    stages: STAGE_LIST,
+    onStartStage: stageId => startStageRun(stageId, false),
+    onStartEndless: () => startStageRun("stage_endless", true),
+    onResumeSuspended: () => resumeSuspendedRun()
+  });
 }
 
 /**
- * ウェーブ用の敵パーティ生成
+ * ウェーブに応じた敵編成を生成
  */
-function generateWaveEnemies(stageConfig, waveNumber) {
-  const lv = (stageConfig.enemyLevel || 1) + Math.floor((waveNumber - 1) * 0.7);
-  const templates = [
-    { name: "紅蓮の魔狼", element: "fire", hp: 160, phys: 34, spec: 14, pDef: 18, sDef: 14, spd: 28 },
-    { name: "蒼氷の精霊", element: "water", hp: 150, phys: 14, spec: 38, pDef: 14, sDef: 24, spd: 32 },
-    { name: "疾風のハーピー", element: "wind", hp: 145, phys: 30, spec: 22, pDef: 15, sDef: 16, spd: 42 },
-    { name: "聖堂の石像兵", element: "light", hp: 230, phys: 36, spec: 28, pDef: 32, sDef: 28, spd: 18 },
-    { name: "深淵の影騎士", element: "dark", hp: 210, phys: 44, spec: 36, pDef: 22, sDef: 22, spd: 35 }
-  ];
+function generateWaveEnemies(waveNumber, totalWaves, levelScale) {
+  const isBossWave =
+    (totalWaves !== Infinity && waveNumber === totalWaves) ||
+    waveNumber % 3 === 0;
 
-  const count = Math.min(3, 1 + Math.floor((waveNumber + 1) / 2));
+  const scale = levelScale * (1 + (waveNumber - 1) * 0.22);
+  const count = isBossWave ? 2 : Math.min(3, 1 + Math.floor((waveNumber + 1) / 2));
+  const normalPool = ENEMY_TEMPLATES.filter(e => !e.isBoss);
+  const bossPool = ENEMY_TEMPLATES.filter(e => e.isBoss);
+
   const enemies = [];
-
   for (let i = 0; i < count; i++) {
-    const tpl = templates[(waveNumber + i) % templates.length];
-    const scale = 1 + (lv - 1) * 0.35;
+    const useBoss = isBossWave && i === 0 && bossPool.length > 0;
+    const tpl = useBoss
+      ? bossPool[Math.floor(Math.random() * bossPool.length)]
+      : normalPool[Math.floor(Math.random() * normalPool.length)];
+
     const maxHp = Math.round(tpl.hp * scale);
     enemies.push({
-      uid: `enemy_${waveNumber}_${i}_${Date.now()}`,
-      name: `${tpl.name} Lv.${lv}`,
+      uid: `enemy_${waveNumber}_${i}_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      name: count > 1 && !useBoss ? `${tpl.name} ${String.fromCharCode(65 + i)}` : tpl.name,
       element: tpl.element,
       maxHp,
       currentHp: maxHp,
       stats: {
-        physAtk: Math.round(tpl.phys * scale),
-        specAtk: Math.round(tpl.spec * scale),
-        physDef: Math.round(tpl.pDef * scale),
-        specDef: Math.round(tpl.sDef * scale),
-        speed: Math.round(tpl.spd + lv * 2)
+        physAtk: Math.round(tpl.physAtk * scale),
+        specAtk: Math.round(tpl.specAtk * scale),
+        physDef: Math.round(tpl.physDef * scale),
+        specDef: Math.round(tpl.specDef * scale),
+        speed: Math.round(tpl.speed * (1 + (waveNumber - 1) * 0.05))
       },
-      tempModifiers: { physAtk: 1, specAtk: 1, physDef: 1, specDef: 1 },
-      goldReward: Math.round(65 * scale),
+      goldReward: Math.round(tpl.gold * scale),
+      tempModifiers: { physAtk: 1, specAtk: 1, physDef: 1, specDef: 1, speed: 0 },
       latestHitInfo: null
     });
   }
@@ -162,321 +248,298 @@ function generateWaveEnemies(stageConfig, waveNumber) {
 }
 
 /**
- * 出撃パーティーからバトル用の味方ユニット配列を構築
+ * 新規ステージまたはエンドレスモードに出撃開始
  */
-function buildBattleAlliesFromParty() {
+export function startStageRun(stageId, isEndless = false) {
   const { saveData } = appState;
-  const allies = [];
+  if (!saveData) return;
 
-  for (const allyId of saveData.partyAllyIds || []) {
-    const master = getAllyMasterById(allyId);
-    if (!master) continue;
-    const loadout = saveData.allyLoadouts?.[allyId] || {};
-    const maxHp = master.baseStats.maxHp;
-
-    allies.push({
-      allyId: master.id,
-      name: master.name,
-      element: master.element,
-      role: master.role,
-      maxHp,
-      currentHp: maxHp,
-      baseStats: { ...master.baseStats },
-      selectedSkills: loadout.selectedSkills || (master.skillPool || []).slice(0, 4),
-      tempModifiers: { physAtk: 1, specAtk: 1, physDef: 1, specDef: 1, speed: 0 },
-      latestHitInfo: null
-    });
-  }
-
-  return allies;
-}
-
-/**
- * 新規ステージ出撃開始
- */
-function startStageRun(stageConfig) {
-  const allies = buildBattleAlliesFromParty();
-  if (allies.length === 0) {
-    alert("出撃パーティーに1人以上編成してください。");
+  if (!saveData.partyAllyIds || saveData.partyAllyIds.length === 0) {
+    alert("出撃パーティーに1人以上のキャラクターを編成してください。");
     return;
   }
 
-  const plannedActions = {};
-  for (const a of allies) {
-    plannedActions[a.allyId] = {
-      skillId: a.selectedSkills[0] || "",
-      targetEnemyUid: null,
-      tempCardUids: []
-    };
-  }
+  clearSuspendedBattleRun();
+
+  const stageMeta = isEndless
+    ? {
+        id: "stage_endless",
+        name: "エンドレス深淵モード",
+        totalWaves: Infinity,
+        maxTurns: 9,
+        levelScale: 1.2
+      }
+    : STAGE_LIST.find(s => s.id === stageId) || STAGE_LIST[0];
+
+  const allies = saveData.partyAllyIds
+    .map(allyId => {
+      const m = findCharacterMaster(allyId);
+      if (!m) return null;
+      const loadout = saveData.allyLoadouts?.[allyId] || {};
+      const skills =
+        Array.isArray(loadout.selectedSkills) && loadout.selectedSkills.length > 0
+          ? [...loadout.selectedSkills]
+          : m.defaultSkills
+          ? [...m.defaultSkills]
+          : ["sk_slash"];
+
+      const baseStats = {
+        maxHp: m.baseStats?.maxHp || 300,
+        physAtk: m.baseStats?.physAtk || 35,
+        specAtk: m.baseStats?.specAtk || 35,
+        physDef: m.baseStats?.physDef || 25,
+        specDef: m.baseStats?.specDef || 25,
+        speed: m.baseStats?.speed || 30
+      };
+
+      return {
+        allyId,
+        name: m.name,
+        element: m.element || "none",
+        role: m.role || "attack",
+        baseStats,
+        maxHp: baseStats.maxHp,
+        currentHp: baseStats.maxHp,
+        selectedSkills: skills,
+        tempModifiers: { physAtk: 1, specAtk: 1, physDef: 1, specDef: 1, speed: 0 },
+        latestHitInfo: null
+      };
+    })
+    .filter(Boolean);
 
   appState.runState = {
-    stageConfig,
-    waveNumber: 1,
+    stageId: stageMeta.id,
+    stageMeta,
+    isEndless,
     totalTurnsUsed: 0,
     earnedGold: 0,
-    acquiredRunCards: [],
-    selectedBattleAllyId: allies[0].allyId,
-    inspectedHandCardUid: null,
-    focusedHandIndex: 0,
+    acquiredCardsThisRun: [],
+    currentPackCards: null,
+    shopState: null,
+    resultMeta: null,
+    selectedBattleAllyId: allies[0]?.allyId || null,
+    isPartyDrawerOpen: false,
+    isLogViewOpen: false,
     handPage: 0,
     handFilter: createDefaultCardFilter(),
-    isPartyDrawerOpen: true,
-    isLogViewOpen: false,
-    plannedActions,
+    focusedHandIndex: 0,
+    inspectedHandCardUid: null,
+    plannedActions: {},
     battleState: {
-      stageName: stageConfig.name,
+      stageName: stageMeta.name,
       waveNumber: 1,
-      totalWaves: stageConfig.waves,
+      totalWaves: stageMeta.totalWaves,
       turn: 1,
-      maxTurns: stageConfig.maxTurns,
-      consumeCardLimitPerAlly: getCurrentTurnConsumeLimit(),
+      maxTurns: stageMeta.maxTurns,
       status: "ongoing",
+      consumeCardLimitPerAlly: getCurrentTurnConsumeLimit(),
       allies,
-      enemies: generateWaveEnemies(stageConfig, 1),
-      logs: [{ type: "flip", text: `=== ${stageConfig.name} WAVE 1 開始！ ===` }],
+      enemies: [],
+      logs: [],
       lastTurnActions: []
     }
   };
 
+  setupWaveBattle(1);
   enterBattleScreen();
 }
 
 /**
- * 中断していた戦闘を再開
+ * 中断セーブデータからバトルを再開
  */
-function resumeSuspendedBattle() {
-  const restored = resumeSuspendedBattleRun();
-  if (!restored) {
-    alert("中断データが見つかりませんでした。");
+export function resumeSuspendedRun() {
+  const { saveData } = appState;
+  const suspended = saveData?.suspendedRun;
+  if (!suspended || !suspended.runState) {
+    alert("再開できる中断データが見つかりません。");
     return;
   }
+
+  appState.runState = JSON.parse(JSON.stringify(suspended.runState));
+  if (!appState.runState.handFilter) {
+    appState.runState.handFilter = createDefaultCardFilter();
+  }
+  if (typeof appState.runState.handPage !== "number") {
+    appState.runState.handPage = 0;
+  }
+
   enterBattleScreen();
 }
 
+/**
+ * 指定ウェーブの敵配置・味方一時バフ初期化・行動予定初期化
+ */
+function setupWaveBattle(waveNumber) {
+  const { runState } = appState;
+  if (!runState || !runState.battleState) return;
+
+  const bs = runState.battleState;
+  const meta = runState.stageMeta || {
+    name: bs.stageName,
+    totalWaves: bs.totalWaves,
+    maxTurns: bs.maxTurns,
+    levelScale: 1.0
+  };
+
+  bs.waveNumber = waveNumber;
+  bs.turn = 1;
+  bs.status = "ongoing";
+  bs.consumeCardLimitPerAlly = getCurrentTurnConsumeLimit();
+  bs.enemies = generateWaveEnemies(waveNumber, meta.totalWaves, meta.levelScale || 1.0);
+  bs.lastTurnActions = [];
+  bs.logs.push({
+    type: "flip",
+    text: `--- ${bs.stageName} WAVE ${waveNumber} 開始！ ---`
+  });
+
+  // ウェーブ開始時の味方状態リセット（HPは2ウェーブ目以降25%回復）
+  for (const ally of bs.allies) {
+    ally.tempModifiers = { physAtk: 1, specAtk: 1, physDef: 1, specDef: 1, speed: 0 };
+    ally.latestHitInfo = null;
+    if (waveNumber > 1) {
+      if (ally.currentHp > 0) {
+        const heal = Math.round(ally.maxHp * 0.25);
+        ally.currentHp = Math.min(ally.maxHp, ally.currentHp + heal);
+      } else {
+        ally.currentHp = Math.max(1, Math.round(ally.maxHp * 0.2));
+      }
+    }
+  }
+
+  // 各味方の初期行動プランを設定
+  const firstEnemy = bs.enemies[0] || null;
+  runState.plannedActions = {};
+  for (const ally of bs.allies) {
+    runState.plannedActions[ally.allyId] = {
+      skillId: ally.selectedSkills?.[0] || "sk_slash",
+      targetEnemyUid: firstEnemy ? firstEnemy.uid : null,
+      tempCardUids: []
+    };
+  }
+
+  if (
+    !runState.selectedBattleAllyId ||
+    !bs.allies.some(a => a.allyId === runState.selectedBattleAllyId && a.currentHp > 0)
+  ) {
+    const alive = bs.allies.find(a => a.currentHp > 0) || bs.allies[0];
+    runState.selectedBattleAllyId = alive ? alive.allyId : null;
+  }
+}
+
+/**
+ * バトル画面を表示して描画
+ */
 function enterBattleScreen() {
-  switchScreen("screen-battle", "バトル進行中");
+  const { runState } = appState;
+  if (!runState?.battleState) return;
+  switchScreen(
+    "screen-battle",
+    `${runState.battleState.stageName} - WAVE ${runState.battleState.waveNumber}`
+  );
   renderBattleScreen({
-    onBattleSuspended: () => {
-      switchScreen("screen-home", "拠点・出撃準備");
-      renderHomeScreen(getHomeCallbacks());
+    onBattleSuspended: () => goToHomeScreen()
+  });
+}
+
+/**
+ * ウェーブ勝利後の遷移（パック開封 → ステージクリア または 2ウェーブ毎の中間ショップ または 次ウェーブ）
+ */
+function handleWaveVictoryFlow() {
+  const { runState } = appState;
+  if (!runState) return;
+
+  openWavePackScreen({
+    onFinishPack: () => {
+      const bs = runState.battleState;
+      const waveNum = bs?.waveNumber || 1;
+      const totalWaves = bs?.totalWaves || 3;
+
+      // 最終ウェーブ突破時
+      if (!runState.isEndless && waveNum >= totalWaves) {
+        openResultScreen({
+          isVictory: true,
+          onReturnHome: () => goToHomeScreen()
+        });
+        return;
+      }
+
+      // 2ウェーブ突破ごとに中間ショップへ遷移
+      if (waveNum % 2 === 0) {
+        initShopStock(true);
+        switchScreen("screen-shop", `中間ショップ（WAVE ${waveNum} 突破報酬）`);
+        renderShopScreen({
+          onLeaveShop: () => {
+            setupWaveBattle(waveNum + 1);
+            enterBattleScreen();
+          }
+        });
+        return;
+      }
+
+      // 次のウェーブへ進む
+      setupWaveBattle(waveNum + 1);
+      enterBattleScreen();
     }
   });
 }
 
 /**
- * ウェーブ勝利後の処理（カードパック開封 → 全獲得）
+ * 全画面共通の静的イベントバインド
  */
-function handleWaveVictory() {
-  const { saveData, runState } = appState;
-  if (!runState) return;
-
-  const luckLv = saveData.upgrades?.luckLevel || 0;
-  const drawCount = getCurrentPackDrawCount();
-  const packCards = generatePackCards(drawCount, luckLv);
-
-  // 出たカードをすべて所持カード＆今回のラン獲得リストへ追加
-  for (const card of packCards) {
-    saveData.ownedCards.push(card);
-    runState.acquiredRunCards.push(card);
-  }
-  persistSaveData();
-
-  switchScreen("screen-pack", "WAVE CLEAR - パック全獲得");
-  document.getElementById("pack-total-count").textContent = packCards.length;
-
-  const container = document.getElementById("pack-cards-container");
-  container.innerHTML = "";
-  for (const cInst of packCards) {
-    container.appendChild(createCardElement(cInst));
-  }
-
-  // パック獲得直後にその場で4部位装備・カード挿入を入れ替え可能
-  renderPartySlotsEditor(document.getElementById("pack-party-editor"), true);
-}
-
-/**
- * パック画面から次へ進む（2ウェーブごとに中間ショップ、最終ウェーブならリザルト）
- */
-function proceedAfterPack() {
-  const { runState } = appState;
-  if (!runState) return;
-
-  const { stageConfig, waveNumber } = runState;
-
-  if (stageConfig.waves !== Infinity && waveNumber >= stageConfig.waves) {
-    openStageClearResult();
-    return;
-  }
-
-  if (waveNumber % 2 === 0) {
-    openIntermediateShop();
-  } else {
-    startNextWave(waveNumber + 1);
-  }
-}
-
-/**
- * 次のウェーブを開始
- */
-function startNextWave(nextWaveNum) {
-  const { runState } = appState;
-  const bs = runState.battleState;
-
-  runState.waveNumber = nextWaveNum;
-  bs.waveNumber = nextWaveNum;
-  bs.status = "ongoing";
-  bs.consumeCardLimitPerAlly = getCurrentTurnConsumeLimit();
-  bs.enemies = generateWaveEnemies(runState.stageConfig, nextWaveNum);
-  bs.lastTurnActions = [];
-  bs.logs.push({ type: "flip", text: `=== WAVE ${nextWaveNum} 開始！ ===` });
-
-  // 生存味方のHPを少し回復し一時バフをリセット
-  for (const ally of bs.allies) {
-    if (ally.currentHp > 0) {
-      ally.currentHp = Math.min(ally.maxHp, ally.currentHp + Math.round(ally.maxHp * 0.25));
+function bindGlobalSystemEvents() {
+  // セーブ初期化
+  document.getElementById("btn-reset-save")?.addEventListener("click", () => {
+    if (!confirm("セーブデータを初期化して最初からやり直しますか？")) return;
+    if (typeof StateMod.resetSaveData === "function") {
+      StateMod.resetSaveData();
+    } else {
+      localStorage.removeItem("neg_rpg_save_v1");
+      appState.saveData = null;
     }
-    ally.tempModifiers = { physAtk: 1, specAtk: 1, physDef: 1, specDef: 1, speed: 0 };
-    ally.latestHitInfo = null;
-  }
+    appState.runState = null;
+    ensureInitializedSaveData();
+    goToHomeScreen();
+  });
 
-  enterBattleScreen();
-}
-
-/**
- * 中間ショップ画面を開く（4大上限解放 ＋ 4部位装備 ＋ パック ＋ パーティー枠拡張）
- */
-let currentShopStock = null;
-
-function rollShopStock() {
-  const luckLv = appState.saveData?.upgrades?.luckLevel || 0;
-  currentShopStock = {
-    equipments: [
-      generateShopEquipment(luckLv),
-      generateShopEquipment(luckLv),
-      generateShopEquipment(luckLv)
-    ],
-    packPurchased: false
-  };
-}
-
-function openIntermediateShop() {
-  rollShopStock();
-  switchScreen("screen-shop", "中間ショップ（上限解放・装備強化）");
-  renderIntermediateShop();
-}
-
-function renderIntermediateShop() {
-  const { saveData } = appState;
-  if (!saveData.upgrades) saveData.upgrades = createDefaultUpgrades();
-  const upg = saveData.upgrades;
-
-  updateTopResourceHeader();
-
-  // --- 0. 4大上限解放・運気強化パネルをショップ上部に自動生成 ---
-  const shopGrid = document.querySelector("#screen-shop .shop-grid");
-  let upgradeSection = document.getElementById("shop-upgrades-section");
-  if (shopGrid && !upgradeSection) {
-    upgradeSection = document.createElement("section");
-    upgradeSection.id = "shop-upgrades-section";
-    upgradeSection.className = "panel";
-    upgradeSection.style.cssText =
-      "margin-bottom:14px; border:1px solid #f59e0b; background:linear-gradient(135deg, rgba(30,41,59,0.95), rgba(45,27,18,0.85));";
-    shopGrid.parentNode.insertBefore(upgradeSection, shopGrid);
-  }
-
-  if (upgradeSection) {
-    const rates = getRarityDropRatesPercent(upg.luckLevel);
-    const rateSummary = RARITY_ORDER.map(
-      r => `${r}: <strong>${rates[r]}%</strong>`
-    ).join(" / ");
-
-    // ① 運気Lvコスト
-    const luckMax = 10;
-    const luckCost = 120 + upg.luckLevel * 90;
-
-    // ② パック排出枚数増加コスト
-    const curPackCount = getCurrentPackDrawCount();
-    const packMax = 15;
-    const packCost = 140 + upg.packDrawBonus * 100;
-
-    // ③ 装備カード挿入枠上限解放コスト
-    const curSockets = getMaxSocketsPerEquipment();
-    const socketMax = 6;
-    const socketCost = 160 + upg.equipSocketBonus * 120;
-
-    // ④ 1ターン1キャラ消費枚数上限解放コスト（3 → 4 → 5 → 6 → 8 → 10 → ∞）
-    const curConsume = getCurrentTurnConsumeLimit();
-    const stepIdx = CONSUME_LIMIT_STEPS.indexOf(curConsume);
-    const nextConsume =
-      stepIdx !== -1 && stepIdx < CONSUME_LIMIT_STEPS.length - 1
-        ? CONSUME_LIMIT_STEPS[stepIdx + 1]
-        : null;
-    const consumeCost = 150 + Math.max(0, stepIdx) * 110;
-
-    upgradeSection.innerHTML = `
-      <h3>✨ ショップ特別強化・上限解放（ゴールドで永続解放）</h3>
-      <p class="sub-text" style="margin-bottom:8px;">
-        現在のパック排出率: ${rateSummary}
-        <br>※ <strong>UR</strong>は運気Lv.1以上、<strong>LR</strong>はLv.3以上、<strong>MYTHIC</strong>はLv.5以上で解禁されます。
-      </p>
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px;">
-        <!-- ① 運気強化 -->
-        <div class="panel" style="padding:10px; background:#141a29;">
-          <strong style="color:#fde047;">🍀 パック運気強化</strong>
-          <div style="font-size:0.85rem; margin:4px 0;">現在: <strong>Lv.${upg.luckLevel}</strong> / Lv.${luckMax}</div>
-          <div class="sub-text" style="margin:0 0 8px 0; font-size:0.74rem;">高レアリティ排出率アップ＆UR/LR/MYTHIC解禁</div>
-          <button id="btn-upg-luck" class="btn btn-small btn-accent" ${upg.luckLevel >= luckMax || saveData.gold < luckCost ? "disabled" : ""}>
-            ${upg.luckLevel >= luckMax ? "MAX到達" : `強化する (${luckCost} G)`}
-          </button>
-        </div>
-
-        <!-- ② パック排出枚数増加 -->
-        <div class="panel" style="padding:10px; background:#141a29;">
-          <strong style="color:#6ee7b7;">📦 パック排出枚数増加</strong>
-          <div style="font-size:0.85rem; margin:4px 0;">現在: <strong>${curPackCount} 枚</strong> / 最大 ${packMax} 枚</div>
-          <div class="sub-text" style="margin:0 0 8px 0; font-size:0.74rem;">パック開封時に獲得できる枚数を+1枚増やす</div>
-          <button id="btn-upg-pack-count" class="btn btn-small btn-primary" ${curPackCount >= packMax || saveData.gold < packCost ? "disabled" : ""}>
-            ${curPackCount >= packMax ? "MAX到達" : `+1枚増やす (${packCost} G)`}
-          </button>
-        </div>
-
-        <!-- ③ 装備カード挿入枠の上限解放 -->
-        <div class="panel" style="padding:10px; background:#141a29;">
-          <strong style="color:#7dd3fc;">💎 装備カード挿入枠解放</strong>
-          <div style="font-size:0.85rem; margin:4px 0;">現在: <strong>${curSockets} 枠</strong> / 最大 ${socketMax} 枠</div>
-          <div class="sub-text" style="margin:0 0 8px 0; font-size:0.74rem;">武器・兜・首飾・指輪のカード挿入上限+1</div>
-          <button id="btn-upg-sockets" class="btn btn-small btn-primary" ${curSockets >= socketMax || saveData.gold < socketCost ? "disabled" : ""}>
-            ${curSockets >= socketMax ? "MAX到達" : `+1枠解放 (${socketCost} G)`}
-          </button>
-        </div>
-
-        <!-- ④ 1ターン消費枚数の上限解放 -->
-        <div class="panel" style="padding:10px; background:#141a29;">
-          <strong style="color:#f472b6;">⚡ 1ターン消費上限解放</strong>
-          <div style="font-size:0.85rem; margin:4px 0;">
-            現在: <strong>${curConsume === Infinity ? "無限 (∞)" : `${curConsume} 枚`}</strong>
-            ${nextConsume !== null ? ` ➔ <strong>${nextConsume === Infinity ? "無限 (∞)" : `${nextConsume} 枚`}</strong>` : ""}
-          </div>
-          <div class="sub-text" style="margin:0 0 8px 0; font-size:0.74rem;">1キャラが毎ターン消費できる手札枚数を拡張</div>
-          <button id="btn-upg-consume" class="btn btn-small btn-accent" ${nextConsume === null || saveData.gold < consumeCost ? "disabled" : ""}>
-            ${nextConsume === null ? "無限(∞)解放済み" : `上限解放 (${consumeCost} G)`}
-          </button>
-        </div>
-      </div>
-    `;
-
-    upgradeSection.querySelector("#btn-upg-luck")?.addEventListener("click", () => {
-      if (upg.luckLevel >= luckMax || saveData.gold < luckCost) return;
-      saveData.gold -= luckCost;
-      upg.luckLevel += 1;
-      persistSaveData();
-      renderIntermediateShop();
+  // ターン実行
+  document.getElementById("btn-execute-turn")?.addEventListener("click", () => {
+    handleExecuteTurn({
+      onWaveVictory: () => handleWaveVictoryFlow(),
+      onBattleFailed: () => {
+        openResultScreen({
+          isVictory: false,
+          onReturnHome: () => goToHomeScreen()
+        });
+      }
     });
+  });
 
-    upgradeSection.querySelector("#btn-upg-pack-count")?.addEventListener("click", () => {
-      if (curPackCount >= packMax || saveData.gold < packCost) return;
-      saveData.gold -= packCost;
-      upg.packDrawBonus += 1;
-      persistSaveData();
-      render
+  // バトル左サイドバー：キャラクター一覧開閉
+  document.getElementById("btn-toggle-party-list")?.addEventListener("click", () => {
+    if (!appState.runState) return;
+    appState.runState.isPartyDrawerOpen = !appState.runState.isPartyDrawerOpen;
+    appState.runState.isLogViewOpen = false;
+    renderBattleSidebar();
+  });
+
+  // バトル左サイドバー：全ログ切替
+  document.getElementById("btn-toggle-battle-log")?.addEventListener("click", () => {
+    if (!appState.runState) return;
+    appState.runState.isLogViewOpen = !appState.runState.isLogViewOpen;
+    renderBattleSidebar();
+  });
+
+  // カスタムイベントによるフォールバック連携
+  window.addEventListener("battle-suspended", () => goToHomeScreen());
+  window.addEventListener("return-home", () => goToHomeScreen());
+}
+
+// ==========================================
+// アプリケーション起動
+// ==========================================
+window.addEventListener("DOMContentLoaded", () => {
+  ensureInitializedSaveData();
+  bindGlobalSystemEvents();
+  syncGlobalHeaderStats();
+  goToHomeScreen();
+});
