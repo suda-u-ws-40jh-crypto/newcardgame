@@ -1,5 +1,5 @@
 // ==========================================
-// card.js : カードマスターデータ・パック抽選・カードDOM生成
+// card.js : カードマスターデータ・同種負乗算種別・パック抽選・カードDOM生成
 // ==========================================
 
 export const ELEMENT_LABELS = {
@@ -26,6 +26,13 @@ export const STAT_LABELS = {
   speed: "速度"
 };
 
+export const MULTIPLY_STAT_LABELS = {
+  physAtk: "物攻",
+  specAtk: "特攻",
+  finalDamage: "最終攻撃",
+  speed: "速度"
+};
+
 export const RARITY_CLASS_MAP = {
   n: "rarity-n",
   common: "rarity-n",
@@ -47,13 +54,11 @@ export function getRarityCssClass(rarity) {
 // ==========================================
 // カードマスターデータ
 // ------------------------------------------
-// plus.type  : "statMult" | "statFlat" | "damageBonus" | "healTurn" | "lifesteal"
-// minus.type : "percent"（割合弱体化・HP代償） | "multiply"（負乗算：偶数枚でプラス反転）
-// category   : "weapon" | "character" | "general"
-// rarity     : "N" | "R" | "SR" | "SSR" | "UR"
+// minus.type === "multiply" の場合、stat（"physAtk" | "specAtk" | "finalDamage" | "speed"）が
+// 同じ種類の負乗算同士でのみ掛け合わせ（符号反転）が成立します。
 // ==========================================
 export const CARDS = [
-  // --- 初期配布にも使われる基本・乗算カード群 (crd_001 ~ crd_009) ---
+  // --- 基本カード群 ---
   {
     id: "crd_001",
     name: "紅蓮の刃",
@@ -83,21 +88,21 @@ export const CARDS = [
   },
   {
     id: "crd_004",
-    name: "反転の烙印・火",
+    name: "物攻反転の烙印・火",
     element: "fire",
     category: "general",
     rarity: "R",
-    plus: { type: "statFlat", stat: "physAtk", value: 28 },
-    minus: { type: "multiply", value: -1.5 }
+    plus: { type: "statFlat", stat: "physAtk", value: 26 },
+    minus: { type: "multiply", stat: "physAtk", value: -1.5 }
   },
   {
     id: "crd_005",
-    name: "反転の烙印・水",
+    name: "特攻反転の烙印・水",
     element: "water",
     category: "general",
     rarity: "R",
-    plus: { type: "statFlat", stat: "specAtk", value: 28 },
-    minus: { type: "multiply", value: -1.5 }
+    plus: { type: "statFlat", stat: "specAtk", value: 26 },
+    minus: { type: "multiply", stat: "specAtk", value: -1.5 }
   },
   {
     id: "crd_006",
@@ -105,7 +110,7 @@ export const CARDS = [
     element: "light",
     category: "character",
     rarity: "R",
-    plus: { type: "healTurn", value: 0.15 },
+    plus: { type: "healTurn", value: 0.16 },
     minus: { type: "percent", stat: "speed", value: -15 }
   },
   {
@@ -124,7 +129,7 @@ export const CARDS = [
     category: "character",
     rarity: "N",
     plus: { type: "statMult", stat: "physDef", value: 1.4 },
-    minus: { type: "percent", stat: "speed", value: -20 }
+    minus: { type: "percent", stat: "speed", value: -18 }
   },
   {
     id: "crd_009",
@@ -132,37 +137,46 @@ export const CARDS = [
     element: "none",
     category: "general",
     rarity: "N",
-    plus: { type: "damageBonus", value: 1.2 },
+    plus: { type: "damageBonus", value: 1.25 },
     minus: { type: "percent", stat: "hp", value: -8 }
+  },
+  {
+    id: "crd_025",
+    name: "終撃反転の符",
+    element: "none",
+    category: "general",
+    rarity: "R",
+    plus: { type: "damageBonus", value: 1.2 },
+    minus: { type: "multiply", stat: "finalDamage", value: -1.6 }
   },
 
   // --- SR（スーパーレア） ---
   {
     id: "crd_010",
-    name: "烈火の逆理",
+    name: "烈火の物攻逆理",
     element: "fire",
     category: "weapon",
     rarity: "SR",
     plus: { type: "statMult", stat: "physAtk", value: 1.45 },
-    minus: { type: "multiply", value: -1.8 }
+    minus: { type: "multiply", stat: "physAtk", value: -1.75 }
   },
   {
     id: "crd_011",
-    name: "深淵の渦流",
+    name: "深淵の特攻渦流",
     element: "water",
     category: "character",
     rarity: "SR",
     plus: { type: "statMult", stat: "specAtk", value: 1.45 },
-    minus: { type: "multiply", value: -1.8 }
+    minus: { type: "multiply", stat: "specAtk", value: -1.75 }
   },
   {
     id: "crd_012",
-    name: "嵐翼の加速陣",
+    name: "嵐翼の速度逆転陣",
     element: "wind",
     category: "general",
     rarity: "SR",
     plus: { type: "statFlat", stat: "speed", value: 45 },
-    minus: { type: "multiply", value: -1.6 }
+    minus: { type: "multiply", stat: "speed", value: -1.6 }
   },
   {
     id: "crd_013",
@@ -175,12 +189,12 @@ export const CARDS = [
   },
   {
     id: "crd_014",
-    name: "常闇の代償",
+    name: "常闇の終撃代償",
     element: "dark",
     category: "general",
     rarity: "SR",
     plus: { type: "lifesteal", value: 0.35 },
-    minus: { type: "multiply", value: -1.7 }
+    minus: { type: "multiply", stat: "finalDamage", value: -1.7 }
   },
   {
     id: "crd_015",
@@ -189,27 +203,27 @@ export const CARDS = [
     category: "character",
     rarity: "SR",
     plus: { type: "damageBonus", value: 1.5 },
-    minus: { type: "percent", stat: "hp", value: -18 }
+    minus: { type: "percent", stat: "hp", value: -16 }
   },
 
   // --- SSR（ダブルスーパーレア） ---
   {
     id: "crd_016",
-    name: "業火の反転天秤",
+    name: "業火の物攻天秤",
     element: "fire",
     category: "general",
     rarity: "SSR",
     plus: { type: "statMult", stat: "physAtk", value: 1.6 },
-    minus: { type: "multiply", value: -2.2 }
+    minus: { type: "multiply", stat: "physAtk", value: -2.1 }
   },
   {
     id: "crd_017",
-    name: "零度の虚数鏡",
+    name: "零度の特攻虚数鏡",
     element: "water",
     category: "weapon",
     rarity: "SSR",
     plus: { type: "statMult", stat: "specAtk", value: 1.6 },
-    minus: { type: "multiply", value: -2.2 }
+    minus: { type: "multiply", stat: "specAtk", value: -2.1 }
   },
   {
     id: "crd_018",
@@ -218,7 +232,7 @@ export const CARDS = [
     category: "character",
     rarity: "SSR",
     plus: { type: "statFlat", stat: "speed", value: 70 },
-    minus: { type: "multiply", value: -2.0 }
+    minus: { type: "multiply", stat: "speed", value: -2.0 }
   },
   {
     id: "crd_019",
@@ -227,7 +241,7 @@ export const CARDS = [
     category: "character",
     rarity: "SSR",
     plus: { type: "healTurn", value: 0.3 },
-    minus: { type: "multiply", value: -1.9 }
+    minus: { type: "multiply", stat: "finalDamage", value: -1.9 }
   },
   {
     id: "crd_020",
@@ -236,36 +250,36 @@ export const CARDS = [
     category: "weapon",
     rarity: "SSR",
     plus: { type: "damageBonus", value: 1.7 },
-    minus: { type: "percent", stat: "hp", value: -22 }
+    minus: { type: "percent", stat: "hp", value: -20 }
   },
 
   // --- UR（ウルトラレア） ---
   {
     id: "crd_021",
-    name: "虚無乗算・Ω",
+    name: "虚無終撃・Ω",
     element: "dark",
     category: "general",
     rarity: "UR",
     plus: { type: "damageBonus", value: 1.8 },
-    minus: { type: "multiply", value: -2.8 }
+    minus: { type: "multiply", stat: "finalDamage", value: -2.6 }
   },
   {
     id: "crd_022",
-    name: "創世の反転核",
+    name: "創世の特攻反転核",
     element: "light",
     category: "general",
     rarity: "UR",
     plus: { type: "statMult", stat: "specAtk", value: 1.85 },
-    minus: { type: "multiply", value: -2.6 }
+    minus: { type: "multiply", stat: "specAtk", value: -2.5 }
   },
   {
     id: "crd_023",
-    name: "終焉の紅蓮星",
+    name: "終焉の紅蓮物攻星",
     element: "fire",
     category: "weapon",
     rarity: "UR",
     plus: { type: "statMult", stat: "physAtk", value: 1.9 },
-    minus: { type: "multiply", value: -2.7 }
+    minus: { type: "multiply", stat: "physAtk", value: -2.5 }
   },
   {
     id: "crd_024",
@@ -274,7 +288,7 @@ export const CARDS = [
     category: "character",
     rarity: "UR",
     plus: { type: "lifesteal", value: 0.5 },
-    minus: { type: "multiply", value: -2.5 }
+    minus: { type: "multiply", stat: "finalDamage", value: -2.4 }
   }
 ];
 
@@ -337,7 +351,8 @@ export function formatPlusText(plus) {
 export function formatMinusText(minus) {
   if (!minus) return "";
   if (minus.type === "multiply") {
-    return `× (${minus.value}) 負乗算`;
+    const kindLabel = MULTIPLY_STAT_LABELS[minus.stat] || "最終攻撃";
+    return `×(${minus.value}) [${kindLabel}負乗算]`;
   }
   if (minus.type === "percent") {
     const statName = STAT_LABELS[minus.stat] || "";
@@ -350,9 +365,9 @@ export function formatMinusText(minus) {
 }
 
 // ==========================================
-// パック抽選（進行度 rarityBoostLevel に応じて高レア確率上昇）
+// パック抽選（出たカードをそのまま全て入手する仕様）
 // ==========================================
-export function generateCardPack(count = 10, rarityBoostLevel = 0) {
+export function generateCardPack(count = 6, rarityBoostLevel = 0) {
   const boost = Math.max(0, Number(rarityBoostLevel) || 0);
   const weights = {
     N: Math.max(12, 42 - boost * 6),
@@ -419,10 +434,10 @@ export function createCardElement(cardInst, options = {}) {
       <span class="elem-badge elem-${card.element}">${ELEMENT_LABELS[card.element] || "無"}</span>
       <span class="card-category">${CATEGORY_LABELS[card.category] || "汎用"} / ${card.rarity}</span>
     </div>
-    <div class="card-name" style="font-weight:bold; font-size:0.9rem; margin-bottom:6px; line-height:1.25;">
+    <div class="card-name" style="font-weight:bold; font-size:0.88rem; margin-bottom:6px; line-height:1.25;">
       ${card.name}
     </div>
-    <div class="card-effects" style="display:flex; flex-direction:column; gap:4px; font-size:0.78rem; margin-top:auto;">
+    <div class="card-effects" style="display:flex; flex-direction:column; gap:4px; font-size:0.76rem; margin-top:auto;">
       <div class="card-plus" style="color:var(--plus-color); font-weight:600;">
         ${formatPlusText(card.plus)}
       </div>
@@ -443,32 +458,4 @@ export function createCardElement(cardInst, options = {}) {
   }
 
   return el;
-}
-/**
- * 装備・消費カード群からマイナス乗算（負×負＝正）の最終倍率と符号状態を評価する
- * @param {Array} cardList カードマスターまたはカードインスタンスの配列
- */
-export function evaluateMultiplySign(cardList = []) {
-  let multiplyCount = 0;
-  let multiplier = 1;
-
-  for (const item of cardList) {
-    const card = item?.minus ? item : resolveCard(item);
-    if (!card || !card.minus || card.minus.type !== "multiply") continue;
-
-    const val = Number(card.minus.value);
-    if (!Number.isNaN(val)) {
-      multiplyCount += 1;
-      multiplier *= val;
-    }
-  }
-
-  multiplier = Math.round(multiplier * 100) / 100;
-
-  return {
-    multiplyCount,
-    multiplier,
-    isFlippedPositive: multiplyCount > 0 && multiplier > 0,
-    isNegativeDanger: multiplyCount > 0 && multiplier < 0
-  };
 }
