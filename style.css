@@ -1013,46 +1013,63 @@ h3 {
   display: flex;
   justify-content: flex-start;
   align-items: flex-end;
-  padding: 28px 36px 0 42px;
+  height: 100%;
+  padding: 0 36px 0 42px;
 }
 
-/* 円弧に沿って斜めに配置＆下部が少し画面に隠れるカード */
-.hand-arc-fan .game-card {
+/* 動かない当たり判定用の土台スロット（これでホバーのガクつきを完全に防止） */
+.hand-card-slot {
   flex: 0 0 156px;
   width: 156px;
-  min-height: 192px;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
   margin-left: var(--card-overlap, -24px);
   position: relative;
-  transform-origin: center 145%;
-  transform: translateY(calc(34px + var(--card-drop, 0px))) rotate(var(--card-angle, 0deg));
   z-index: var(--card-z, 1);
-  transition: transform 0.2s cubic-bezier(0.2, 0.85, 0.3, 1),
-              box-shadow 0.2s ease,
-              border-color 0.2s ease;
-  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
 }
 
-.hand-arc-fan .game-card:first-child {
+.hand-card-slot:first-child {
   margin-left: 0;
 }
 
-/* マウスを乗せると傾きが真っ直ぐになり、上にスッと飛び出す */
-.hand-arc-fan .game-card:hover {
-  transform: translateY(-18px) rotate(0deg) scale(1.07);
+.hand-card-slot:hover {
   z-index: 80 !important;
+}
+
+.hand-card-slot.inspected {
+  z-index: 90 !important;
+}
+
+/* スロットの中で滑らかに動くカード本体 */
+.hand-card-slot .game-card {
+  width: 100%;
+  min-height: 192px;
+  pointer-events: none;
+  transform-origin: center 145%;
+  transform: translateY(calc(34px + var(--card-drop, 0px))) rotate(var(--card-angle, 0deg));
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 0.22s ease;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.55);
+  will-change: transform;
+}
+
+/* 土台スロットにカーソルが乗ったら、中のカードだけが真っ直ぐ上に浮き上がる */
+.hand-card-slot:hover .game-card {
+  transform: translateY(-20px) rotate(0deg) scale(1.06);
   box-shadow: 0 14px 28px rgba(0, 0, 0, 0.78);
 }
 
 /* クリック選択中のカード */
-.hand-arc-fan .game-card.inspected {
-  transform: translateY(-22px) rotate(0deg) scale(1.08);
-  z-index: 90 !important;
+.hand-card-slot.inspected .game-card {
+  transform: translateY(-24px) rotate(0deg) scale(1.07);
   outline: 2px solid #60a5fa;
   outline-offset: 2px;
 }
 
 /* 消費チェック済みのカード */
-.hand-arc-fan .game-card.consume-checked {
+.hand-card-slot .game-card.consume-checked {
   box-shadow: 0 0 16px rgba(245, 158, 11, 0.75);
 }
 
@@ -1065,7 +1082,6 @@ h3 {
   border-radius: 4px;
   text-align: center;
 }
-
 /* ==========================================
    レアリティ別のカード背景・外枠・装飾スタイル
    ========================================== */
