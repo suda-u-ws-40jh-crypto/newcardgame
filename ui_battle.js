@@ -26,6 +26,23 @@ import {
 
 let isOverlayBackgroundBound = false;
 
+function getRarityCssClass(rarity) {
+  const map = {
+    n: "rarity-n",
+    common: "rarity-n",
+    r: "rarity-r",
+    uncommon: "rarity-r",
+    sr: "rarity-sr",
+    rare: "rarity-sr",
+    ssr: "rarity-ssr",
+    epic: "rarity-ssr",
+    ur: "rarity-ur",
+    legendary: "rarity-ur"
+  };
+  const key = String(rarity || "n").toLowerCase();
+  return map[key] || "rarity-n";
+}
+
 export function renderBattleScreen() {
   const { runState } = appState;
   const bs = runState?.battleState;
@@ -384,7 +401,7 @@ function renderBattleArenaFields() {
 }
 
 /**
- * 中央下：大きな円の一部が画面に隠れたような円弧（扇形）レイアウトで手札を描画
+ * 中央下：円弧（扇形）レイアウトで手札を描画（ホバー時のガクつき防止スロット付き）
  */
 function renderBattleHandStrip() {
   const { saveData, runState } = appState;
@@ -412,7 +429,6 @@ function renderBattleHandStrip() {
   const total = handCards.length;
   const centerIdx = (total - 1) / 2;
 
-  // 枚数が多いほど自然に重なり幅を詰めて1つの円弧に収める
   const overlapPx =
     total <= 4
       ? -12
@@ -422,7 +438,6 @@ function renderBattleHandStrip() {
       ? -58
       : -Math.min(108, 58 + (total - 11) * 5);
 
-  // 枚数に応じた弧の広がり係数（少ないときは緩やか、増えるとしっかりした円弧）
   const spreadFactor = Math.min(1, (total - 1) / 5);
 
   handCards.forEach((cardInst, index) => {
@@ -432,7 +447,6 @@ function renderBattleHandStrip() {
       : null;
     const isInspected = runState.inspectedHandCardUid === cardInst.uid;
 
-    // -1（左端）〜 0（中央）〜 +1（右端）へ正規化して円弧の傾き＆沈み込みを算出
     const norm = total > 1 ? (index - centerIdx) / centerIdx : 0;
     const angleDeg = Math.round(norm * 26 * spreadFactor * 10) / 10;
     const dropPx = Math.round(norm * norm * 62 * spreadFactor);
@@ -452,6 +466,8 @@ function renderBattleHandStrip() {
 
     // アニメーションするカード本体
     const cardEl = createCardElement(cardInst);
+    const cardMaster = resolveCard(cardInst);
+    cardEl.classList.add(getRarityCssClass(cardMaster?.rarity));
     cardEl.style.setProperty("--card-angle", `${angleDeg}deg`);
     cardEl.style.setProperty("--card-drop", `${dropPx}px`);
 
@@ -465,26 +481,6 @@ function renderBattleHandStrip() {
 
     slotEl.appendChild(cardEl);
     fanContainer.appendChild(slotEl);
-  });
-    const cardMaster = resolveCard(cardInst);
-    const rarityClass = getRarityCssClass(cardMaster?.rarity);
-    cardEl.classList.add(rarityClass);
-
-    cardEl.style.setProperty("--card-angle", `${angleDeg}deg`);
-    cardEl.style.setProperty("--card-drop", `${dropPx}px`);
-    cardEl.style.setProperty("--card-overlap", `${overlapPx}px`);
-    cardEl.style.setProperty("--card-z", `${index + 1}`);
-
-    if (isInspected) cardEl.classList.add("inspected");
-    if (assignedAlly) {
-      cardEl.classList.add("consume-checked");
-      const tag = document.createElement("div");
-      tag.className = "consume-tag";
-      tag.textContent = `✓ ${getShortAllyName(assignedAlly.name)}`;
-      cardEl.appendChild(tag);
-    }
-
-    fanContainer.appendChild(cardEl);
   });
 }
 
@@ -513,8 +509,7 @@ function renderBattleCardInspector() {
   }
 
   overlay.classList.remove("hidden");
-  const rarityClass = getRarityCssClass(card.rarity);
-  inspector.className = `card-inspector-popup ${rarityClass}`;
+  inspector.className = `card-inspector-popup ${getRarityCssClass(card.rarity)}`;
 
   const selectedAlly = bs.allies.find(a => a.allyId === runState.selectedBattleAllyId);
   const consumeMap = getPlannedConsumeMap();
@@ -736,7 +731,6 @@ export function handleExecuteTurn({ onWaveVictory, onBattleFailed }) {
     plan.tempCardUids = [];
   }
 
-  // ターン実行時は詳細オーバーレイを閉じて戦場の変化を見やすくする
   runState.inspectedHandCardUid = null;
 
   persistSaveData();
@@ -759,20 +753,4 @@ export function handleExecuteTurn({ onWaveVictory, onBattleFailed }) {
       if (onBattleFailed) onBattleFailed();
     }, 850);
   }
-}
-function getRarityCssClass(rarity) {
-  const map = {
-    n: "rarity-n",
-    common: "rarity-n",
-    r: "rarity-r",
-    uncommon: "rarity-r",
-    sr: "rarity-sr",
-    rare: "rarity-sr",
-    ssr: "rarity-ssr",
-    epic: "rarity-ssr",
-    ur: "rarity-ur",
-    legendary: "rarity-ur"
-  };
-  const key = String(rarity || "n").toLowerCase();
-  return map[key] || "rarity-n";
 }
