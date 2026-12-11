@@ -1,11 +1,10 @@
 // ==========================================
-// state.js : セーブデータ・ラン状態・中断復帰・4部位装備・上限解放管理
+// state.js : グローバル状態管理・セーブ＆中断保存・4部位装備＆カード枠ヘルパー
 // ==========================================
 
-const SAVE_KEY = "negative_x_negative_save_v2";
-
+export const SAVE_STORAGE_KEY = "neg_rpg_save_v1";
 export const HAND_PAGE_SIZE = 8;
-export const WAREHOUSE_PAGE_SIZE = 18;
+export const WAREHOUSE_PAGE_SIZE = 12;
 
 export const EQUIP_SLOT_KEYS = ["weapon", "helmet", "necklace", "ring"];
 export const EQUIP_SLOT_LABELS = {
@@ -16,19 +15,16 @@ export const EQUIP_SLOT_LABELS = {
 };
 
 /**
- * 初期アップグレード状態（中間ショップで購入・強化）
+ * アプリケーション全体の共有状態
  */
-export function createDefaultUpgrades() {
-  return {
-    luckLevel: 0,           // 0〜10（Lv1でUR、Lv3でLR、Lv5でMYTHIC排出解禁）
-    packDrawBonus: 0,       // パック排出枚数 +N枚（基本6枚 + N枚）
-    equipSocketBonus: 0,    // 装備1つあたりのカード挿入枠 +N枠（基本2枠 + N枠）
-    turnConsumeLimit: 3     // 1ターン1キャラの手札消費上限（3 → 4 → 5 → 6 → 8 → 10 → Infinity）
-  };
-}
+export const appState = {
+  saveData: null,
+  runState: null,
+  fallbackShopState: null
+};
 
 /**
- * 初期検索フィルター状態
+ * 検索フィルターの初期状態を生成
  */
 export function createDefaultCardFilter() {
   return {
@@ -41,15 +37,41 @@ export function createDefaultCardFilter() {
   };
 }
 
-export const appState = {
-  saveData: null,
-  runState: null,
-  warehousePage: 0,
-  warehouseFilter: createDefaultCardFilter()
-};
+/**
+ * 永久アップグレード（上限解放・運気）の初期状態を生成
+ */
+export function createDefaultUpgrades() {
+  return {
+    luckLevel: 0,        // 0〜10（Lv.1でUR、Lv.3でLR、Lv.5でMYTHIC解禁）
+    packDrawBonus: 0,    // パック排出枚数ボーナス（基礎6枚 + ボーナス）
+    equipSocketBonus: 0, // 装備カード枠ボーナス（基礎2枠 + ボーナス）
+    turnConsumeLimit: 3  // 1ターン1キャラ消費上限（3 → … → Infinity）
+  };
+}
 
 /**
- * 現在の1装備あたりの最大カード挿入スロット数を取得
+ * 新規セーブデータの初期構造を生成
+ */
+export function createInitialSaveData() {
+  return {
+    gold: 300,
+    ownedCards: [],
+    ownedEquipments: [],
+    unlockedAllyIds: [],
+    partyAllyIds: [],
+    allyLoadouts: {},
+    clearedStageIds: [],
+    upgrades: createDefaultUpgrades(),
+    suspendedRun: null
+  };
+}
+
+// ==========================================
+// 上限・現在値の取得ヘルパー
+// ==========================================
+
+/**
+ * 1装備あたりのカード挿入スロット上限（基礎2枠 + ショップ解放分）
  */
 export function getMaxSocketsPerEquipment() {
   const bonus = appState.saveData?.upgrades?.equipSocketBonus || 0;
@@ -57,7 +79,7 @@ export function getMaxSocketsPerEquipment() {
 }
 
 /**
- * 現在のパック排出枚数を取得
+ * パック1回あたりの排出枚数（基礎6枚 + ショップ解放分）
  */
 export function getCurrentPackDrawCount() {
   const bonus = appState.saveData?.upgrades?.packDrawBonus || 0;
@@ -65,197 +87,233 @@ export function getCurrentPackDrawCount() {
 }
 
 /**
- * 現在の1ターン1キャラあたりの消費枚数上限を取得（null保存時はInfinity復元）
+ * 1ターンに1キャラが使用できる手札カード上限（初期3枚 → 解放で Infinity）
  */
 export function getCurrentTurnConsumeLimit() {
-  const val = appState.saveData?.upgrades?.turnConsumeLimit;
-  if (val === null || val === "Infinity" || val === Infinity) return Infinity;
-  return typeof val === "number" && val >= 3 ? val : 3;
-}
-
-/**
- * セーブデータの読み込み・初期化
- */
-export function loadSaveData(createInitialSaveFn) {
-  try {
-    const raw = localStorage.getItem(SAVE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (!parsed.upgrades) parsed.upgrades = createDefaultUpgrades();
-      // JSON.stringify(Infinity) は null になるため復元
-      if (parsed.upgrades.turnConsumeLimit === null) {
-        parsed.upgrades.turnConsumeLimit = Infinity;
-      }
-      if (!parsed.ownedEquipments) parsed.ownedEquipments = [];
-      if (!parsed.allyLoadouts) parsed.allyLoadouts = {};
-      appState.saveData = parsed;
-      return parsed;
-    }
-  } catch (err) {
-    console.warn("セーブ読み込みエラー:", err);
+  const limit = appState.saveData?.upgrades?.turnConsumeLimit;
+  if (limit === Infinity || limit === "INFINITY" || limit === null) {
+    return limit === null ? 3 : Infinity;
   }
-  const initial = createInitialSaveFn();
-  appState.saveData = initial;
-  persistSaveData();
-  return initial;
+  return typeof limit === "number" && limit > 0 ? limit : 3;
+}
+
+// ==========================================
+// セーブデータ永続化 ＆ 中断セーブ管理
+// ==========================================
+
+/**
+ * JSON.stringify で Infinity が null になるのを防ぐ変換ヘルパー
+ */
+function serializeWithInfinity(obj) {
+  return JSON.stringify(obj, (_key, val) =>
+    val === Infinity ? "__INFINITY__" : val
+  );
+}
+
+function deserializeWithInfinity(jsonStr) {
+  return JSON.parse(jsonStr, (_key, val) =>
+    val === "__INFINITY__" ? Infinity : val
+  );
 }
 
 /**
- * セーブデータの永続化（Infinityを安全にシリアライズ）
+ * localStorage からセーブデータを読み込み
+ */
+export function loadSaveData() {
+  try {
+    const raw = localStorage.getItem(SAVE_STORAGE_KEY);
+    if (!raw) {
+      appState.saveData = createInitialSaveData();
+      return appState.saveData;
+    }
+    const parsed = deserializeWithInfinity(raw);
+    appState.saveData = {
+      ...createInitialSaveData(),
+      ...parsed,
+      upgrades: {
+        ...createDefaultUpgrades(),
+        ...(parsed.upgrades || {})
+      }
+    };
+    return appState.saveData;
+  } catch (err) {
+    console.error("セーブデータ読み込みエラー:", err);
+    appState.saveData = createInitialSaveData();
+    return appState.saveData;
+  }
+}
+
+/**
+ * 現在の saveData を localStorage に保存
  */
 export function persistSaveData() {
   if (!appState.saveData) return;
   try {
-    const serialized = JSON.stringify(appState.saveData, (key, value) => {
-      if (value === Infinity) return "Infinity";
-      return value;
-    });
-    localStorage.setItem(SAVE_KEY, serialized);
+    localStorage.setItem(
+      SAVE_STORAGE_KEY,
+      serializeWithInfinity(appState.saveData)
+    );
   } catch (err) {
-    console.error("セーブ保存エラー:", err);
+    console.error("セーブデータ保存エラー:", err);
   }
 }
 
 /**
- * 現在の戦闘ラン（runState）を中断セーブとして保存し、拠点へ戻れるようにする
+ * セーブデータを完全初期化
+ */
+export function resetSaveData() {
+  localStorage.removeItem(SAVE_STORAGE_KEY);
+  appState.saveData = createInitialSaveData();
+  appState.runState = null;
+  appState.fallbackShopState = null;
+  persistSaveData();
+  return appState.saveData;
+}
+
+/**
+ * 戦闘中の runState を中断セーブとして保存
  */
 export function saveSuspendedBattleRun() {
-  if (!appState.saveData || !appState.runState) return false;
-  const snapshot = JSON.parse(
-    JSON.stringify(appState.runState, (key, value) => {
-      if (value === Infinity) return "Infinity";
-      return value;
-    })
-  );
-  snapshot.suspendedAt = Date.now();
-  appState.saveData.suspendedRun = snapshot;
+  const { saveData, runState } = appState;
+  if (!saveData || !runState || !runState.battleState) return false;
+
+  saveData.suspendedRun = {
+    savedAt: Date.now(),
+    runState: deserializeWithInfinity(serializeWithInfinity(runState))
+  };
   persistSaveData();
   return true;
 }
 
 /**
- * 中断中の戦闘データが存在するか
- */
-export function hasSuspendedBattleRun() {
-  return Boolean(appState.saveData?.suspendedRun?.battleState);
-}
-
-/**
- * 中断中の戦闘データを復元する
- */
-export function resumeSuspendedBattleRun() {
-  const suspended = appState.saveData?.suspendedRun;
-  if (!suspended) return null;
-
-  const restored = JSON.parse(JSON.stringify(suspended), (key, value) => {
-    if (value === "Infinity") return Infinity;
-    return value;
-  });
-
-  if (restored.battleState) {
-    restored.battleState.consumeCardLimitPerAlly = getCurrentTurnConsumeLimit();
-  }
-  appState.runState = restored;
-  return restored;
-}
-
-/**
- * 中断セーブを破棄（ステージクリア・敗北時）
+ * 中断セーブデータを削除
  */
 export function clearSuspendedBattleRun() {
   if (!appState.saveData) return;
-  delete appState.saveData.suspendedRun;
+  appState.saveData.suspendedRun = null;
   persistSaveData();
 }
 
+// ==========================================
+// 4部位装備・ソケット・消費手札ヘルパー
+// ==========================================
+
 /**
- * 4部位（武器・ヘルメット・ネックレス・指輪）＋キャラ枠に装備中の全カードUIDを取得
+ * 指定キャラの指定部位（weapon / helmet / necklace / ring）に装備中の装備インスタンスを取得
+ */
+export function getAllyEquippedItem(allyId, slotKey) {
+  const { saveData } = appState;
+  if (!saveData || !saveData.allyLoadouts?.[allyId]) return null;
+  const eqUid = saveData.allyLoadouts[allyId][slotKey];
+  if (!eqUid) return null;
+  return (saveData.ownedEquipments || []).find(e => e.uid === eqUid) || null;
+}
+
+/**
+ * 全キャラクターが現在4部位に装備している全装備の uid 一覧を取得
+ */
+export function getAllEquippedEquipmentUids() {
+  const { saveData } = appState;
+  if (!saveData || !saveData.allyLoadouts) return [];
+
+  const uidSet = new Set();
+  for (const loadout of Object.values(saveData.allyLoadouts)) {
+    if (!loadout) continue;
+    for (const slotKey of EQUIP_SLOT_KEYS) {
+      if (loadout[slotKey]) {
+        uidSet.add(loadout[slotKey]);
+      }
+    }
+  }
+  return Array.from(uidSet);
+}
+
+/**
+ * 全装備ソケット＋全キャラ専用スロットにセット済みの全カード uid 一覧を取得
  */
 export function getAllEquippedCardUids() {
   const { saveData } = appState;
   if (!saveData) return [];
 
-  const uids = new Set();
+  const uidSet = new Set();
 
-  // 所持装備アイテムに挿入されているカード
   for (const eq of saveData.ownedEquipments || []) {
     for (const cUid of eq.socketedCardUids || []) {
-      uids.add(cUid);
+      uidSet.add(cUid);
     }
   }
 
-  // キャラクター固有のキャラ専用カードスロット
   for (const loadout of Object.values(saveData.allyLoadouts || {})) {
-    for (const cUid of loadout.charCardUids || []) {
-      uids.add(cUid);
+    for (const cUid of loadout?.charCardUids || []) {
+      uidSet.add(cUid);
     }
   }
 
-  return Array.from(uids);
+  return Array.from(uidSet);
 }
 
 /**
- * キャラクターの特定装備スロット（weapon/helmet/necklace/ring）に装着中の装備インスタンスを取得
- */
-export function getAllyEquippedItem(allyId, slotKey) {
-  const { saveData } = appState;
-  if (!saveData) return null;
-  const eqUid = saveData.allyLoadouts?.[allyId]?.[slotKey];
-  if (!eqUid) return null;
-  return (saveData.ownedEquipments || []).find(eq => eq.uid === eqUid) || null;
-}
-
-/**
- * 戦闘中に手札からキャラクターの装備スロット（武器・ヘルメット・ネックレス・指輪）へカードを挿入する
+ * 戦闘中に手札カードをキャラクターの4部位装備スロットへ直接挿入する
  */
 export function insertCardIntoEquipmentInBattle(allyId, slotKey, cardUid) {
   const { saveData, runState } = appState;
-  if (!saveData || !runState) return { ok: false, reason: "データ未初期化" };
+  if (!saveData) {
+    return { ok: false, reason: "セーブデータが読み込まれていません。" };
+  }
 
   const eqInst = getAllyEquippedItem(allyId, slotKey);
   if (!eqInst) {
     return {
       ok: false,
-      reason: `${EQUIP_SLOT_LABELS[slotKey]}を装備していません`
+      reason: `${EQUIP_SLOT_LABELS[slotKey] || "指定部位"}に装備がセットされていません。`
     };
   }
 
-  const maxSockets = getMaxSocketsPerEquipment();
   if (!Array.isArray(eqInst.socketedCardUids)) {
     eqInst.socketedCardUids = [];
   }
+
+  const maxSockets = getMaxSocketsPerEquipment();
   if (eqInst.socketedCardUids.length >= maxSockets) {
     return {
       ok: false,
-      reason: `${EQUIP_SLOT_LABELS[slotKey]}のカード枠が上限（${maxSockets}枚）です`
+      reason: `この装備のカード挿入枠（上限 ${maxSockets} 枠）が満杯です。`
     };
   }
 
-  const equippedUids = getAllEquippedCardUids();
-  if (equippedUids.includes(cardUid)) {
-    return { ok: false, reason: "すでに他の装備に装着されています" };
-  }
-
-  // 消費予定リストに入っていたら解除
-  for (const plan of Object.values(runState.plannedActions || {})) {
-    if (Array.isArray(plan.tempCardUids)) {
-      plan.tempCardUids = plan.tempCardUids.filter(id => id !== cardUid);
-    }
+  const alreadyEquipped = getAllEquippedCardUids();
+  if (alreadyEquipped.includes(cardUid)) {
+    return {
+      ok: false,
+      reason: "このカードはすでに他の装備またはキャラ枠にセットされています。"
+    };
   }
 
   eqInst.socketedCardUids.push(cardUid);
+
+  // 1ターン消費予定に入っていた場合は二重適用を防ぐため解除
+  if (runState?.plannedActions) {
+    for (const plan of Object.values(runState.plannedActions)) {
+      if (Array.isArray(plan.tempCardUids)) {
+        plan.tempCardUids = plan.tempCardUids.filter(uid => uid !== cardUid);
+      }
+    }
+  }
+
   persistSaveData();
   return { ok: true };
 }
 
 /**
- * 誰がどの手札カードを今ターン消費予定かのマップ (cardUid -> allyId)
+ * 今ターン消費予定のカード uid → 適用先 allyId のマップを取得
  */
 export function getPlannedConsumeMap() {
   const map = new Map();
-  const plans = appState.runState?.plannedActions || {};
-  for (const [allyId, plan] of Object.entries(plans)) {
-    for (const cUid of plan.tempCardUids || []) {
+  const plannedActions = appState.runState?.plannedActions;
+  if (!plannedActions) return map;
+
+  for (const [allyId, plan] of Object.entries(plannedActions)) {
+    for (const cUid of plan?.tempCardUids || []) {
       map.set(cUid, allyId);
     }
   }
@@ -263,18 +321,22 @@ export function getPlannedConsumeMap() {
 }
 
 /**
- * 指定キャラが今ターン消費予定の手札カードインスタンス配列
+ * 指定味方が今ターン消費予定にしているカードインスタンス一覧を取得
  */
 export function getAllyPlannedTempCards(allyId) {
   const { saveData, runState } = appState;
-  if (!saveData || !runState) return [];
-  const uids = runState.plannedActions?.[allyId]?.tempCardUids || [];
+  if (!saveData || !runState?.plannedActions?.[allyId]) return [];
+
+  const uids = runState.plannedActions[allyId].tempCardUids || [];
   return uids
     .map(uid => saveData.ownedCards.find(c => c.uid === uid))
     .filter(Boolean);
 }
 
-export function getShortAllyName(name) {
-  if (!name) return "";
-  return name.split("・")[0];
+/**
+ * キャラクター名の短縮表記（タイムライン・手札タグ用）
+ */
+export function getShortAllyName(fullName) {
+  if (!fullName) return "";
+  return fullName.split("・")[0];
 }
