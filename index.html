@@ -101,7 +101,7 @@
     </main>
 
     <!-- ==========================================
-         画面2：バトル画面（横サイドバー＋中央下の手札＆詳細チェックボックス）
+         画面2：バトル画面（横サイドバー＋円弧手札＋中央オーバーレイ詳細）
          ========================================== -->
     <main id="screen-battle" class="screen">
       <!-- バトル上部ステータスバー -->
@@ -120,7 +120,7 @@
         <button id="btn-execute-turn" class="btn btn-primary btn-large">ターン実行（速度順に行動）</button>
       </div>
 
-      <!-- メイン2カラム（横側：キャラ一覧＆詳細 / 中央：戦場＆下部の手札カード） -->
+      <!-- メイン2カラム（横側：キャラ一覧＆詳細 / 中央：戦場＆下部の円弧手札） -->
       <div class="battle-workspace">
         <!-- 横側サイドパネル -->
         <aside class="panel battle-sidebar">
@@ -133,26 +133,18 @@
             </button>
           </div>
 
-          <!-- キャラクターボタンを押すと開くパーティー一覧 -->
-          <div id="battle-party-drawer" class="party-drawer">
-            <!-- system.js でパーティーメンバーのボタンを描画 -->
-          </div>
+          <div id="battle-party-drawer" class="party-drawer"></div>
+          <div id="battle-char-detail-panel" class="char-detail-panel"></div>
 
-          <!-- 選択中キャラクターの細かい情報（装備・ステータス・技選択・消費予定カード） -->
-          <div id="battle-char-detail-panel" class="char-detail-panel">
-            <!-- system.js で描画 -->
-          </div>
-
-          <!-- バトルログ（ログボタン押下時に切替表示） -->
           <div id="battle-log-drawer" class="log-drawer hidden">
             <h3>バトルログ</h3>
             <div id="battle-log" class="log-box battle-log-tall"></div>
           </div>
         </aside>
 
-        <!-- 中央メインエリア -->
+        <!-- 中央メインエリア（ここに上からカード詳細オーバーレイがかぶさる） -->
         <div class="battle-center">
-          <!-- 戦場フィールド（上：敵 / 中：味方） -->
+          <!-- 戦場フィールド -->
           <div class="battle-arena">
             <div class="field-section">
               <div class="field-label">ENEMY（強さ約2倍）</div>
@@ -165,31 +157,28 @@
             </div>
           </div>
 
-          <!-- 中央下：手札カードずらーっと一覧＆詳細・消費チェックボックス -->
+          <!-- 中央下：大きな円の一部が画面に隠れたような円弧状（扇形）の手札エリア -->
           <section class="panel battle-hand-dock">
             <div class="hand-dock-header">
               <div>
-                <h3>手札カード一覧（クリックで詳細表示＆消費チェック）</h3>
+                <h3>手札カード（クリックで中央に詳細＆消費チェックを表示）</h3>
                 <p class="sub-text" style="margin:0;">
                   適用先の選択中キャラ: <strong id="hand-target-ally-name" class="highlight">未選択</strong>
-                  ／ 消費チェックを入れたカードはターン実行時に発動・消費されます
                 </p>
               </div>
               <div id="hand-count-badge" class="badge">手札: 0 枚</div>
             </div>
 
-            <div class="hand-dock-body">
-              <!-- 手札カードがずらーっと並ぶエリア -->
-              <div id="battle-hand-cards" class="hand-strip">
-                <!-- system.js で描画 -->
-              </div>
-
-              <!-- 選んだカードの詳しい効果＆消費チェックボックス -->
-              <div id="battle-card-inspector" class="card-inspector">
-                <p class="sub-text">手札のカードをクリックすると、ここに詳しい効果と「消費する」チェックボックスが表示されます。</p>
-              </div>
+            <!-- 円弧状に並ぶ手札ステージ -->
+            <div class="hand-arc-stage">
+              <div id="battle-hand-cards" class="hand-arc-fan"></div>
             </div>
           </section>
+
+          <!-- 真ん中の画面に上からかぶさるカード詳細＆消費チェックボックス -->
+          <div id="battle-card-overlay" class="battle-card-overlay hidden">
+            <div id="battle-card-inspector" class="card-inspector-popup"></div>
+          </div>
         </div>
       </div>
     </main>
