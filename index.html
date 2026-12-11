@@ -3,187 +3,292 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>INVERSE DECK - 符号反転カードバトルRPG</title>
+  <title>NEGATIVE×NEGATIVE - 符号反転カードバトルRPG</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <div id="app">
-    <!-- 共通トップバー -->
-    <header id="top-bar">
-      <div class="brand">
-        <span class="brand-title">INVERSE DECK</span>
-        <span id="current-mode-badge" class="badge badge-mode">拠点</span>
+    <!-- ==========================================
+         共通ヘッダー（所持金・モード・セーブ管理）
+         ========================================== -->
+    <header id="game-header">
+      <div class="header-left">
+        <h1 class="game-title">NEGATIVE <span class="accent-sign">×</span> NEGATIVE</h1>
+        <span id="mode-badge" class="badge">拠点</span>
       </div>
-      <div class="header-stats">
-        <div class="stat-pill">💰 <span id="ui-gold">0</span> G</div>
-        <div class="stat-pill">🃏 所持カード: <span id="ui-card-count">0</span> 枚 (上限∞)</div>
-        <button id="btn-open-deck-modal" class="btn btn-sm btn-secondary">編成・装備</button>
-        <button id="btn-reset-save" class="btn btn-sm btn-danger-outline" title="セーブデータを初期化">初期化</button>
+      <div class="header-right">
+        <div class="resource-box">
+          <span class="label">所持金:</span>
+          <span id="player-gold" class="value">0</span> G
+        </div>
+        <div class="resource-box">
+          <span class="label">所持カード:</span>
+          <span id="total-cards-count" class="value">0</span> 枚 (上限∞)
+        </div>
+        <button id="btn-reset-save" class="btn btn-small btn-danger" title="セーブデータを初期化">データ初期化</button>
       </div>
     </header>
 
     <!-- ==========================================
-         1. 拠点・モード＆ステージ選択画面
-    ========================================== -->
-    <section id="screen-hub" class="screen active">
-      <div class="hub-layout">
-        <!-- 左：モード・ステージ選択 -->
-        <div class="panel">
-          <h2 class="panel-title">出撃モード選択</h2>
-          <div class="mode-tabs">
-            <button id="tab-mode-normal" class="btn btn-tab active">通常モード（ステージ攻略）</button>
-            <button id="tab-mode-endless" class="btn btn-tab">エンドレスモード（インフレ挑戦）</button>
+         画面1：拠点・出撃準備画面
+         ========================================== -->
+    <main id="screen-home" class="screen active">
+      <div class="home-grid">
+        <!-- 左カラム：モード選択＆ステージ一覧 -->
+        <section class="panel">
+          <h2>モード・ステージ選択</h2>
+          <div class="endless-banner">
+            <div>
+              <h3>エンドレスモード</h3>
+              <p class="sub-text">ウェーブごとに消費カード枠＆報酬枚数がインフレする限界挑戦モード</p>
+            </div>
+            <button id="btn-start-endless" class="btn btn-accent">エンドレス出撃</button>
           </div>
 
-          <!-- 通常モード：ステージ一覧（system.jsから自動生成） -->
-          <div id="panel-normal-stages" class="stage-list-container">
-            <div id="stage-list" class="stage-grid"></div>
+          <h3>通常モード（ステージ一覧）</h3>
+          <div id="stage-list" class="scroll-list">
+            <!-- system.js からステージカードを自動生成 -->
+          </div>
+        </section>
+
+        <!-- 中央カラム：パーティー編成・装備・持ちカードセット -->
+        <section class="panel">
+          <h2>出撃パーティー編成</h2>
+          <p class="sub-text">キャラクターの属性と武器・カードの属性を一致させるとボーナス発動！</p>
+          <div id="party-slots" class="party-container">
+            <!-- 編成中キャラ（武器スロット・カードスロット・4つの技ボタン）を描画 -->
+          </div>
+        </section>
+
+        <!-- 右カラム：キャラ解放＆無限カード倉庫 -->
+        <section class="panel">
+          <div class="tab-header">
+            <button class="tab-btn active" data-tab="tab-roster">仲間解放・控え</button>
+            <button class="tab-btn" data-tab="tab-warehouse">持ちカード倉庫 (∞)</button>
           </div>
 
-          <!-- エンドレスモード説明＆出撃 -->
-          <div id="panel-endless-info" class="endless-box hidden">
-            <h3>エンドレスモード</h3>
-            <p class="desc-text">
-              ウェーブが進むごとに<strong>「1バトルで消費できるカード上限」</strong>と<strong>「パック獲得枚数」</strong>が増加していきます。<br>
-              2ウェーブごとのショップと多重マイナス乗算を駆使して限界に挑みましょう。
-            </p>
-            <div class="endless-record">最高到達ウェーブ: <strong id="ui-endless-best">0</strong> Wave</div>
-            <button id="btn-start-endless" class="btn btn-primary btn-lg">エンドレスに出撃する</button>
+          <!-- タブ1：キャラクター解放・入れ替え -->
+          <div id="tab-roster" class="tab-content active">
+            <div id="ally-roster-list" class="scroll-list">
+              <!-- character.js の全キャラを表示（未解放は金額ボタン表示） -->
+            </div>
           </div>
-        </div>
 
-        <!-- 右：現在のパーティー概要＆キャラ解放 -->
-        <div class="panel">
-          <div class="panel-header-row">
-            <h2 class="panel-title">出撃パーティー & キャラ解放</h2>
-            <button id="btn-hub-edit-party" class="btn btn-sm btn-primary">装備・技・カードを編集</button>
+          <!-- タブ2：所持カード一覧（フィルター付き） -->
+          <div id="tab-warehouse" class="tab-content">
+            <div class="filter-bar">
+              <select id="filter-card-category">
+                <option value="all">全分類</option>
+                <option value="weapon">武器専用</option>
+                <option value="character">キャラ専用</option>
+                <option value="universal">汎用</option>
+              </select>
+              <select id="filter-card-element">
+                <option value="all">全属性</option>
+                <option value="fire">火</option>
+                <option value="water">水</option>
+                <option value="wind">風</option>
+                <option value="light">光</option>
+                <option value="dark">闇</option>
+              </select>
+            </div>
+            <div id="owned-cards-list" class="card-grid scroll-list">
+              <!-- 所持カード一覧を描画 -->
+            </div>
           </div>
-          <div id="hub-party-preview" class="party-preview-list"></div>
-          <hr class="divider">
-          <h3 class="sub-title">キャラクター解放（お金で仲間にする）</h3>
-          <div id="hub-unlock-list" class="unlock-grid"></div>
-        </div>
+        </section>
       </div>
-    </section>
+    </main>
 
     <!-- ==========================================
-         2. バトル画面（最大3ターン・速度順行動）
-    ========================================== -->
-    <section id="screen-battle" class="screen">
-      <!-- バトル情報バー -->
-      <div class="battle-status-bar">
-        <div class="battle-info-left">
-          <span id="battle-stage-name" class="battle-stage-title">Stage 1</span>
-          <span id="battle-wave-info" class="badge badge-wave">Wave 1 / 3</span>
+         画面2：バトル画面（3ターン制限・プロット制）
+         ========================================== -->
+    <main id="screen-battle" class="screen">
+      <!-- バトル上部ステータスバー -->
+      <div class="battle-topbar">
+        <div class="battle-info">
+          <span id="battle-stage-name" class="stage-label">第1章</span>
+          <span class="divider">|</span>
+          <span id="battle-wave-info" class="wave-label">WAVE 1 / 3</span>
         </div>
-        <div class="battle-turn-box">
-          残りターン: <span id="battle-turn-counter" class="turn-number">3</span> / 3
+        <div class="turn-indicator">
+          残りターン制限: <span id="battle-turn-count" class="turn-number">1 / 3</span> ターン
         </div>
-        <div class="battle-info-right">
-          <span id="battle-consume-info" class="badge badge-consume">消費枠: 0 / 3</span>
-          <button id="btn-battle-retreat" class="btn btn-sm btn-danger-outline">撤退</button>
+        <div id="endless-limit-box" class="limit-badge hidden">
+          このバトルの消費カード上限: <span id="battle-consume-used">0</span> / <span id="battle-consume-max">3</span> 枚
         </div>
       </div>
 
-      <!-- 行動順プレビュー（速度順） -->
-      <div class="turn-order-bar">
-        <span class="turn-order-label">行動順(速度):</span>
-        <div id="battle-turn-order" class="turn-order-list"></div>
-      </div>
-
-      <!-- 戦場エリア（敵・味方） -->
+      <!-- 戦場フィールド（上：敵 / 下：味方） -->
       <div class="battle-arena">
-        <!-- 敵サイド -->
-        <div class="combatants-section">
-          <div class="section-label">ENEMIES (強さ約2倍)</div>
-          <div id="battle-enemies" class="combatants-row"></div>
+        <div class="field-section">
+          <div class="field-label">ENEMY（強さ約2倍の格上）</div>
+          <div id="enemy-field" class="combatant-row">
+            <!-- 敵ユニットカードを描画 -->
+          </div>
         </div>
 
-        <!-- 味方サイド -->
-        <div class="combatants-section">
-          <div class="section-label">ALLIES</div>
-          <div id="battle-allies" class="combatants-row"></div>
+        <div class="field-section">
+          <div class="field-label">ALLY PARTY</div>
+          <div id="ally-field" class="combatant-row">
+            <!-- 味方ユニットカード（現在の倍率・マイナス乗算の符号状態も表示）を描画 -->
+          </div>
         </div>
       </div>
 
-      <!-- 下部：コマンドプロット（4つの技＆カード選択）＋ログ -->
-      <div class="battle-bottom-panel">
-        <div class="command-area">
+      <!-- 下部：コマンド選択＆バトルログ -->
+      <div class="battle-bottom">
+        <section class="panel command-panel">
           <div class="command-header">
-            <h3 id="command-active-ally">行動を選択するキャラをクリックしてください</h3>
-            <button id="btn-execute-turn" class="btn btn-primary btn-execute" disabled>ターン実行（全員の行動を確定）</button>
+            <h3>行動プロット（全キャラの技・カードを選択して実行）</h3>
+            <button id="btn-execute-turn" class="btn btn-primary btn-large">ターン実行（速度順に行動）</button>
           </div>
-          <!-- 4つの技 -->
-          <div id="command-skills" class="skills-grid"></div>
-          <!-- バトル中に追加消費・発動する手持ちカード -->
-          <div class="command-cards-wrap">
-            <div class="sub-label">このターンに発動するカード（装備中＋消費枠）:</div>
-            <div id="command-cards" class="hand-cards-row"></div>
+          <div id="command-selectors" class="command-grid">
+            <!-- キャラごとの「4つの技選択」＆「手札カード使用選択」を描画 -->
           </div>
-        </div>
+        </section>
 
-        <div class="log-area">
-          <div class="sub-label">バトルログ</div>
-          <div id="battle-log" class="battle-log-box"></div>
-        </div>
+        <section class="panel log-panel">
+          <h3>バトルログ</h3>
+          <div id="battle-log" class="log-box">
+            <!-- 速度順の行動・属性ボーナス・マイナス乗算反転の計算ログを表示 -->
+          </div>
+        </section>
       </div>
-    </section>
+    </main>
 
     <!-- ==========================================
-         3. カードパック開封画面（10枚から7枚ピック）
-    ========================================== -->
-    <section id="screen-pack" class="screen">
-      <div class="panel center-panel">
-        <h2 class="panel-title">ウェーブクリア報酬：カードパック開封</h2>
-        <p id="pack-instruction" class="desc-text">
-          封入されたカードから <strong id="pack-pick-limit">7</strong> 枚を選んで獲得してください。
-          （選択中: <strong id="pack-picked-count">0</strong> / <span id="pack-pick-max">7</span>）
-        </p>
-        <div id="pack-card-grid" class="card-grid"></div>
-        <div class="action-bar">
-          <button id="btn-pack-confirm" class="btn btn-primary btn-lg" disabled>選んだカードを獲得する</button>
-        </div>
-      </div>
-    </section>
-
-    <!-- ==========================================
-         4. ショップ画面（2ウェーブごとに登場）
-    ========================================== -->
-    <section id="screen-shop" class="screen">
-      <div class="panel">
-        <div class="panel-header-row">
+         画面3：ウェーブクリア・パック開封＆デッキ調整
+         ========================================== -->
+    <main id="screen-pack" class="screen">
+      <div class="panel full-panel">
+        <div class="pack-header">
           <div>
-            <h2 class="panel-title">中間ショップ（2ウェーブ補給）</h2>
-            <p class="desc-text">次のウェーブに向けて装備・パック・仲間を補強できます。</p>
+            <h2>ウェーブクリア！カードパック開封</h2>
+            <p class="sub-text">
+              パックから出現したカードから <strong id="pack-pick-max" class="highlight">7</strong> 枚を選んで獲得・装備に入れ替えられます
+              （残り選択可能数: <span id="pack-pick-remaining" class="highlight">7</span> 枚）
+            </p>
           </div>
-          <div class="shop-controls">
-            <button id="btn-shop-reroll" class="btn btn-secondary">品揃え更新 (50G)</button>
-            <button id="btn-shop-edit-equip" class="btn btn-secondary">装備・カード編成</button>
-            <button id="btn-shop-next-wave" class="btn btn-primary btn-lg">次のウェーブへ進む ➔</button>
+          <button id="btn-finish-pack" class="btn btn-primary">デッキ確定して次へ進む</button>
+        </div>
+
+        <!-- 開封されたカード一覧（約10枚〜） -->
+        <div id="pack-cards-container" class="card-grid pack-grid">
+          <!-- card.js で抽選されたパックカードを描画 -->
+        </div>
+
+        <hr class="section-divider">
+
+        <!-- 獲得したカードをその場で装備・入れ替えするエリア -->
+        <h3>現在のパーティー装備・カード入れ替え</h3>
+        <div id="pack-party-editor" class="party-container">
+          <!-- ウェーブ間にカードや武器を差し替えるUIを描画 -->
+        </div>
+      </div>
+    </main>
+
+    <!-- ==========================================
+         画面4：2ウェーブごとの中間ショップ画面
+         ========================================== -->
+    <main id="screen-shop" class="screen">
+      <div class="panel full-panel">
+        <div class="shop-header">
+          <div>
+            <h2>中間補給ショップ（2ウェーブ突破報酬）</h2>
+            <p class="sub-text">装備の補強・追加パック購入・新たな仲間の雇用が可能です</p>
+          </div>
+          <div class="shop-actions">
+            <button id="btn-shop-reroll" class="btn btn-secondary">品揃え更新 (<span id="reroll-cost">50</span> G)</button>
+            <button id="btn-leave-shop" class="btn btn-primary">ショップを出て次のウェーブへ</button>
           </div>
         </div>
 
-        <div class="shop-sections">
+        <div class="shop-grid">
+          <!-- 1. 武器購入 -->
           <div class="shop-column">
-            <h3 class="sub-title">⚔️ 装備（武器）購入</h3>
-            <div id="shop-weapons" class="shop-item-list"></div>
+            <h3>武器・装備の購入</h3>
+            <div id="shop-weapons-list" class="shop-items">
+              <!-- 販売武器リスト -->
+            </div>
           </div>
+
+          <!-- 2. カードパック購入 -->
           <div class="shop-column">
-            <h3 class="sub-title">🃏 追加カードパック</h3>
-            <div id="shop-packs" class="shop-item-list"></div>
+            <h3>追加カードパック</h3>
+            <div id="shop-packs-list" class="shop-items">
+              <!-- 追加パック購入ボタン（購入すると即座に開封エリアへ） -->
+            </div>
           </div>
+
+          <!-- 3. キャラクター雇用 -->
           <div class="shop-column">
-            <h3 class="sub-title">🛡️ キャラクター雇用</h3>
-            <div id="shop-allies" class="shop-item-list"></div>
+            <h3>キャラクター雇用</h3>
+            <div id="shop-mercenaries-list" class="shop-items">
+              <!-- 雇用可能なキャラクターリスト -->
+            </div>
           </div>
         </div>
       </div>
-    </section>
+    </main>
 
     <!-- ==========================================
-         5. リザルト・持ち帰りカード選択画面
-    ========================================== -->
-    <section id="screen-result" class="screen">
-      <div class="panel center-panel">
-        <h2 id="result-title" class="result-heading">STAGE CLEAR!</h2>
-        <div class="result-summary
+         画面5：ステージクリア・リザルト＆持ち帰り選択
+         ========================================== -->
+    <main id="screen-result" class="screen">
+      <div class="panel full-panel result-panel">
+        <h2 id="result-title">STAGE CLEAR!</h2>
+
+        <div class="result-summary">
+          <div class="rank-box">
+            <span class="label">クリア評価</span>
+            <span id="result-rank" class="rank-letter">S</span>
+            <span id="result-turn-detail" class="sub-text">合計経過ターン: 4ターン</span>
+          </div>
+          <div class="reward-box">
+            <h3>獲得報酬</h3>
+            <p>獲得ゴールド: <strong id="result-gold">0</strong> G</p>
+            <div id="result-dropped-weapons">
+              <!-- ドロップした武器を表示 -->
+            </div>
+          </div>
+        </div>
+
+        <!-- 持ち帰りカード選択（通常モード用） -->
+        <div id="carryover-section" class="carryover-box">
+          <h3>持ち帰りカードの選択（永続保存）</h3>
+          <p class="sub-text">
+            このステージで手に入れたカードから <strong id="carryover-max" class="highlight">2</strong> 枚まで「持ちカード」として保存できます
+            （選択中: <span id="carryover-selected-count">0</span> 枚）
+          </p>
+          <div id="carryover-cards-list" class="card-grid">
+            <!-- ステージ中に獲得したカード候補 -->
+          </div>
+        </div>
+
+        <div class="result-footer">
+          <button id="btn-return-home" class="btn btn-primary btn-large">拠点へ戻る</button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- ==========================================
+       汎用モーダル（装備装着・技4つ入れ替え・カード詳細）
+       ========================================== -->
+  <div id="modal-overlay" class="modal-overlay hidden">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="modal-title">詳細設定</h3>
+        <button id="btn-close-modal" class="btn btn-small">×</button>
+      </div>
+      <div id="modal-body" class="modal-body">
+        <!-- JSから動的に技選択UIやカード装着スロットを描画 -->
+      </div>
+    </div>
+  </div>
+
+  <!-- ES Modules エントリーポイント（小文字統一） -->
+  <script type="module" src="system.js"></script>
+</body>
+</html>
