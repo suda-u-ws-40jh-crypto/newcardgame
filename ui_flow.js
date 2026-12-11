@@ -1,5 +1,5 @@
 // ==========================================
-// ui_flow.js : 出撃・ウェーブ遷移・パック開封・中間ショップ・リザルト進行
+// ui_flow.js : 出撃・ウェーブ遷移・パック全獲得・中間ショップ・リザルト進行
 // ==========================================
 
 import {
@@ -13,7 +13,8 @@ import {
   ENEMIES,
   createAllyState,
   formatStatsShort,
-  getElementBadgeHtml
+  getElementBadgeHtml,
+  getRoleBadgeHtml
 } from "./character.js";
 
 import {
@@ -112,8 +113,8 @@ export function launchCurrentWaveBattle() {
     enemyScale = 1.0 + (waveNumber - 1) * 0.18;
   }
 
-  // エンドレスモードでは1バトルあたりの消費カード上限が段階的にインフレ
-  const consumeCardLimit = isEndless ? 2 + Math.floor((waveNumber - 1) / 2) : 3;
+  // 1ターンに1キャラクターあたり3枚までカード消費可能
+  const consumeCardLimitPerAlly = 3;
 
   const partyStates = runState.partyAllyIds
     .map(id => saveData.allyStates[id])
@@ -124,7 +125,7 @@ export function launchCurrentWaveBattle() {
     waveNumber,
     totalWaves: isEndless ? Infinity : runState.stage.waves.length,
     isEndless,
-    consumeCardLimit,
+    consumeCardLimitPerAlly,
     partyStates,
     ownedWeapons: saveData.ownedWeapons,
     ownedCards: saveData.ownedCards,
@@ -154,61 +155,48 @@ export function launchCurrentWaveBattle() {
 }
 
 // ==========================================
-// 2. ウェーブクリア・カードパック開封（10枚中7枚ピック）
+// 2. ウェーブクリア・カードパック開封（出たカードをそのまま全獲得！）
 // ==========================================
 export function openWaveClearPackScreen(
   customPackSize = null,
-  customPickLimit = null,
   returnToShopAfter = false
 ) {
-  const { runState } = appState;
+  const { saveData, runState } = appState;
   const waveNumber = runState.currentWaveIndex + 1;
   const isEndless = runState.mode === "endless";
 
   const packSize =
-    customPackSize ?? (isEndless ? 10 + Math.floor((waveNumber - 1) / 2) * 2 : 10);
-  const pickLimit =
-    customPickLimit ?? (isEndless ? 7 + Math.floor((waveNumber - 1) / 2) : 7);
+    customPackSize ?? (isEndless ? 6 + Math.floor((waveNumber - 1) / 3) : 6);
 
   const packCards = generateCardPack(packSize, Math.floor(waveNumber / 2));
 
+  // 出たカードをその場でそのまま所持カード＆ステージ獲得履歴へ追加
+  for (const cardInst of packCards) {
+    saveData.ownedCards.push(cardInst);
+    runState.stageObtainedCards.push(cardInst);
+  }
+  persistSaveData();
+
   appState.currentPackState = {
     cards: packCards,
-    selectedUids: new Set(),
-    pickLimit,
     returnToShopAfter
   };
 
-  showScreen("screen-pack", "カードパック開封");
+  showScreen("screen-pack", "カードパック獲得");
   renderPackScreen();
 }
 
 function renderPackScreen() {
   const ps = appState.currentPackState;
-  document.getElementById("pack-pick-max").textContent = ps.pickLimit;
-  document.getElementById("pack-pick-remaining").textContent =
-    ps.pickLimit - ps.selectedUids.size;
+  document.getElementById("pack-total-count").textContent = ps.cards.length;
 
   const grid = document.getElementById("pack-cards-container");
   grid.innerHTML = "";
 
   for (const cardInst of ps.cards) {
-    const isSelected = ps.selectedUids.has(cardInst.uid);
     const el = createCardElement(cardInst, {
-      selected: isSelected,
-      extraBadge: isSelected ? "獲得予定" : "",
-      onClick: () => {
-        if (ps.selectedUids.has(cardInst.uid)) {
-          ps.selectedUids.delete(cardInst.uid);
-        } else {
-          if (ps.selectedUids.size >= ps.pickLimit) {
-            alert(`選択できるのは最大 ${ps.pickLimit} 枚までです！`);
-            return;
-          }
-          ps.selectedUids.add(cardInst.uid);
-        }
-        renderPackScreen();
-      }
+      selected: true,
+      extraBadge: "NEW 獲得！"
     });
     grid.appendChild(el);
   }
@@ -217,24 +205,17 @@ function renderPackScreen() {
 }
 
 export function handleFinishPackSelection() {
-  const { saveData, runState, currentPackState: ps } = appState;
+  const { runState, currentPackState: ps } = appState;
   if (!ps) return;
 
-  for (const cardInst of ps.cards) {
-    if (ps.selectedUids.has(cardInst.uid)) {
-      saveData.ownedCards.push(cardInst);
-      runState.stageObtainedCards.push(cardInst);
-    }
-  }
-  persistSaveData();
+  const wasShopPack = ps.returnToShopAfter;
+  appState.currentPackState = null;
 
-  if (ps.returnToShopAfter) {
-    appState.currentPackState = null;
+  if (wasShopPack) {
     openIntermediateShopScreen();
     return;
   }
 
-  appState.currentPackState = null;
   const completedWaveNum = runState.currentWaveIndex + 1;
   runState.currentWaveIndex += 1;
 
@@ -262,8 +243,8 @@ function openIntermediateShopScreen() {
     rerollCost: 50,
     weapons: generateShopWeapons(3, waveNum),
     packs: [
-      { id: "pack_std", name: "標準カードパック (10枚開封/7枚選択)", size: 10, pick: 7, price: 120 },
-      { id: "pack_hi", name: "増量カードパック (14枚開封/9枚選択)", size: 14, pick: 9, price: 220 }
+      { id: "pack_std", name: "標準カードパック (6枚入り・全獲得)", size: 6, price: 120 },
+      { id: "pack_hi", name: "増量カードパック (9枚入り・全獲得)", size: 9, price: 210 }
     ],
     mercenaries: pickShopMercenaries(2)
   };
@@ -331,7 +312,7 @@ function renderShopScreen() {
     row.innerHTML = `
       <div>
         <strong>${pk.name}</strong>
-        <div class="sub-text" style="margin:3px 0 0 0;">購入すると即座に開封＆デッキ入れ替え可能</div>
+        <div class="sub-text" style="margin:3px 0 0 0;">購入すると出たカード全${pk.size}枚を入手＆装備入れ替え</div>
       </div>
       <button class="btn btn-primary btn-small" ${saveData.gold < pk.price ? "disabled" : ""}>
         ${pk.price} G
@@ -341,7 +322,7 @@ function renderShopScreen() {
       if (saveData.gold < pk.price) return;
       saveData.gold -= pk.price;
       persistSaveData();
-      openWaveClearPackScreen(pk.size, pk.pick, true);
+      openWaveClearPackScreen(pk.size, true);
     });
     pList.appendChild(row);
   });
@@ -355,7 +336,11 @@ function renderShopScreen() {
     row.className = "shop-item-card";
     row.innerHTML = `
       <div>
-        <div>${getElementBadgeHtml(ally.element)} <strong>${ally.name}</strong></div>
+        <div>
+          ${getElementBadgeHtml(ally.element)}
+          <strong>${ally.name}</strong>
+          ${getRoleBadgeHtml(ally.role)}
+        </div>
         <div class="sub-text" style="margin:3px 0 0 0;">${formatStatsShort(ally.baseStats)}</div>
       </div>
       <button class="btn btn-accent btn-small" ${ally.hired || alreadyInParty || partyFull || saveData.gold < ally.hireCost ? "disabled" : ""}>
