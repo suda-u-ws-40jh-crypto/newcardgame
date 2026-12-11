@@ -1,5 +1,5 @@
 // ==========================================
-// ui_battle.js : バトル画面UI（行動順表示・ダメージ実況・バフデバフ・円弧手札・同種負乗算）
+// ui_battle.js : バトル画面UI（行動順・ダメージ実況・バフデバフ・円弧手札・キーボード操作）
 // ==========================================
 
 import {
@@ -37,10 +37,11 @@ import {
 } from "./state.js";
 
 let isOverlayBackgroundBound = false;
-
-let isOverlayBackgroundBound = false;
 let isKeyboardNavBound = false;
 
+/**
+ * 装備されていない所持カード（＝手札）の一覧を取得
+ */
 function getCurrentHandCards() {
   const { saveData } = appState;
   if (!saveData) return [];
@@ -48,6 +49,9 @@ function getCurrentHandCards() {
   return saveData.ownedCards.filter(c => !equippedUids.includes(c.uid));
 }
 
+/**
+ * キーボード操作（← → で手札移動、Enter/Space で詳細表示＆消費切替、Esc で閉じる）
+ */
 function bindBattleKeyboardNavigation() {
   if (isKeyboardNavBound) return;
   isKeyboardNavBound = true;
@@ -56,7 +60,7 @@ function bindBattleKeyboardNavigation() {
     const battleScreen = document.getElementById("screen-battle");
     if (!battleScreen || !battleScreen.classList.contains("active")) return;
 
-    // 汎用モーダルや入力欄・セレクトボックス操作中は干渉しない
+    // 汎用モーダルやフォーム要素操作中は干渉しない
     const modalOverlay = document.getElementById("modal-overlay");
     if (modalOverlay && !modalOverlay.classList.contains("hidden")) return;
     const tag = document.activeElement?.tagName;
@@ -103,7 +107,7 @@ function bindBattleKeyboardNavigation() {
         renderBattleHandStrip();
         renderBattleCardInspector();
       } else {
-        // 詳細画面が既に開いていれば消費チェックボックスを切り替え
+        // 詳細画面が既に開いていれば「このカードを消費する」チェックを切り替え
         const chk = document.getElementById("chk-consume-card");
         if (chk && !chk.disabled) {
           chk.checked = !chk.checked;
@@ -119,6 +123,16 @@ function bindBattleKeyboardNavigation() {
   });
 }
 
+function closeCardInspectorOverlay() {
+  if (!appState.runState) return;
+  appState.runState.inspectedHandCardUid = null;
+  renderBattleHandStrip();
+  renderBattleCardInspector();
+}
+
+/**
+ * バトル画面全体の描画エントリーポイント
+ */
 export function renderBattleScreen() {
   const { runState } = appState;
   const bs = runState?.battleState;
@@ -173,6 +187,7 @@ export function renderBattleScreen() {
       : `WAVE ${bs.waveNumber} / ${bs.totalWaves}`;
   document.getElementById("battle-turn-count").textContent = `${bs.turn} / ${bs.maxTurns}`;
 
+  // 1ターンに1キャラあたり3枚までの消費カウンターを表示
   const selectedPlan = runState.plannedActions[runState.selectedBattleAllyId];
   const selectedAllyUsed = selectedPlan?.tempCardUids?.length || 0;
   const limitPerAlly = bs.consumeCardLimitPerAlly || 3;
@@ -189,16 +204,6 @@ export function renderBattleScreen() {
   renderBattleHandStrip();
   renderBattleCardInspector();
   renderBattleLogBox();
-}
-  renderBattleCardInspector();
-  renderBattleLogBox();
-}
-
-function closeCardInspectorOverlay() {
-  if (!appState.runState) return;
-  appState.runState.inspectedHandCardUid = null;
-  renderBattleHandStrip();
-  renderBattleCardInspector();
 }
 
 /**
@@ -572,6 +577,9 @@ export function renderBattleSidebar() {
   });
 }
 
+/**
+ * 戦場フィールド（敵陣・味方陣）の描画
+ */
 function renderBattleArenaFields() {
   const { runState } = appState;
   const bs = runState.battleState;
@@ -677,10 +685,10 @@ function renderBattleArenaFields() {
 }
 
 /**
- * 中央下：少し高めに配置された円弧（扇形）手札エリア
+ * 中央下：少し高めに配置された円弧（扇形）手札エリア（キーボード選択対応）
  */
 function renderBattleHandStrip() {
-  const { saveData, runState } = appState;
+  const { runState } = appState;
   const bs = runState.battleState;
   const selectedAlly = bs.allies.find(a => a.allyId === runState.selectedBattleAllyId);
 
@@ -688,17 +696,29 @@ function renderBattleHandStrip() {
     ? selectedAlly.name
     : "未選択";
 
-  const equippedUids = getAllEquippedCardUids();
-  const handCards = saveData.ownedCards.filter(c => !equippedUids.includes(c.uid));
-
+  const handCards = getCurrentHandCards();
   document.getElementById("hand-count-badge").textContent = `手札: ${handCards.length} 枚`;
+
+  const openFocusedBtn = document.getElementById("btn-open-focused-card");
+  if (openFocusedBtn) openFocusedBtn.disabled = handCards.length === 0;
 
   const fanContainer = document.getElementById("battle-hand-cards");
   fanContainer.innerHTML = "";
 
   if (handCards.length === 0) {
+    runState.focusedHandIndex = 0;
     fanContainer.innerHTML = `<p class="sub-text" style="margin:auto; padding-bottom:90px;">消費できる手札カードがありません（装備していない所持カードがここに並びます）。</p>`;
     return;
+  }
+
+  // 手札枚数が変化したときにインデックスが範囲外にならないよう補正
+  if (
+    typeof runState.focusedHandIndex !== "number" ||
+    runState.focusedHandIndex < 0
+  ) {
+    runState.focusedHandIndex = 0;
+  } else if (runState.focusedHandIndex >= handCards.length) {
+    runState.focusedHandIndex = handCards.length - 1;
   }
 
   const consumeMap = getPlannedConsumeMap();
@@ -722,6 +742,7 @@ function renderBattleHandStrip() {
       ? bs.allies.find(a => a.allyId === assignedAllyId)
       : null;
     const isInspected = runState.inspectedHandCardUid === cardInst.uid;
+    const isKeyboardFocused = runState.focusedHandIndex === index;
 
     const norm = total > 1 ? (index - centerIdx) / centerIdx : 0;
     const angleDeg = Math.round(norm * 26 * spreadFactor * 10) / 10;
@@ -731,9 +752,11 @@ function renderBattleHandStrip() {
     slotEl.className = "hand-card-slot";
     slotEl.style.setProperty("--card-overlap", `${overlapPx}px`);
     slotEl.style.setProperty("--card-z", `${index + 1}`);
+    if (isKeyboardFocused) slotEl.classList.add("keyboard-focused");
     if (isInspected) slotEl.classList.add("inspected");
 
     slotEl.addEventListener("click", () => {
+      runState.focusedHandIndex = index;
       runState.inspectedHandCardUid = cardInst.uid;
       renderBattleHandStrip();
       renderBattleCardInspector();
@@ -854,7 +877,7 @@ function renderBattleCardInspector() {
 
   let checkboxLabel = "このカードを消費する";
   if (isChecked) {
-    checkboxLabel = `消費する（適用先: ${getShortAllyName(assignedAlly.name)}）※外すと解除`;
+    checkboxLabel = `消費する（適用先: ${getShortAllyName(assignedAlly.name)}）※Enterまたはクリックで解除`;
   } else if (isAllyAtLimit) {
     checkboxLabel = `${getShortAllyName(selectedAlly.name)} の今ターン消費上限 (${limitPerAlly}枚) に達しています`;
   } else if (isTargetDead) {
@@ -872,7 +895,7 @@ function renderBattleCardInspector() {
         </div>
         <strong style="font-size:1.15rem;">${card.name}</strong>
       </div>
-      <button id="btn-close-card-inspector" class="btn btn-secondary btn-small">閉じる ×</button>
+      <button id="btn-close-card-inspector" class="btn btn-secondary btn-small">閉じる (Esc)</button>
     </div>
 
     ${
@@ -903,6 +926,10 @@ function renderBattleCardInspector() {
       <input type="checkbox" id="chk-consume-card" ${isChecked ? "checked" : ""} ${checkboxDisabled ? "disabled" : ""}>
       <span>${checkboxLabel}</span>
     </label>
+
+    <div class="sub-text" style="margin:0; text-align:center; font-size:0.76rem;">
+      ⌨ <strong>← →</strong> で隣のカードへ移動 ／ <strong>Enter</strong> で消費チェック切替 ／ <strong>Esc</strong> で閉じる
+    </div>
   `;
 
   inspector
