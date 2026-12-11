@@ -6,9 +6,7 @@ import {
   ELEMENT_LABELS,
   STAT_LABELS,
   MULTIPLY_STAT_LABELS,
-  resolveCard,
-  formatPlusText,
-  formatMinusText
+  resolveCard
 } from "./card.js";
 
 import {
@@ -248,7 +246,7 @@ function evaluateUnitCardSetup(allyMaster, weaponMaster, cardEntries) {
             text: `${card.name}: 現在HP -${Math.abs(m.value)}%代償`
           });
         } else if (percentPenaltyAccum[m.stat] !== undefined) {
-          percentPenaltyAccum[m.stat] += m.value; // 負の値
+          percentPenaltyAccum[m.stat] += m.value;
           debuffs.push({
             source: sourceLabel,
             text: `${card.name}: ${STAT_LABELS[m.stat]} ${m.value}%`
@@ -285,7 +283,7 @@ function evaluateUnitCardSetup(allyMaster, weaponMaster, cardEntries) {
   // 種別ごとの負乗算計算
   const typedSign = calculateTypedSignState(multiplyEntries);
 
-  // 速度負乗算の反映（反転プラスなら高速化、負のままなら最低速度1）
+  // 速度負乗算の反映
   const speedSign = typedSign.byStat.speed;
   if (speedSign.count > 0) {
     if (speedSign.isFlippedPositive) {
@@ -295,7 +293,7 @@ function evaluateUnitCardSetup(allyMaster, weaponMaster, cardEntries) {
     }
   }
 
-  // 物攻・特攻負乗算の反映（反転プラスなら倍率上昇、負のままなら負の攻撃力）
+  // 物攻・特攻負乗算の反映
   const physAtkSign = typedSign.byStat.physAtk;
   if (physAtkSign.count > 0) {
     stats.physAtk = Math.round(stats.physAtk * physAtkSign.multiplier);
@@ -360,7 +358,7 @@ export function calculateAllyProfile(allyState, ownedWeapons, ownedCards) {
 }
 
 /**
- * バトル中のターンリアルタイムプロフィール計算（装備カード＋このターン消費予定の手札カード）
+ * バトル中のターンリアルタイムプロフィール計算
  */
 export function computeBattleTurnProfile(battleAlly, tempCards = []) {
   const allyMaster = getAllyMaster(battleAlly.allyId);
@@ -458,7 +456,6 @@ export function getPredictedTurnOrder(battleState, plannedActions, ownedCards) {
     });
   }
 
-  // 速度降順（同速なら味方優先）
   entries.sort((a, b) => {
     if (b.speed !== a.speed) return b.speed - a.speed;
     return a.side === "ally" ? -1 : 1;
@@ -530,37 +527,6 @@ export function initBattleState({
       };
     })
     .filter(Boolean);
-    for (const uid of st.equippedCardUids || []) {
-      const c = resolveCard(ownedCards.find(item => item.uid === uid));
-      if (c) equippedCardMasters.push(c);
-    }
-
-    const baseProfile = evaluateUnitCardSetup(
-      master,
-      weaponMaster,
-      equippedCardMasters.map(c => ({ card: c, sourceLabel: "装備" }))
-    );
-
-    return {
-      allyId: master.id,
-      name: master.name,
-      element: master.element,
-      role: master.role || "attacker",
-      maxHp: baseProfile.stats.hp,
-      currentHp: baseProfile.stats.hp,
-      weaponMaster,
-      equippedCardMasters,
-      selectedSkills: [...st.selectedSkills],
-      tempModifiers: {
-        physAtk: 1,
-        specAtk: 1,
-        physDef: 1,
-        specDef: 1,
-        speed: 0
-      },
-      latestHitInfo: null
-    };
-  });
 
   const enemies = enemyIds
     .map((eId, idx) => {
@@ -609,7 +575,7 @@ export function initBattleState({
     turn: 1,
     maxTurns: isEndless ? 8 : 6,
     consumeCardLimitPerAlly,
-    status: "ongoing", // "ongoing" | "victory" | "defeat" | "timeout"
+    status: "ongoing",
     allies,
     enemies,
     logs: [initialLog],
@@ -619,12 +585,11 @@ export function initBattleState({
 }
 
 // ==========================================
-// 敵単体攻撃のターゲット選定（補助役は前衛生存中は狙われない！）
+// 敵単体攻撃のターゲット選定（補助役は前衛生存中は狙われない）
 // ==========================================
 function pickEnemySingleTarget(livingAllies) {
   if (livingAllies.length === 0) return null;
 
-  // 前衛（補助役以外＝攻撃役・防御役）が生存しているか確認
   const frontlineAllies = livingAllies.filter(
     a => !getRoleMaster(a.role).isBacklineProtected
   );
@@ -632,7 +597,6 @@ function pickEnemySingleTarget(livingAllies) {
   const candidatePool =
     frontlineAllies.length > 0 ? frontlineAllies : livingAllies;
 
-  // ロールごとの狙われやすさ（防御役は2.2倍、攻撃役は1.2倍）で重み付き抽選
   const totalWeight = candidatePool.reduce(
     (sum, a) => sum + Math.max(0.1, getRoleMaster(a.role).aggroWeight || 1),
     0
@@ -655,7 +619,6 @@ export function executeBattleTurn(bs, resolvedPlans) {
   const turnActions = [];
   let actionOrder = 1;
 
-  // ユニットごとの直前ヒット表示をリセット
   for (const a of bs.allies) a.latestHitInfo = null;
   for (const e of bs.enemies) e.latestHitInfo = null;
 
@@ -667,7 +630,6 @@ export function executeBattleTurn(bs, resolvedPlans) {
 
   pushLog("info", `━━━ TURN ${bs.turn} 開始 ━━━`);
 
-  // 各味方のこのターンのプロフィール確定＆HP代償適用
   const allyTurnProfiles = new Map();
   for (const ally of bs.allies) {
     if (ally.currentHp <= 0) continue;
@@ -683,7 +645,6 @@ export function executeBattleTurn(bs, resolvedPlans) {
       );
     }
 
-    // 反転成功した負乗算があればログでお知らせ
     for (const grp of prof.typedSign.activeGroups) {
       if (grp.isFlippedPositive) {
         pushLog(
@@ -699,7 +660,6 @@ export function executeBattleTurn(bs, resolvedPlans) {
     }
   }
 
-  // 行動キュー構築（速度順）
   const combatants = [];
   for (const ally of bs.allies) {
     if (ally.currentHp <= 0) continue;
@@ -724,7 +684,6 @@ export function executeBattleTurn(bs, resolvedPlans) {
     return a.side === "ally" ? -1 : 1;
   });
 
-  // 速度順に1体ずつ行動
   for (const actor of combatants) {
     if (bs.enemies.every(e => e.currentHp <= 0)) break;
     if (bs.allies.every(a => a.currentHp <= 0)) break;
@@ -789,13 +748,19 @@ export function executeBattleTurn(bs, resolvedPlans) {
 
         for (const t of livingAllies) {
           if (skill.buffStat === "attack") {
-            const mult = Math.round((skill.buffMult || 1.2) * roleBoost * 100) / 100;
-            t.tempModifiers.physAtk = Math.round(t.tempModifiers.physAtk * mult * 100) / 100;
-            t.tempModifiers.specAtk = Math.round(t.tempModifiers.specAtk * mult * 100) / 100;
+            const mult =
+              Math.round((skill.buffMult || 1.2) * roleBoost * 100) / 100;
+            t.tempModifiers.physAtk =
+              Math.round(t.tempModifiers.physAtk * mult * 100) / 100;
+            t.tempModifiers.specAtk =
+              Math.round(t.tempModifiers.specAtk * mult * 100) / 100;
           } else if (skill.buffStat === "defense") {
-            const mult = Math.round((skill.buffMult || 1.25) * roleBoost * 100) / 100;
-            t.tempModifiers.physDef = Math.round(t.tempModifiers.physDef * mult * 100) / 100;
-            t.tempModifiers.specDef = Math.round(t.tempModifiers.specDef * mult * 100) / 100;
+            const mult =
+              Math.round((skill.buffMult || 1.25) * roleBoost * 100) / 100;
+            t.tempModifiers.physDef =
+              Math.round(t.tempModifiers.physDef * mult * 100) / 100;
+            t.tempModifiers.specDef =
+              Math.round(t.tempModifiers.specDef * mult * 100) / 100;
           } else if (skill.buffStat === "speed") {
             const addSpd = Math.round((skill.buffFlat || 25) * roleBoost);
             t.tempModifiers.speed += addSpd;
@@ -826,7 +791,6 @@ export function executeBattleTurn(bs, resolvedPlans) {
         });
         actionOrder += 1;
       } else {
-        // 攻撃スキル
         const livingEnemies = bs.enemies.filter(e => e.currentHp > 0);
         if (livingEnemies.length === 0) break;
 
@@ -846,8 +810,6 @@ export function executeBattleTurn(bs, resolvedPlans) {
         const damageCategory = `${typeLabel}・${elemLabel}属性`;
 
         const atkVal = isPhys ? prof.stats.physAtk : prof.stats.specAtk;
-
-        // 異なる種類の負乗算が未反転で残っている場合、別種同士の掛け算で勝手にプラス反転しないよう保護
         const hasUnflippedNegative = prof.typedSign.hasAnyDanger;
 
         for (const enemy of targets) {
@@ -861,14 +823,19 @@ export function executeBattleTurn(bs, resolvedPlans) {
           );
 
           const elemMult = getElementMultiplier(skill.element, enemy.element);
-          const baseMag = (Math.abs(atkVal) * 1.45 * (100 / (100 + defVal * 0.65))) *
+          const baseMag =
+            Math.abs(atkVal) *
+            1.45 *
+            (100 / (100 + defVal * 0.65)) *
             (skill.power || 1.0) *
             prof.synergy.synergyMultiplier *
             elemMult *
             Math.abs(prof.damageBonusMult);
 
           const rawSignedMag =
-            Math.sign(atkVal || 1) * Math.sign(prof.damageBonusMult || 1) * baseMag;
+            Math.sign(atkVal || 1) *
+            Math.sign(prof.damageBonusMult || 1) *
+            baseMag;
 
           const finalSignedDamage = hasUnflippedNegative
             ? -Math.max(1, Math.round(Math.abs(rawSignedMag)))
@@ -882,7 +849,6 @@ export function executeBattleTurn(bs, resolvedPlans) {
           }
 
           if (finalSignedDamage < 0) {
-            // 負乗算が奇数枚（未反転）のため敵を回復させてしまう！
             const healEnemy = Math.abs(finalSignedDamage);
             enemy.currentHp = Math.min(enemy.maxHp, enemy.currentHp + healEnemy);
             enemy.latestHitInfo = {
@@ -913,7 +879,10 @@ export function executeBattleTurn(bs, resolvedPlans) {
               text: `-${dmg} (${damageCategory})`
             };
 
-            const defeatStr = enemy.currentHp <= 0 ? "【撃破！】" : `(残HP:${enemy.currentHp}/${enemy.maxHp})`;
+            const defeatStr =
+              enemy.currentHp <= 0
+                ? "【撃破！】"
+                : `(残HP:${enemy.currentHp}/${enemy.maxHp})`;
             pushLog(
               "damage",
               `[${actionOrder}番目] ${ally.name} ▶《${skill.name}》▶ ${enemy.name} に【${damageCategory}】で ${dmg} ダメージ！${defeatStr}`
@@ -930,7 +899,6 @@ export function executeBattleTurn(bs, resolvedPlans) {
               note: notes.join(" / ")
             });
 
-            // HP吸収効果
             if (prof.lifestealRatio > 0 && dmg > 0) {
               const drain = Math.max(1, Math.round(dmg * prof.lifestealRatio));
               ally.currentHp = Math.min(ally.maxHp, ally.currentHp + drain);
@@ -944,7 +912,6 @@ export function executeBattleTurn(bs, resolvedPlans) {
         actionOrder += 1;
       }
     } else {
-      // 敵の行動
       const enemy = actor.unit;
       if (enemy.currentHp <= 0) continue;
 
@@ -1028,7 +995,6 @@ export function executeBattleTurn(bs, resolvedPlans) {
     }
   }
 
-  // ターン終了時の自動回復処理
   for (const ally of bs.allies) {
     if (ally.currentHp <= 0) continue;
     const prof = allyTurnProfiles.get(ally.allyId);
@@ -1045,7 +1011,6 @@ export function executeBattleTurn(bs, resolvedPlans) {
     }
   }
 
-  // 勝敗・ターン経過判定
   if (bs.enemies.every(e => e.currentHp <= 0)) {
     bs.status = "victory";
     pushLog("heal", `★ WAVE ${bs.waveNumber} 勝利！敵をすべて撃破しました！`);
