@@ -38,10 +38,93 @@ import {
 
 let isOverlayBackgroundBound = false;
 
+let isOverlayBackgroundBound = false;
+let isKeyboardNavBound = false;
+
+function getCurrentHandCards() {
+  const { saveData } = appState;
+  if (!saveData) return [];
+  const equippedUids = getAllEquippedCardUids();
+  return saveData.ownedCards.filter(c => !equippedUids.includes(c.uid));
+}
+
+function bindBattleKeyboardNavigation() {
+  if (isKeyboardNavBound) return;
+  isKeyboardNavBound = true;
+
+  window.addEventListener("keydown", e => {
+    const battleScreen = document.getElementById("screen-battle");
+    if (!battleScreen || !battleScreen.classList.contains("active")) return;
+
+    // 汎用モーダルや入力欄・セレクトボックス操作中は干渉しない
+    const modalOverlay = document.getElementById("modal-overlay");
+    if (modalOverlay && !modalOverlay.classList.contains("hidden")) return;
+    const tag = document.activeElement?.tagName;
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+
+    const { runState } = appState;
+    if (!runState || !runState.battleState) return;
+
+    const handCards = getCurrentHandCards();
+    if (handCards.length === 0) return;
+
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      const total = handCards.length;
+      const curIdx = Math.max(
+        0,
+        Math.min(runState.focusedHandIndex ?? 0, total - 1)
+      );
+      const delta = e.key === "ArrowLeft" ? -1 : 1;
+      const nextIdx = (curIdx + delta + total) % total;
+
+      runState.focusedHandIndex = nextIdx;
+
+      // 詳細オーバーレイが開いている最中なら、隣のカードの詳細へそのまま切替
+      if (runState.inspectedHandCardUid) {
+        runState.inspectedHandCardUid = handCards[nextIdx].uid;
+      }
+
+      renderBattleHandStrip();
+      renderBattleCardInspector();
+    } else if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      const total = handCards.length;
+      const curIdx = Math.max(
+        0,
+        Math.min(runState.focusedHandIndex ?? 0, total - 1)
+      );
+      const targetCard = handCards[curIdx];
+      if (!targetCard) return;
+
+      if (!runState.inspectedHandCardUid) {
+        // 詳細画面を開く
+        runState.inspectedHandCardUid = targetCard.uid;
+        renderBattleHandStrip();
+        renderBattleCardInspector();
+      } else {
+        // 詳細画面が既に開いていれば消費チェックボックスを切り替え
+        const chk = document.getElementById("chk-consume-card");
+        if (chk && !chk.disabled) {
+          chk.checked = !chk.checked;
+          chk.dispatchEvent(new Event("change"));
+        }
+      }
+    } else if (e.key === "Escape") {
+      if (runState.inspectedHandCardUid) {
+        e.preventDefault();
+        closeCardInspectorOverlay();
+      }
+    }
+  });
+}
+
 export function renderBattleScreen() {
   const { runState } = appState;
   const bs = runState?.battleState;
   if (!bs) return;
+
+  bindBattleKeyboardNavigation();
 
   if (!isOverlayBackgroundBound) {
     const overlay = document.getElementById("battle-card-overlay");
@@ -50,6 +133,21 @@ export function renderBattleScreen() {
         closeCardInspectorOverlay();
       }
     });
+
+    document
+      .getElementById("btn-open-focused-card")
+      ?.addEventListener("click", () => {
+        const handCards = getCurrentHandCards();
+        if (handCards.length === 0) return;
+        const idx = Math.max(
+          0,
+          Math.min(appState.runState.focusedHandIndex ?? 0, handCards.length - 1)
+        );
+        appState.runState.inspectedHandCardUid = handCards[idx].uid;
+        renderBattleHandStrip();
+        renderBattleCardInspector();
+      });
+
     isOverlayBackgroundBound = true;
   }
 
@@ -75,7 +173,6 @@ export function renderBattleScreen() {
       : `WAVE ${bs.waveNumber} / ${bs.totalWaves}`;
   document.getElementById("battle-turn-count").textContent = `${bs.turn} / ${bs.maxTurns}`;
 
-  // 1ターンに1キャラあたり3枚までの消費カウンターを表示
   const selectedPlan = runState.plannedActions[runState.selectedBattleAllyId];
   const selectedAllyUsed = selectedPlan?.tempCardUids?.length || 0;
   const limitPerAlly = bs.consumeCardLimitPerAlly || 3;
@@ -90,6 +187,9 @@ export function renderBattleScreen() {
   renderActionDamageFeed();
   renderBattleArenaFields();
   renderBattleHandStrip();
+  renderBattleCardInspector();
+  renderBattleLogBox();
+}
   renderBattleCardInspector();
   renderBattleLogBox();
 }
