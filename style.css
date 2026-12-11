@@ -843,3 +843,254 @@ h3 {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================
+   新バトル画面レイアウト（横サイドバー＋中央下手札＆詳細チェック）
+   ========================================== */
+.battle-workspace {
+  display: grid;
+  grid-template-columns: 330px 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+.battle-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  position: sticky;
+  top: 72px;
+  max-height: calc(100vh - 90px);
+  overflow-y: auto;
+}
+
+.sidebar-top-controls {
+  display: flex;
+  gap: 8px;
+}
+
+.sidebar-main-btn {
+  flex: 1;
+}
+
+.sidebar-sub-btn {
+  width: 78px;
+}
+
+/* パーティー一覧ドロワー */
+.party-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background-color: #111520;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 8px;
+}
+
+.party-select-btn {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 10px;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  color: var(--text-main);
+  cursor: pointer;
+  text-align: left;
+  font-size: 0.85rem;
+}
+
+.party-select-btn:hover {
+  background-color: var(--bg-hover);
+}
+
+.party-select-btn.active {
+  border-color: var(--primary);
+  background-color: rgba(59, 130, 246, 0.22);
+  box-shadow: 0 0 8px rgba(59, 130, 246, 0.35);
+}
+
+/* 選択中キャラの詳細パネル */
+.char-detail-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.detail-block {
+  background-color: #121722;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 10px;
+  font-size: 0.82rem;
+}
+
+.detail-block h4 {
+  font-size: 0.85rem;
+  color: var(--text-sub);
+  margin-bottom: 6px;
+  border-bottom: 1px solid #262f42;
+  padding-bottom: 4px;
+}
+
+.detail-chip-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.detail-chip {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  padding: 5px 8px;
+  font-size: 0.78rem;
+}
+
+.battle-log-tall {
+  height: 480px;
+}
+
+/* 味方フィールドの選択中ハイライト */
+.unit-card.ally-selectable {
+  cursor: pointer;
+}
+
+.unit-card.ally-selected {
+  border-color: var(--primary);
+  box-shadow: 0 0 12px rgba(59, 130, 246, 0.4);
+}
+
+/* 中央下：手札ドック＆カード詳細チェックボックス */
+.battle-center {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.battle-hand-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hand-dock-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hand-dock-body {
+  display: grid;
+  grid-template-columns: 1fr 310px;
+  gap: 12px;
+  align-items: stretch;
+}
+
+/* ずらーっと並ぶ手札ストリップ */
+.hand-strip {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 10px;
+  overflow-x: auto;
+  padding: 8px 4px 12px 4px;
+  background-color: #10141f;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  min-height: 195px;
+  align-items: stretch;
+}
+
+.hand-strip .game-card {
+  flex: 0 0 168px;
+  position: relative;
+}
+
+.hand-strip .game-card.inspected {
+  border-color: #60a5fa;
+  box-shadow: 0 0 12px rgba(96, 165, 250, 0.55);
+  transform: translateY(-4px);
+}
+
+.hand-strip .game-card.consume-checked {
+  background-color: #292238;
+  border-color: var(--accent);
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.5);
+}
+
+.consume-tag {
+  background-color: var(--accent);
+  color: #111827;
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 4px;
+  text-align: center;
+}
+
+/* カード詳細＆消費チェックボックス枠 */
+.card-inspector {
+  background-color: #121722;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.inspector-section {
+  font-size: 0.82rem;
+  background-color: var(--bg-card);
+  border-radius: 6px;
+  padding: 8px;
+  line-height: 1.45;
+}
+
+.consume-checkbox-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background-color: rgba(245, 158, 11, 0.14);
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+  font-weight: bold;
+  font-size: 0.92rem;
+  user-select: none;
+}
+
+.consume-checkbox-box.disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  border-color: var(--border-color);
+  background-color: #1a202e;
+}
+
+.consume-checkbox-box input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+@media (max-width: 1120px) {
+  .battle-workspace {
+    grid-template-columns: 1fr;
+  }
+  .battle-sidebar {
+    position: static;
+    max-height: none;
+  }
+  .hand-dock-body {
+    grid-template-columns: 1fr;
+  }
+}
