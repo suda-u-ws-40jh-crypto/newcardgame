@@ -482,19 +482,54 @@ export function initBattleState({
   enemyIds,
   enemyScale = 1.0
 }) {
-  const allies = partyStates.map(st => {
-    const master = getAllyMaster(st.allyId);
-    const weaponInst =
-      ownedWeapons.find(w => w.uid === st.equippedWeaponUid) || null;
-    const weaponMaster = resolveWeapon(weaponInst);
+  const allies = partyStates
+    .map(st => {
+      const master = getAllyMaster(st.allyId);
+      if (!master) return null;
 
-    const equippedCardMasters = [];
-    if (weaponInst) {
-      for (const uid of weaponInst.insertedCardUids || []) {
+      const weaponInst =
+        ownedWeapons.find(w => w.uid === st.equippedWeaponUid) || null;
+      const weaponMaster = resolveWeapon(weaponInst);
+
+      const equippedCardMasters = [];
+      if (weaponInst) {
+        for (const uid of weaponInst.insertedCardUids || []) {
+          const c = resolveCard(ownedCards.find(item => item.uid === uid));
+          if (c) equippedCardMasters.push(c);
+        }
+      }
+      for (const uid of st.equippedCardUids || []) {
         const c = resolveCard(ownedCards.find(item => item.uid === uid));
         if (c) equippedCardMasters.push(c);
       }
-    }
+
+      const baseProfile = evaluateUnitCardSetup(
+        master,
+        weaponMaster,
+        equippedCardMasters.map(c => ({ card: c, sourceLabel: "装備" }))
+      );
+
+      return {
+        allyId: master.id,
+        name: master.name,
+        element: master.element,
+        role: master.role || "attacker",
+        maxHp: baseProfile.stats.hp,
+        currentHp: baseProfile.stats.hp,
+        weaponMaster,
+        equippedCardMasters,
+        selectedSkills: [...st.selectedSkills],
+        tempModifiers: {
+          physAtk: 1,
+          specAtk: 1,
+          physDef: 1,
+          specDef: 1,
+          speed: 0
+        },
+        latestHitInfo: null
+      };
+    })
+    .filter(Boolean);
     for (const uid of st.equippedCardUids || []) {
       const c = resolveCard(ownedCards.find(item => item.uid === uid));
       if (c) equippedCardMasters.push(c);
