@@ -845,7 +845,7 @@ h3 {
 }
 
 /* ==========================================
-   新バトル画面レイアウト（左サイドバー＋円弧手札＋中央オーバーレイ詳細）
+   新バトル画面レイアウト（左端配置の円弧手札＋中央オーバーレイ詳細）
    ========================================== */
 .battle-workspace {
   display: grid;
@@ -858,9 +858,7 @@ h3 {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  position: sticky;
-  top: 72px;
-  max-height: calc(100vh - 90px);
+  max-height: 435px;
   overflow-y: auto;
 }
 
@@ -951,7 +949,7 @@ h3 {
 }
 
 .battle-log-tall {
-  height: 480px;
+  height: 330px;
 }
 
 /* 味方フィールドの選択中ハイライト */
@@ -964,7 +962,7 @@ h3 {
   box-shadow: 0 0 12px rgba(59, 130, 246, 0.4);
 }
 
-/* 中央メインエリア（詳細オーバーレイの基準点） */
+/* 中央戦場エリア（詳細オーバーレイの基準点） */
 .battle-center {
   position: relative;
   display: flex;
@@ -973,8 +971,9 @@ h3 {
   min-width: 0;
 }
 
-/* 中央下：円弧（扇形）手札ドック */
+/* 画面下部・左端まで広がる手札ドック */
 .battle-hand-dock {
+  grid-column: 1 / -1;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -990,7 +989,7 @@ h3 {
   gap: 8px;
 }
 
-/* 大きな円の上部だけが覗いているような手札ステージ */
+/* 左端に寄った円弧（扇形）ステージ */
 .hand-arc-stage {
   position: relative;
   width: 100%;
@@ -998,24 +997,23 @@ h3 {
   overflow: hidden;
   border-radius: 10px 10px 0 0;
   background: radial-gradient(
-    ellipse 85% 95% at 50% 135%,
-    rgba(59, 130, 246, 0.16) 0%,
-    rgba(15, 23, 42, 0.85) 68%,
+    ellipse 60% 95% at 24% 135%,
+    rgba(59, 130, 246, 0.18) 0%,
+    rgba(15, 23, 42, 0.88) 68%,
     #0e121c 100%
   );
   border: 1px solid var(--border-color);
   border-bottom: none;
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: flex-end;
 }
 
 .hand-arc-fan {
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: flex-end;
-  width: 100%;
-  padding: 28px 24px 0 24px;
+  padding: 28px 36px 0 42px;
 }
 
 /* 円弧に沿って斜めに配置＆下部が少し画面に隠れるカード */
@@ -1042,22 +1040,20 @@ h3 {
 .hand-arc-fan .game-card:hover {
   transform: translateY(-18px) rotate(0deg) scale(1.07);
   z-index: 80 !important;
-  box-shadow: 0 14px 28px rgba(0, 0, 0, 0.75);
+  box-shadow: 0 14px 28px rgba(0, 0, 0, 0.78);
 }
 
 /* クリック選択中のカード */
 .hand-arc-fan .game-card.inspected {
   transform: translateY(-22px) rotate(0deg) scale(1.08);
   z-index: 90 !important;
-  border-color: #60a5fa;
-  box-shadow: 0 0 18px rgba(96, 165, 250, 0.65);
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
 }
 
 /* 消費チェック済みのカード */
 .hand-arc-fan .game-card.consume-checked {
-  background-color: #2b233d;
-  border-color: var(--accent);
-  box-shadow: 0 0 14px rgba(245, 158, 11, 0.5);
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.75);
 }
 
 .consume-tag {
@@ -1068,6 +1064,112 @@ h3 {
   padding: 2px 5px;
   border-radius: 4px;
   text-align: center;
+}
+
+/* ==========================================
+   レアリティ別のカード背景・外枠・装飾スタイル
+   ========================================== */
+.game-card {
+  position: relative;
+  overflow: hidden;
+}
+
+/* N（ノーマル）：落ち着いたスレートグレー */
+.game-card.rarity-n {
+  background: linear-gradient(160deg, #1e2533 0%, #131822 100%);
+  border: 1.5px solid #475569;
+}
+
+.game-card.rarity-n .card-category {
+  background-color: rgba(100, 116, 139, 0.25);
+  color: #cbd5e1;
+}
+
+/* R（レア）：鮮やかなサファイアブルー枠＋青い内光 */
+.game-card.rarity-r {
+  background: linear-gradient(160deg, #162a4a 0%, #0f1a2e 100%);
+  border: 2px solid #3b82f6;
+  box-shadow: inset 0 0 14px rgba(59, 130, 246, 0.28);
+}
+
+.game-card.rarity-r .card-category {
+  background-color: rgba(59, 130, 246, 0.25);
+  color: #93c5fd;
+  border: 1px solid rgba(96, 165, 250, 0.45);
+}
+
+/* SR（スーパーレア）：神秘的なパープル背景＋二重枠風オーラ */
+.game-card.rarity-sr {
+  background: linear-gradient(155deg, #2d194d 0%, #171029 100%);
+  border: 2px solid #a855f7;
+  outline: 1px solid rgba(216, 180, 254, 0.4);
+  outline-offset: -4px;
+  box-shadow: 0 0 12px rgba(168, 85, 247, 0.28),
+              inset 0 0 16px rgba(168, 85, 247, 0.25);
+}
+
+.game-card.rarity-sr .card-category {
+  background-color: rgba(168, 85, 247, 0.28);
+  color: #e9d5ff;
+  border: 1px solid rgba(192, 132, 252, 0.55);
+}
+
+/* SSR（ダブルスーパーレア）：黄金＆アンバー背景＋金細工二重枠＋ゴールド発光 */
+.game-card.rarity-ssr {
+  background: linear-gradient(150deg, #3f280e 0%, #24150c 52%, #38210b 100%);
+  border: 2px solid #f59e0b;
+  outline: 1px solid rgba(253, 224, 71, 0.65);
+  outline-offset: -4px;
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.4),
+              inset 0 0 18px rgba(251, 191, 36, 0.25);
+}
+
+.game-card.rarity-ssr .card-category {
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.35), rgba(253, 224, 71, 0.25));
+  color: #fde68a;
+  border: 1px solid rgba(251, 191, 36, 0.7);
+}
+
+/* UR（ウルトラレア）：プリズム深紅×藍背景＋プラチナゴールド枠＋ホログラム光沢 */
+.game-card.rarity-ur {
+  background: linear-gradient(135deg, #33133b 0%, #172554 48%, #421427 100%);
+  border: 2px solid #fde047;
+  outline: 1.5px solid rgba(244, 114, 182, 0.75);
+  outline-offset: -4px;
+  box-shadow: 0 0 20px rgba(253, 224, 71, 0.45),
+              0 0 30px rgba(236, 72, 153, 0.28),
+              inset 0 0 20px rgba(253, 224, 71, 0.22);
+}
+
+.game-card.rarity-ur::after {
+  content: "";
+  position: absolute;
+  inset: -40%;
+  background: linear-gradient(
+    115deg,
+    transparent 38%,
+    rgba(255, 255, 255, 0.16) 48%,
+    rgba(253, 224, 71, 0.22) 52%,
+    transparent 62%
+  );
+  transform: translateX(-60%);
+  animation: urHoloShimmer 4.5s infinite ease-in-out;
+  pointer-events: none;
+}
+
+@keyframes urHoloShimmer {
+  0%, 35% {
+    transform: translateX(-65%);
+  }
+  70%, 100% {
+    transform: translateX(65%);
+  }
+}
+
+.game-card.rarity-ur .card-category {
+  background: linear-gradient(90deg, rgba(253, 224, 71, 0.32), rgba(244, 114, 182, 0.32));
+  color: #fef08a;
+  border: 1px solid rgba(253, 224, 71, 0.8);
 }
 
 /* ==========================================
@@ -1107,6 +1209,22 @@ h3 {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.card-inspector-popup.rarity-r {
+  border-color: #3b82f6;
+}
+.card-inspector-popup.rarity-sr {
+  border-color: #a855f7;
+  box-shadow: 0 20px 45px rgba(0, 0, 0, 0.85), 0 0 20px rgba(168, 85, 247, 0.35);
+}
+.card-inspector-popup.rarity-ssr {
+  border-color: #f59e0b;
+  box-shadow: 0 20px 45px rgba(0, 0, 0, 0.85), 0 0 24px rgba(245, 158, 11, 0.42);
+}
+.card-inspector-popup.rarity-ur {
+  border-color: #fde047;
+  box-shadow: 0 20px 45px rgba(0, 0, 0, 0.88), 0 0 28px rgba(253, 224, 71, 0.48);
 }
 
 .inspector-header {
@@ -1159,7 +1277,6 @@ h3 {
     grid-template-columns: 1fr;
   }
   .battle-sidebar {
-    position: static;
     max-height: none;
   }
 }
