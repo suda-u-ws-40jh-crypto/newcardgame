@@ -444,3 +444,31 @@ export function createCardElement(cardInst, options = {}) {
 
   return el;
 }
+/**
+ * 装備・消費カード群からマイナス乗算（負×負＝正）の最終倍率と符号状態を評価する
+ * @param {Array} cardList カードマスターまたはカードインスタンスの配列
+ */
+export function evaluateMultiplySign(cardList = []) {
+  let multiplyCount = 0;
+  let multiplier = 1;
+
+  for (const item of cardList) {
+    const card = item?.minus ? item : resolveCard(item);
+    if (!card || !card.minus || card.minus.type !== "multiply") continue;
+
+    const val = Number(card.minus.value);
+    if (!Number.isNaN(val)) {
+      multiplyCount += 1;
+      multiplier *= val;
+    }
+  }
+
+  multiplier = Math.round(multiplier * 100) / 100;
+
+  return {
+    multiplyCount,
+    multiplier,
+    isFlippedPositive: multiplyCount > 0 && multiplier > 0,
+    isNegativeDanger: multiplyCount > 0 && multiplier < 0
+  };
+}
