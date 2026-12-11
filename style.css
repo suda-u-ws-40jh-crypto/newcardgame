@@ -910,8 +910,12 @@ body {
   z-index: 80 !important;
 }
 
+.hand-card-slot.keyboard-focused {
+  z-index: 85 !important;
+}
+
 .hand-card-slot.inspected {
-  z-index: 90 !important;
+  z-index: 95 !important;
 }
 
 /* 少し高め（12px）に配置したカード本体 */
@@ -921,21 +925,32 @@ body {
   pointer-events: none;
   transform-origin: center 145%;
   transform: translateY(calc(12px + var(--card-drop, 0px))) rotate(var(--card-angle, 0deg));
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-              box-shadow 0.22s ease;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 0.2s ease;
   box-shadow: 0 8px 18px rgba(0, 0, 0, 0.55);
   will-change: transform;
 }
 
+/* カーソルを乗せたとき */
 .hand-card-slot:hover .game-card {
   transform: translateY(-28px) rotate(0deg) scale(1.06);
   box-shadow: 0 14px 28px rgba(0, 0, 0, 0.78);
 }
 
-.hand-card-slot.inspected .game-card {
-  transform: translateY(-32px) rotate(0deg) scale(1.07);
-  outline: 2px solid #60a5fa;
+/* 左右矢印キー（← →）で選択中のカード */
+.hand-card-slot.keyboard-focused .game-card {
+  transform: translateY(-34px) rotate(0deg) scale(1.08);
+  outline: 2.5px solid #38bdf8;
   outline-offset: 2px;
+  box-shadow: 0 16px 32px rgba(0, 0, 0, 0.85), 0 0 18px rgba(56, 189, 248, 0.65);
+}
+
+/* クリックまたはEnterで詳細表示中のカード */
+.hand-card-slot.inspected .game-card {
+  transform: translateY(-36px) rotate(0deg) scale(1.09);
+  outline: 2.5px solid #fde047;
+  outline-offset: 2px;
+  box-shadow: 0 16px 34px rgba(0, 0, 0, 0.88), 0 0 20px rgba(253, 224, 71, 0.7);
 }
 
 .hand-card-slot .game-card.consume-checked {
