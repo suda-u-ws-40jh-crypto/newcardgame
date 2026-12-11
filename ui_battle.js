@@ -1,20 +1,32 @@
 // ==========================================
-// ui_battle.js : バトル画面UI（左サイドバー・円弧手札・中央オーバーレイ詳細＆消費チェック）
+// ui_battle.js : バトル画面UI（行動順表示・ダメージ実況・バフデバフ・円弧手札・同種負乗算）
 // ==========================================
 
 import {
   ELEMENT_LABELS,
   CATEGORY_LABELS,
   STAT_LABELS,
+  MULTIPLY_STAT_LABELS,
   resolveCard,
   formatPlusText,
   formatMinusText,
   createCardElement
 } from "./card.js";
 
-import { getSkillMaster, getElementBadgeHtml } from "./character.js";
+import {
+  getSkillMaster,
+  getElementBadgeHtml,
+  getRoleBadgeHtml,
+  getRoleMaster
+} from "./character.js";
+
 import { formatWeaponStats } from "./weapon.js";
-import { computeBattleTurnProfile, executeBattleTurn } from "./battle.js";
+import {
+  computeBattleTurnProfile,
+  executeBattleTurn,
+  getPredictedTurnOrder
+} from "./battle.js";
+
 import {
   appState,
   persistSaveData,
@@ -25,23 +37,6 @@ import {
 } from "./state.js";
 
 let isOverlayBackgroundBound = false;
-
-function getRarityCssClass(rarity) {
-  const map = {
-    n: "rarity-n",
-    common: "rarity-n",
-    r: "rarity-r",
-    uncommon: "rarity-r",
-    sr: "rarity-sr",
-    rare: "rarity-sr",
-    ssr: "rarity-ssr",
-    epic: "rarity-ssr",
-    ur: "rarity-ur",
-    legendary: "rarity-ur"
-  };
-  const key = String(rarity || "n").toLowerCase();
-  return map[key] || "rarity-n";
-}
 
 export function renderBattleScreen() {
   const { runState } = appState;
@@ -80,15 +75,19 @@ export function renderBattleScreen() {
       : `WAVE ${bs.waveNumber} / ${bs.totalWaves}`;
   document.getElementById("battle-turn-count").textContent = `${bs.turn} / ${bs.maxTurns}`;
 
-  const consumeMap = getPlannedConsumeMap();
-  document.getElementById("battle-consume-used").textContent =
-    bs.consumedCardsCount + consumeMap.size;
-  document.getElementById("battle-consume-max").textContent = bs.consumeCardLimit;
+  // 1ターンに1キャラあたり3枚までの消費カウンターを表示
+  const selectedPlan = runState.plannedActions[runState.selectedBattleAllyId];
+  const selectedAllyUsed = selectedPlan?.tempCardUids?.length || 0;
+  const limitPerAlly = bs.consumeCardLimitPerAlly || 3;
+  document.getElementById("battle-consume-used").textContent = selectedAllyUsed;
+  document.getElementById("battle-consume-max").textContent = limitPerAlly;
 
   const execBtn = document.getElementById("btn-execute-turn");
   if (execBtn) execBtn.disabled = bs.status !== "ongoing";
 
+  renderTurnOrderBar();
   renderBattleSidebar();
+  renderActionDamageFeed();
   renderBattleArenaFields();
   renderBattleHandStrip();
   renderBattleCardInspector();
@@ -103,7 +102,103 @@ function closeCardInspectorOverlay() {
 }
 
 /**
- * 左サイドバー（キャラクター一覧ボタン＋選択キャラの詳細・装備・4つの技）
+ * 技の打つ順番（速度順タイムラインバー）
+ */
+function renderTurnOrderBar() {
+  const { saveData, runState } = appState;
+  const bs = runState?.battleState;
+  const bar = document.getElementById("battle-turn-order-bar");
+  if (!bs || !bar) return;
+
+  const orderList = getPredictedTurnOrder(
+    bs,
+    runState.plannedActions,
+    saveData.ownedCards
+  );
+
+  if (orderList.length === 0) {
+    bar.innerHTML = `<span class="turn-order-title">行動順: なし</span>`;
+    return;
+  }
+
+  const pillsHtml = orderList
+    .map((item, idx) => {
+      const isSelected =
+        item.side === "ally" && item.uid === runState.selectedBattleAllyId;
+      const roleHtml = item.role ? getRoleBadgeHtml(item.role) : "";
+      const skillStr = item.side === "ally" ? `《${item.skillName}》` : "";
+      return `
+        <div class="turn-order-pill side-${item.side} ${isSelected ? "is-selected" : ""}">
+          <span class="turn-order-num">${idx + 1}番目</span>
+          ${getElementBadgeHtml(item.element)}
+          <strong>${getShortAllyName(item.name)}</strong>
+          ${roleHtml}
+          <span class="sub-text" style="margin:0; font-size:0.74rem;">速度:${item.speed} ${skillStr}</span>
+        </div>
+      `;
+    })
+    .join(`<span class="turn-order-arrow">➔</span>`);
+
+  bar.innerHTML = `<span class="turn-order-title">技・行動順（速度順）:</span>${pillsHtml}`;
+}
+
+/**
+ * 誰が何にどんなダメージを与えたかの直前ターン実況パネル
+ */
+function renderActionDamageFeed() {
+  const bs = appState.runState?.battleState;
+  const feedEl = document.getElementById("battle-action-feed");
+  if (!bs || !feedEl) return;
+
+  const actions = bs.lastTurnActions || [];
+  if (actions.length === 0) {
+    feedEl.innerHTML = `
+      <div class="action-feed-header">直前ターンの行動＆ダメージ実況</div>
+      <div class="sub-text" style="margin:0;">
+        各キャラの技と消費手札（1キャラ毎ターン3枚まで）を選んで「ターン実行」を押すと、誰が・誰に・何属性の何ダメージを与えたかがここに表示されます。
+      </div>
+    `;
+    return;
+  }
+
+  const rowsHtml = actions
+    .map(act => {
+      let resultPhrase = "";
+      if (act.actionKind === "damage") {
+        resultPhrase = `に【${act.damageCategory}】で <strong style="color:#fda4af;">${act.amount} ダメージ</strong>！`;
+      } else if (act.actionKind === "heal") {
+        resultPhrase = `のHPを <strong style="color:#6ee7b7;">${act.amount} 回復</strong>！`;
+      } else if (act.actionKind === "buff") {
+        resultPhrase = `に <strong style="color:#6ee7b7;">${act.damageCategory}</strong> を付与！`;
+      } else if (act.actionKind === "enemyHeal") {
+        resultPhrase = `に【負乗算未反転】で <strong style="color:#fde047;">${act.amount} HP回復</strong>させてしまった！`;
+      }
+
+      const noteHtml = act.note
+        ? `<span class="badge" style="font-size:0.7rem; padding:1px 6px;">${act.note}</span>`
+        : "";
+
+      return `
+        <div class="action-feed-row kind-${act.actionKind}">
+          <span class="turn-order-num">[${act.order}番目]</span>
+          <strong>${getShortAllyName(act.actorName)}</strong>
+          <span>▶《${act.skillName}》▶</span>
+          <strong>${getShortAllyName(act.targetName)}</strong>
+          <span>${resultPhrase}</span>
+          ${noteHtml}
+        </div>
+      `;
+    })
+    .join("");
+
+  feedEl.innerHTML = `
+    <div class="action-feed-header">直前ターンの行動＆ダメージ実況（全${actions.length}行動）</div>
+    <div class="action-feed-list">${rowsHtml}</div>
+  `;
+}
+
+/**
+ * 左サイドバー（キャラクター一覧＋選択キャラのバフ・デバフ・装備・4つの技）
  */
 export function renderBattleSidebar() {
   const { runState } = appState;
@@ -121,7 +216,7 @@ export function renderBattleSidebar() {
     : "キャラクター一覧 ▼";
   toggleLogBtn.textContent = runState.isLogViewOpen
     ? "詳細へ"
-    : `ログ(${bs.logs.length})`;
+    : `全ログ(${bs.logs.length})`;
 
   if (runState.isLogViewOpen) {
     partyDrawer.classList.add("hidden");
@@ -134,6 +229,9 @@ export function renderBattleSidebar() {
   detailPanel.classList.remove("hidden");
   partyDrawer.classList.toggle("hidden", !runState.isPartyDrawerOpen);
 
+  const limitPerAlly = bs.consumeCardLimitPerAlly || 3;
+
+  // 1. パーティーメンバー一覧ボタン
   partyDrawer.innerHTML = "";
   for (const ally of bs.allies) {
     const isSelected = ally.allyId === runState.selectedBattleAllyId;
@@ -147,8 +245,9 @@ export function renderBattleSidebar() {
       <div>
         ${getElementBadgeHtml(ally.element)}
         <strong>${getShortAllyName(ally.name)}</strong>
+        ${getRoleBadgeHtml(ally.role)}
         <div class="sub-text" style="margin:2px 0 0 0; font-size:0.74rem;">
-          技: ${plannedSkill ? plannedSkill.name : "-"} ${consumeCount > 0 ? `/ 消費:${consumeCount}枚` : ""}
+          技: ${plannedSkill ? plannedSkill.name : "-"} ／ 消費札: <strong>${consumeCount}/${limitPerAlly}枚</strong>
         </div>
       </div>
       <div style="text-align:right; font-size:0.78rem;">
@@ -162,6 +261,7 @@ export function renderBattleSidebar() {
     partyDrawer.appendChild(btn);
   }
 
+  // 2. 選択中キャラクターの詳細情報
   const selectedAlly = bs.allies.find(a => a.allyId === runState.selectedBattleAllyId);
   if (!selectedAlly) {
     detailPanel.innerHTML = `<p class="sub-text">キャラクターを選択してください。</p>`;
@@ -173,14 +273,60 @@ export function renderBattleSidebar() {
   const preview = computeBattleTurnProfile(selectedAlly, tempCards);
   const hpPct = Math.max(0, Math.round((selectedAlly.currentHp / selectedAlly.maxHp) * 100));
 
-  let signHtml = `<span class="sub-text" style="margin:0;">マイナス乗算なし (×1.0)</span>`;
-  if (preview.signState.multiplyCount > 0) {
-    if (preview.signState.isFlippedPositive) {
-      signHtml = `<span class="sign-badge sign-positive-flipped">符号反転成功: +${preview.signState.multiplier}倍</span>`;
-    } else {
-      signHtml = `<span class="sign-badge sign-negative">負符号(危険): ${preview.signState.multiplier}倍</span>`;
-    }
+  // 同種負乗算ごとの符号状態バッジ
+  let signBadgesHtml = "";
+  if (preview.typedSign.activeGroups.length === 0) {
+    signBadgesHtml = `<span class="sub-text" style="margin:0;">負乗算なし（同種2枚ペアで反転可能）</span>`;
+  } else {
+    signBadgesHtml = preview.typedSign.activeGroups
+      .map(grp =>
+        grp.isFlippedPositive
+          ? `<span class="sign-badge sign-positive-flipped">★[${grp.label}負乗算] ${grp.count}枚: +${grp.multiplier}倍反転!</span>`
+          : `<span class="sign-badge sign-negative">⚠[${grp.label}負乗算] ${grp.count}枚: ${grp.multiplier}倍(未反転)</span>`
+      )
+      .join(" ");
   }
+
+  // 現在のバフ・デバフ一覧の組み立て
+  const buffItems = [...preview.buffs];
+  if (selectedAlly.tempModifiers.physAtk > 1) {
+    buffItems.push({
+      source: "技バフ",
+      text: `物攻・特攻 ×${selectedAlly.tempModifiers.physAtk}（戦闘中強化）`
+    });
+  }
+  if (selectedAlly.tempModifiers.physDef > 1) {
+    buffItems.push({
+      source: "技バフ",
+      text: `物防・特防 ×${selectedAlly.tempModifiers.physDef}（戦闘中強化）`
+    });
+  }
+  if (selectedAlly.tempModifiers.speed > 0) {
+    buffItems.push({
+      source: "技バフ",
+      text: `速度 +${selectedAlly.tempModifiers.speed}（戦闘中強化）`
+    });
+  }
+
+  const buffsHtml =
+    buffItems.length > 0
+      ? buffItems
+          .map(
+            b =>
+              `<div class="buff-tag"><strong>[${b.source}]</strong> ${b.text}</div>`
+          )
+          .join("")
+      : `<div class="sub-text" style="margin:0;">付与中のバフなし</div>`;
+
+  const debuffsHtml =
+    preview.debuffs.length > 0
+      ? preview.debuffs
+          .map(
+            d =>
+              `<div class="debuff-tag ${d.isMultiply ? "is-multiply" : ""}"><strong>[${d.source}]</strong> ${d.text}</div>`
+          )
+          .join("")
+      : `<div class="sub-text" style="margin:0;">付与中のデバフなし</div>`;
 
   const weaponHtml = selectedAlly.weaponMaster
     ? `<div class="detail-chip">
@@ -246,14 +392,13 @@ export function renderBattleSidebar() {
         </div>`
       : "";
 
-  const recentLogs = bs.lastTurnLogs.slice(-3);
-
   detailPanel.innerHTML = `
     <div class="detail-block">
       <div class="unit-header" style="margin-bottom:4px;">
         <div>
           ${getElementBadgeHtml(selectedAlly.element)}
           <strong>${selectedAlly.name}</strong>
+          ${getRoleBadgeHtml(selectedAlly.role)}
         </div>
       </div>
       <div class="hp-bar-bg">
@@ -261,16 +406,16 @@ export function renderBattleSidebar() {
       </div>
       <div style="display:flex; justify-content:space-between; font-size:0.78rem; margin-bottom:6px;">
         <span>HP: <strong>${selectedAlly.currentHp}</strong> / ${selectedAlly.maxHp}</span>
-        <span>一致シナジー: <strong>×${preview.synergy.synergyMultiplier}</strong></span>
+        <span>属性一致: <strong>×${preview.synergy.synergyMultiplier}</strong></span>
       </div>
-      <div style="margin-bottom:8px;">${signHtml}</div>
+      <div style="margin-bottom:8px; display:flex; flex-wrap:wrap; gap:4px;">${signBadgesHtml}</div>
 
       <div class="stat-grid" style="margin-bottom:0;">
-        <div>物攻: <strong>${Math.round(preview.stats.physAtk * selectedAlly.tempModifiers.physAtk)}</strong></div>
-        <div>物防: <strong>${Math.round(preview.stats.physDef * selectedAlly.tempModifiers.physDef)}</strong></div>
-        <div>速度: <strong>${preview.stats.speed + selectedAlly.tempModifiers.speed}</strong></div>
-        <div>特攻: <strong>${Math.round(preview.stats.specAtk * selectedAlly.tempModifiers.specAtk)}</strong></div>
-        <div>特防: <strong>${Math.round(preview.stats.specDef * selectedAlly.tempModifiers.specDef)}</strong></div>
+        <div>物攻: <strong>${preview.stats.physAtk}</strong></div>
+        <div>物防: <strong>${preview.stats.physDef}</strong></div>
+        <div>速度: <strong>${preview.stats.speed}</strong></div>
+        <div>特攻: <strong>${preview.stats.specAtk}</strong></div>
+        <div>特防: <strong>${preview.stats.specDef}</strong></div>
         <div>与ダメ: <strong>×${preview.damageBonusMult}</strong></div>
       </div>
       ${preview.hpRecoilCost > 0 ? `<div style="color:#fda4af; font-size:0.75rem; margin-top:6px;">※ 消費カードのHP代償: -${preview.hpRecoilCost} HP</div>` : ""}
@@ -284,8 +429,18 @@ export function renderBattleSidebar() {
     </div>
 
     <div class="detail-block">
-      <h4>消費予定の手札カード (${tempCards.length}枚)</h4>
+      <h4>消費予定の手札カード (${tempCards.length}/${limitPerAlly}枚)</h4>
       <div class="detail-chip-list">${tempCardsHtml}</div>
+    </div>
+
+    <div class="detail-block">
+      <h4>付与中のバフ（強化効果）</h4>
+      <div class="buff-debuff-grid">${buffsHtml}</div>
+    </div>
+
+    <div class="detail-block">
+      <h4>付与中のデバフ（弱体化・負乗算）</h4>
+      <div class="buff-debuff-grid">${debuffsHtml}</div>
     </div>
 
     <div class="detail-block">
@@ -293,13 +448,6 @@ export function renderBattleSidebar() {
       <div class="detail-chip-list">
         ${weaponHtml}
         ${equippedCardsHtml}
-      </div>
-    </div>
-
-    <div class="detail-block">
-      <h4>直前の戦闘ログ</h4>
-      <div style="display:flex; flex-direction:column; gap:3px; font-size:0.75rem;">
-        ${recentLogs.map(l => `<div class="${l.type === "flip" ? "log-flip" : l.type === "damage" ? "log-damage" : l.type === "heal" ? "log-heal" : ""}">${l.text}</div>`).join("")}
       </div>
     </div>
   `;
@@ -327,11 +475,17 @@ export function renderBattleSidebar() {
 function renderBattleArenaFields() {
   const { runState } = appState;
   const bs = runState.battleState;
+  const limitPerAlly = bs.consumeCardLimitPerAlly || 3;
 
+  // 敵フィールド
   const enemyField = document.getElementById("enemy-field");
   enemyField.innerHTML = "";
   for (const enemy of bs.enemies) {
     const hpPct = Math.max(0, Math.round((enemy.currentHp / enemy.maxHp) * 100));
+    const hitHtml = enemy.latestHitInfo
+      ? `<div class="hit-callout ${enemy.latestHitInfo.kind}">${enemy.latestHitInfo.text}</div>`
+      : "";
+
     const el = document.createElement("div");
     el.className = `unit-card ${enemy.currentHp <= 0 ? "unit-dead" : ""}`;
     el.innerHTML = `
@@ -345,14 +499,21 @@ function renderBattleArenaFields() {
       <div class="hp-bar-bg">
         <div class="hp-bar-fill enemy-hp" style="width: ${hpPct}%;"></div>
       </div>
-      <div style="font-size:0.82rem; display:flex; justify-content:space-between;">
+      <div style="font-size:0.81rem; display:flex; justify-content:space-between;">
         <span>HP: <strong>${enemy.currentHp}</strong> / ${enemy.maxHp}</span>
         <span>物攻:${Math.round(enemy.stats.physAtk * enemy.tempModifiers.physAtk)} / 特攻:${Math.round(enemy.stats.specAtk * enemy.tempModifiers.specAtk)}</span>
       </div>
+      ${hitHtml}
     `;
     enemyField.appendChild(el);
   }
 
+  // 前衛（非補助役）が生存しているか判定（補助役のターゲット保護表示用）
+  const hasFrontlineAlive = bs.allies.some(
+    a => a.currentHp > 0 && !getRoleMaster(a.role).isBacklineProtected
+  );
+
+  // 味方フィールド
   const allyField = document.getElementById("ally-field");
   allyField.innerHTML = "";
   for (const ally of bs.allies) {
@@ -363,14 +524,22 @@ function renderBattleArenaFields() {
     const plannedSkill = getSkillMaster(plan?.skillId);
     const hpPct = Math.max(0, Math.round((ally.currentHp / ally.maxHp) * 100));
 
-    let signBadge = "";
-    if (preview.signState.multiplyCount > 0) {
-      if (preview.signState.isFlippedPositive) {
-        signBadge = `<span class="sign-badge sign-positive-flipped">+${preview.signState.multiplier}倍</span>`;
-      } else {
-        signBadge = `<span class="sign-badge sign-negative">${preview.signState.multiplier}倍(負)</span>`;
-      }
-    }
+    const signBadges = preview.typedSign.activeGroups
+      .map(grp =>
+        grp.isFlippedPositive
+          ? `<span class="sign-badge sign-positive-flipped">${grp.label}+${grp.multiplier}倍</span>`
+          : `<span class="sign-badge sign-negative">${grp.label}${grp.multiplier}倍(負)</span>`
+      )
+      .join(" ");
+
+    const isProtected =
+      ally.currentHp > 0 &&
+      getRoleMaster(ally.role).isBacklineProtected &&
+      hasFrontlineAlive;
+
+    const hitHtml = ally.latestHitInfo
+      ? `<div class="hit-callout ${ally.latestHitInfo.kind}">${ally.latestHitInfo.text}</div>`
+      : "";
 
     const el = document.createElement("div");
     el.className = `unit-card ally-selectable ${isSelected ? "ally-selected" : ""} ${ally.currentHp <= 0 ? "unit-dead" : ""}`;
@@ -379,8 +548,8 @@ function renderBattleArenaFields() {
         <div>
           ${getElementBadgeHtml(ally.element)}
           <span class="unit-name">${getShortAllyName(ally.name)}</span>
+          ${getRoleBadgeHtml(ally.role)}
         </div>
-        ${signBadge}
       </div>
       <div class="hp-bar-bg">
         <div class="hp-bar-fill" style="width: ${hpPct}%;"></div>
@@ -389,7 +558,14 @@ function renderBattleArenaFields() {
         <span>HP: <strong>${ally.currentHp}</strong>/${ally.maxHp}</span>
         <span>技: <strong>${plannedSkill ? plannedSkill.name : "-"}</strong></span>
       </div>
-      ${tempCards.length > 0 ? `<div style="margin-top:4px; font-size:0.75rem; color:var(--accent); font-weight:bold;">消費予定カード: ${tempCards.length}枚</div>` : ""}
+      <div style="margin-top:4px; display:flex; flex-wrap:wrap; gap:4px; align-items:center; font-size:0.74rem;">
+        <span style="color:var(--accent); font-weight:bold;">消費札: ${tempCards.length}/${limitPerAlly}枚</span>
+        <span style="color:#6ee7b7;">バフ:${preview.buffs.length}</span>
+        <span style="color:#fda4af;">デバフ:${preview.debuffs.length}</span>
+        ${isProtected ? `<span class="badge" style="font-size:0.68rem; padding:1px 5px;">後衛保護中</span>` : ""}
+      </div>
+      ${signBadges ? `<div style="margin-top:4px; display:flex; flex-wrap:wrap; gap:4px;">${signBadges}</div>` : ""}
+      ${hitHtml}
     `;
     el.addEventListener("click", () => {
       runState.selectedBattleAllyId = ally.allyId;
@@ -401,7 +577,7 @@ function renderBattleArenaFields() {
 }
 
 /**
- * 中央下：円弧（扇形）レイアウトで手札を描画（ホバー時のガクつき防止スロット付き）
+ * 中央下：少し高めに配置された円弧（扇形）手札エリア
  */
 function renderBattleHandStrip() {
   const { saveData, runState } = appState;
@@ -436,7 +612,7 @@ function renderBattleHandStrip() {
       ? -34
       : total <= 11
       ? -58
-      : -Math.min(108, 58 + (total - 11) * 5);
+      : -Math.min(112, 58 + (total - 11) * 5);
 
   const spreadFactor = Math.min(1, (total - 1) / 5);
 
@@ -451,7 +627,6 @@ function renderBattleHandStrip() {
     const angleDeg = Math.round(norm * 26 * spreadFactor * 10) / 10;
     const dropPx = Math.round(norm * norm * 62 * spreadFactor);
 
-    // 動かない当たり判定スロット
     const slotEl = document.createElement("div");
     slotEl.className = "hand-card-slot";
     slotEl.style.setProperty("--card-overlap", `${overlapPx}px`);
@@ -464,10 +639,7 @@ function renderBattleHandStrip() {
       renderBattleCardInspector();
     });
 
-    // アニメーションするカード本体
     const cardEl = createCardElement(cardInst);
-    const cardMaster = resolveCard(cardInst);
-    cardEl.classList.add(getRarityCssClass(cardMaster?.rarity));
     cardEl.style.setProperty("--card-angle", `${angleDeg}deg`);
     cardEl.style.setProperty("--card-drop", `${dropPx}px`);
 
@@ -485,7 +657,7 @@ function renderBattleHandStrip() {
 }
 
 /**
- * 真ん中の画面に上からかぶさるカード詳細オーバーレイ＆消費チェックボックス
+ * 真ん中の画面に上からかぶさるカード詳細オーバーレイ（1キャラ毎ターン3枚＆同種負乗算プレビュー対応）
  */
 function renderBattleCardInspector() {
   const { saveData, runState } = appState;
@@ -509,7 +681,8 @@ function renderBattleCardInspector() {
   }
 
   overlay.classList.remove("hidden");
-  inspector.className = `card-inspector-popup ${getRarityCssClass(card.rarity)}`;
+  const rarityClass = `rarity-${String(card.rarity || "n").toLowerCase()}`;
+  inspector.className = `card-inspector-popup ${rarityClass}`;
 
   const selectedAlly = bs.allies.find(a => a.allyId === runState.selectedBattleAllyId);
   const consumeMap = getPlannedConsumeMap();
@@ -519,10 +692,14 @@ function renderBattleCardInspector() {
     : null;
   const isChecked = Boolean(assignedAlly);
 
-  const totalUsed = bs.consumedCardsCount + consumeMap.size;
-  const isAtLimit = !isChecked && totalUsed >= bs.consumeCardLimit;
+  // 1キャラあたりの今ターン消費枚数制限（3枚）で判定
+  const limitPerAlly = bs.consumeCardLimitPerAlly || 3;
+  const selectedAllyCount = selectedAlly
+    ? runState.plannedActions[selectedAlly.allyId]?.tempCardUids?.length || 0
+    : 0;
+  const isAllyAtLimit = !isChecked && selectedAllyCount >= limitPerAlly;
   const isTargetDead = !isChecked && (!selectedAlly || selectedAlly.currentHp <= 0);
-  const checkboxDisabled = isAtLimit || isTargetDead;
+  const checkboxDisabled = isAllyAtLimit || isTargetDead;
 
   const checkAlly = assignedAlly || selectedAlly;
   const isElemMatch =
@@ -531,8 +708,11 @@ function renderBattleCardInspector() {
   const plusDetail = buildDetailedPlusDescription(card.plus, isElemMatch);
   const minusDetail = buildDetailedMinusDescription(card.minus);
 
+  // 同種の負乗算プレビュー
   let multiplySimHtml = "";
   if (card.minus.type === "multiply" && checkAlly) {
+    const statKey = card.minus.stat || "finalDamage";
+    const kindLabel = MULTIPLY_STAT_LABELS[statKey] || "最終攻撃";
     const currentTemps = getAllyPlannedTempCards(checkAlly.allyId);
     const beforeProf = computeBattleTurnProfile(checkAlly, currentTemps);
     const simulatedTemps = isChecked
@@ -540,39 +720,47 @@ function renderBattleCardInspector() {
       : [...currentTemps, cardInst];
     const afterProf = computeBattleTurnProfile(checkAlly, simulatedTemps);
 
+    const beforeGrp = beforeProf.typedSign.byStat[statKey];
+    const afterGrp = afterProf.typedSign.byStat[statKey];
+
     const beforeStr =
-      beforeProf.signState.multiplier > 0
-        ? `+${beforeProf.signState.multiplier}倍`
-        : `${beforeProf.signState.multiplier}倍`;
+      beforeGrp.count === 0
+        ? "なし (×1.0)"
+        : beforeGrp.multiplier > 0
+        ? `+${beforeGrp.multiplier}倍 (${beforeGrp.count}枚)`
+        : `${beforeGrp.multiplier}倍 (${beforeGrp.count}枚)`;
+
     const afterStr =
-      afterProf.signState.multiplier > 0
-        ? `+${afterProf.signState.multiplier}倍`
-        : `${afterProf.signState.multiplier}倍`;
+      afterGrp.count === 0
+        ? "なし (×1.0)"
+        : afterGrp.multiplier > 0
+        ? `+${afterGrp.multiplier}倍 (${afterGrp.count}枚)`
+        : `${afterGrp.multiplier}倍 (${afterGrp.count}枚)`;
 
     const actionWord = isChecked ? "チェックを外すと" : "消費すると";
-    const statusLabel = afterProf.signState.isFlippedPositive
-      ? `<span style="color:var(--flipped-gold); font-weight:bold;">★ プラス反転！</span>`
-      : afterProf.signState.isNegativeDanger
-      ? `<span style="color:#fda4af; font-weight:bold;">⚠ 負符号（敵を回復）</span>`
+    const statusLabel = afterGrp.isFlippedPositive
+      ? `<span style="color:var(--flipped-gold); font-weight:bold;">★ 同種ペア成立でプラス反転！</span>`
+      : afterGrp.isNegativeDanger
+      ? `<span style="color:#fda4af; font-weight:bold;">⚠ 奇数枚のため負符号（同じ「${kindLabel}負乗算」がもう1枚必要）</span>`
       : `通常倍率`;
 
     multiplySimHtml = `
       <div class="inspector-section" style="border:1px solid rgba(251,191,36,0.45);">
-        <strong>符号変化プレビュー（${getShortAllyName(checkAlly.name)}）</strong><br>
-        ${actionWord}: ${beforeStr} → <strong>${afterStr}</strong>（${statusLabel}）
+        <strong>[${kindLabel}負乗算] 符号変化プレビュー（${getShortAllyName(checkAlly.name)}）</strong><br>
+        ${actionWord}: ${beforeStr} → <strong>${afterStr}</strong><br>${statusLabel}
       </div>
     `;
   }
 
   let checkboxLabel = "このカードを消費する";
   if (isChecked) {
-    checkboxLabel = `消費する（適用先: ${getShortAllyName(assignedAlly.name)}）`;
-  } else if (isAtLimit) {
-    checkboxLabel = `消費上限 (${bs.consumeCardLimit}枚) に達しています`;
+    checkboxLabel = `消費する（適用先: ${getShortAllyName(assignedAlly.name)}）※外すと解除`;
+  } else if (isAllyAtLimit) {
+    checkboxLabel = `${getShortAllyName(selectedAlly.name)} の今ターン消費上限 (${limitPerAlly}枚) に達しています`;
   } else if (isTargetDead) {
     checkboxLabel = "選択中キャラは戦闘不能です";
   } else if (selectedAlly) {
-    checkboxLabel = `このカードを消費する（適用先: ${getShortAllyName(selectedAlly.name)}）`;
+    checkboxLabel = `このカードを消費する（適用先: ${getShortAllyName(selectedAlly.name)} / ${selectedAllyCount + 1}枚目）`;
   }
 
   inspector.innerHTML = `
@@ -625,10 +813,9 @@ function renderBattleCardInspector() {
   chk?.addEventListener("change", () => {
     if (chk.checked) {
       if (!selectedAlly || selectedAlly.currentHp <= 0) return;
-      const currentTotal = bs.consumedCardsCount + getPlannedConsumeMap().size;
-      if (currentTotal >= bs.consumeCardLimit) return;
-
       const targetPlan = runState.plannedActions[selectedAlly.allyId];
+      if ((targetPlan.tempCardUids?.length || 0) >= limitPerAlly) return;
+
       if (!targetPlan.tempCardUids.includes(cardInst.uid)) {
         targetPlan.tempCardUids.push(cardInst.uid);
       }
@@ -680,10 +867,11 @@ function buildDetailedMinusDescription(minus) {
     if (minus.stat === "hp") {
       return `代償として発動時に現在HPの ${Math.abs(minus.value)}% を消費します（HPは最低1残ります）。`;
     }
-    return `このターン、${statName}が ${Math.abs(minus.value)}% 低下します（他の割合弱体化と加算されます）。`;
+    return `このターン、${statName}が ${Math.abs(minus.value)}% 低下します。`;
   }
   if (minus.type === "multiply") {
-    return `最終ダメージ倍率に ×(${minus.value}) が掛かります。奇数枚だと敵を回復させてしまいますが、偶数枚揃えると「負×負＝正」で超強力なプラス倍率に反転します。`;
+    const kindLabel = MULTIPLY_STAT_LABELS[minus.stat] || "最終攻撃";
+    return `【${kindLabel}負乗算】×(${minus.value})。同じ「${kindLabel}負乗算」同士が偶数枚揃ったときだけ「負×負＝正」でプラス倍率に反転します（別の種類の負乗算とは掛け合わさりません）。`;
   }
   return "ハイリスクなマイナス効果が発生します。";
 }
@@ -702,7 +890,7 @@ function renderBattleLogBox() {
 }
 
 /**
- * ターン実行（チェックされた複数枚のカードを消費して速度順バトルを進行）
+ * ターン実行（各キャラ最大3枚までの消費カードを消費して行動順どおりに実行）
  */
 export function handleExecuteTurn({ onWaveVictory, onBattleFailed }) {
   const { saveData, runState } = appState;
@@ -718,7 +906,6 @@ export function handleExecuteTurn({ onWaveVictory, onBattleFailed }) {
       if (idx !== -1) {
         tempCardObjs.push(saveData.ownedCards[idx]);
         saveData.ownedCards.splice(idx, 1);
-        bs.consumedCardsCount += 1;
       }
     }
 
@@ -728,11 +915,11 @@ export function handleExecuteTurn({ onWaveVictory, onBattleFailed }) {
       tempCardObjs
     };
 
+    // 1ターンごとのリセットなので次ターンにはまた各キャラ3枚まで使用可能
     plan.tempCardUids = [];
   }
 
   runState.inspectedHandCardUid = null;
-
   persistSaveData();
 
   executeBattleTurn(bs, resolvedPlans);
@@ -747,10 +934,10 @@ export function handleExecuteTurn({ onWaveVictory, onBattleFailed }) {
 
     setTimeout(() => {
       if (onWaveVictory) onWaveVictory();
-    }, 750);
+    }, 850);
   } else if (bs.status === "defeat" || bs.status === "timeout") {
     setTimeout(() => {
       if (onBattleFailed) onBattleFailed();
-    }, 850);
+    }, 950);
   }
 }
