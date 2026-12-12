@@ -40,7 +40,7 @@ import {
 } from "./ui_home.js";
 
 /**
- * ステージマスター定義
+ * ステージマスター定義（行動可能ターン数: maxTurns = 3）
  */
 export const STAGE_LIST = [
   {
@@ -48,7 +48,7 @@ export const STAGE_LIST = [
     name: "第1章：境界の廃墟",
     description: "負乗算反転の基本を学ぶ全3ウェーブの入門ステージ。",
     totalWaves: 3,
-    maxTurns: 7,
+    maxTurns: 3,
     levelScale: 1.0,
     unlockCost: 0
   },
@@ -57,7 +57,7 @@ export const STAGE_LIST = [
     name: "第2章：紅蓮と蒼流の峡谷",
     description: "属性相性と役割分担（後衛保護・防御役）が鍵となる全4ウェーブ。",
     totalWaves: 4,
-    maxTurns: 8,
+    maxTurns: 3,
     levelScale: 1.35,
     unlockCost: 0
   },
@@ -66,7 +66,7 @@ export const STAGE_LIST = [
     name: "第3章：反転魔導の尖塔",
     description: "2ウェーブ突破ごとに中間ショップが開く全4ウェーブの難関。",
     totalWaves: 4,
-    maxTurns: 8,
+    maxTurns: 3,
     levelScale: 1.75,
     unlockCost: 0
   },
@@ -75,7 +75,7 @@ export const STAGE_LIST = [
     name: "第4章：虚無と星辰の回廊",
     description: "高火力ボスが待ち受ける全6ウェーブ。中間ショップ2回経由。",
     totalWaves: 6,
-    maxTurns: 9,
+    maxTurns: 3,
     levelScale: 2.25,
     unlockCost: 0
   }
@@ -94,7 +94,7 @@ const ENEMY_TEMPLATES = [
 ];
 
 /**
- * キャラクターマスター一覧を取得（character.js の ALLIES / ALLY_ROSTER 等をすべて吸収）
+ * キャラクターマスター一覧を取得
  */
 export function getAllCharacterMasters() {
   const candidates = [
@@ -112,7 +112,6 @@ export function getAllCharacterMasters() {
     }
   }
 
-  // 万一別名でエクスポートされている場合も自動検出
   for (const val of Object.values(CharMod)) {
     if (Array.isArray(val) && val.length > 0 && val[0]?.baseStats) {
       return val;
@@ -188,7 +187,6 @@ function ensureInitializedSaveData() {
     }
   }
 
-  // 初回起動時（またはカード・装備が完全空の初期状態）にスターター装備と手札6枚を配布
   if (!hadRawSave && sd.ownedCards.length === 0 && sd.ownedEquipments.length === 0) {
     if (typeof WeaponMod.createEquipmentInstance === "function") {
       const starterSword = WeaponMod.createEquipmentInstance("eq_wp_iron_sword", "N");
@@ -207,9 +205,6 @@ function ensureInitializedSaveData() {
   persistSaveData();
 }
 
-/**
- * 拠点画面へ遷移して描画
- */
 export function goToHomeScreen() {
   ensureInitializedSaveData();
   switchScreen("screen-home", "拠点・出撃準備");
@@ -221,9 +216,6 @@ export function goToHomeScreen() {
   });
 }
 
-/**
- * ウェーブに応じた敵編成を生成
- */
 function generateWaveEnemies(waveNumber, totalWaves, levelScale) {
   const isBossWave =
     (totalWaves !== Infinity && waveNumber === totalWaves) ||
@@ -264,9 +256,6 @@ function generateWaveEnemies(waveNumber, totalWaves, levelScale) {
   return enemies;
 }
 
-/**
- * 新規ステージまたはエンドレスモードに出撃開始
- */
 export function startStageRun(stageId, isEndless = false) {
   const { saveData } = appState;
   if (!saveData) return;
@@ -283,7 +272,7 @@ export function startStageRun(stageId, isEndless = false) {
         id: "stage_endless",
         name: "エンドレス深淵モード",
         totalWaves: Infinity,
-        maxTurns: 9,
+        maxTurns: 3,
         levelScale: 1.2
       }
     : STAGE_LIST.find(s => s.id === stageId) || STAGE_LIST[0];
@@ -363,9 +352,6 @@ export function startStageRun(stageId, isEndless = false) {
   enterBattleScreen();
 }
 
-/**
- * 中断セーブデータからバトルを再開
- */
 export function resumeSuspendedRun() {
   const { saveData } = appState;
   const suspended = saveData?.suspendedRun;
@@ -391,9 +377,6 @@ export function resumeSuspendedRun() {
   enterBattleScreen();
 }
 
-/**
- * 指定ウェーブの敵配置・味方一時バフ初期化・行動予定初期化
- */
 function setupWaveBattle(waveNumber) {
   const { runState } = appState;
   if (!runState || !runState.battleState) return;
@@ -402,12 +385,13 @@ function setupWaveBattle(waveNumber) {
   const meta = runState.stageMeta || {
     name: bs.stageName,
     totalWaves: bs.totalWaves,
-    maxTurns: bs.maxTurns,
+    maxTurns: 3,
     levelScale: 1.0
   };
 
   bs.waveNumber = waveNumber;
   bs.turn = 1;
+  bs.maxTurns = meta.maxTurns || 3;
   bs.status = "ongoing";
   bs.consumeCardLimitPerAlly = getCurrentTurnConsumeLimit();
   bs.enemies = generateWaveEnemies(waveNumber, meta.totalWaves, meta.levelScale || 1.0);
@@ -417,7 +401,6 @@ function setupWaveBattle(waveNumber) {
     text: `--- ${bs.stageName} WAVE ${waveNumber} 開始！ ---`
   });
 
-  // ウェーブ開始時の味方状態リセット（HPは2ウェーブ目以降25%回復）
   for (const ally of bs.allies) {
     ally.tempModifiers = { physAtk: 1, specAtk: 1, physDef: 1, specDef: 1, speed: 0 };
     ally.latestHitInfo = null;
@@ -431,7 +414,6 @@ function setupWaveBattle(waveNumber) {
     }
   }
 
-  // 各味方の初期行動プランを設定
   const firstEnemy = bs.enemies[0] || null;
   runState.plannedActions = {};
   for (const ally of bs.allies) {
@@ -451,9 +433,6 @@ function setupWaveBattle(waveNumber) {
   }
 }
 
-/**
- * バトル画面を表示して描画
- */
 function enterBattleScreen() {
   const { runState } = appState;
   if (!runState?.battleState) return;
@@ -466,9 +445,6 @@ function enterBattleScreen() {
   });
 }
 
-/**
- * ウェーブ勝利後の遷移（パック開封 → ステージクリア または 2ウェーブ毎の中間ショップ または 次ウェーブ）
- */
 function handleWaveVictoryFlow() {
   const { runState } = appState;
   if (!runState) return;
@@ -479,7 +455,6 @@ function handleWaveVictoryFlow() {
       const waveNum = bs?.waveNumber || 1;
       const totalWaves = bs?.totalWaves || 3;
 
-      // 最終ウェーブ突破時
       if (!runState.isEndless && waveNum >= totalWaves) {
         openResultScreen({
           isVictory: true,
@@ -488,7 +463,6 @@ function handleWaveVictoryFlow() {
         return;
       }
 
-      // 2ウェーブ突破ごとに中間ショップへ遷移
       if (waveNum % 2 === 0) {
         initShopStock(true);
         switchScreen("screen-shop", `中間ショップ（WAVE ${waveNum} 突破報酬）`);
@@ -501,18 +475,13 @@ function handleWaveVictoryFlow() {
         return;
       }
 
-      // 次のウェーブへ進む
       setupWaveBattle(waveNum + 1);
       enterBattleScreen();
     }
   });
 }
 
-/**
- * 全画面共通の静的イベントバインド
- */
 function bindGlobalSystemEvents() {
-  // セーブ初期化
   document.getElementById("btn-reset-save")?.addEventListener("click", () => {
     if (!confirm("セーブデータを初期化して最初からやり直しますか？")) return;
     if (typeof StateMod.resetSaveData === "function") {
@@ -527,7 +496,6 @@ function bindGlobalSystemEvents() {
     goToHomeScreen();
   });
 
-  // ターン実行
   document.getElementById("btn-execute-turn")?.addEventListener("click", () => {
     handleExecuteTurn({
       onWaveVictory: () => handleWaveVictoryFlow(),
@@ -540,7 +508,6 @@ function bindGlobalSystemEvents() {
     });
   });
 
-  // バトル左サイドバー：キャラクター一覧開閉
   document.getElementById("btn-toggle-party-list")?.addEventListener("click", () => {
     if (!appState.runState) return;
     appState.runState.isPartyDrawerOpen = !appState.runState.isPartyDrawerOpen;
@@ -548,21 +515,16 @@ function bindGlobalSystemEvents() {
     renderBattleSidebar();
   });
 
-  // バトル左サイドバー：全ログ切替
   document.getElementById("btn-toggle-battle-log")?.addEventListener("click", () => {
     if (!appState.runState) return;
     appState.runState.isLogViewOpen = !appState.runState.isLogViewOpen;
     renderBattleSidebar();
   });
 
-  // カスタムイベントによるフォールバック連携
   window.addEventListener("battle-suspended", () => goToHomeScreen());
   window.addEventListener("return-home", () => goToHomeScreen());
 }
 
-// ==========================================
-// アプリケーション起動
-// ==========================================
 window.addEventListener("DOMContentLoaded", () => {
   ensureInitializedSaveData();
   bindGlobalSystemEvents();
