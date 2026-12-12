@@ -1,637 +1,473 @@
 // ==========================================
-// ui_shop.js : 中間ショップ画面UI
-// ・4大上限解放（パック運気Lv / パック排出枚数 / 装備カード枠上限 / 1ターン消費上限∞）
-// ・4部位装備（武器・ヘルメット・ネックレス・指輪）の販売
-// ・追加カードパック（運気＆排出枚数反映・即時開封表示）
-// ・傭兵雇用（最大4人パーティー拡張）
+// ui_shop.js : 中間ショップ＆カード合成ラボ（合成前・合成後の2枚横並び比較対応）
 // ==========================================
 
+import * as CardMod from "./card.js";
+import * as WeaponMod from "./weapon.js";
+
 import {
-  RARITY_ORDER,
-  ELEMENT_LABELS,
-  getRarityDropRatesPercent,
+  appState,
+  persistSaveData,
+  getAllEquippedCardUids
+} from "./state.js";
+
+import {
   generatePackCards,
   createCardElement,
-  resolveCard
+  resolveCard,
+  formatPlusText,
+  formatMinusText
 } from "./card.js";
 
 import {
-  getElementBadgeHtml,
-  getRoleBadgeHtml
-} from "./character.js";
-
-import {
-  generateShopEquipment,
+  createEquipmentInstance,
+  resolveEquipment,
   formatWeaponStats
 } from "./weapon.js";
 
 import {
-  appState,
-  EQUIP_SLOT_LABELS,
-  createDefaultUpgrades,
-  getMaxSocketsPerEquipment,
-  getCurrentPackDrawCount,
-  getCurrentTurnConsumeLimit,
-  persistSaveData
-} from "./state.js";
+  getElementBadgeHtml
+} from "./character.js";
 
-let isShopStaticEventsBound = false;
-let currentLeaveShopCallback = null;
+import {
+  syncGlobalHeaderStats
+} from "./ui_flow.js";
 
-// 1ターン消費上限の段階ステップ（最終的に Infinity まで解放）
-const CONSUME_LIMIT_STEPS = [3, 4, 5, 6, 8, 10, Infinity];
-const CONSUME_LIMIT_COSTS = [200, 320, 480, 700, 1000, 1600];
+import {
+  recordRunAcquiredCard
+} from "./system.js";
 
-// 運気レベル（Lv.0 → Lv.10）の強化費用
-const LUCK_UPGRADE_COSTS = [150, 250, 400, 600, 900, 1300, 1800, 2400, 3200, 4500];
-
-// 雇える傭兵プール
-const MERCENARY_POOL = [
-  {
-    id: "merc_ignis_knight",
-    name: "傭兵ガルド・紅蓮",
-    element: "fire",
-    role: "attack",
-    price: 260,
-    baseStats: { maxHp: 310, physAtk: 56, specAtk: 22, physDef: 28, specDef: 22, speed: 34 },
-    selectedSkills: ["sk_slash", "sk_flame_burst", "sk_power_charge", "sk_heavy_blow"]
-  },
-  {
-    id: "merc_aqua_guard",
-    name: "傭兵セリア・蒼盾",
-    element: "water",
-    role: "defense",
-    price: 260,
-    baseStats: { maxHp: 420, physAtk: 30, specAtk: 32, physDef: 52, specDef: 48, speed: 24 },
-    selectedSkills: ["sk_shield_bash", "sk_aqua_guard", "sk_slash", "sk_heal_light"]
-  },
-  {
-    id: "merc_wind_bard",
-    name: "傭兵リーナ・翠風",
-    element: "wind",
-    role: "support",
-    price: 280,
-    baseStats: { maxHp: 280, physAtk: 24, specAtk: 48, physDef: 26, specDef: 36, speed: 44 },
-    selectedSkills: ["sk_heal_all", "sk_wind_cheer", "sk_gale_shot", "sk_heal_light"]
-  },
-  {
-    id: "merc_dark_reaper",
-    name: "傭兵カイン・黒影",
-    element: "dark",
-    role: "attack",
-    price: 320,
-    baseStats: { maxHp: 295, physAtk: 48, specAtk: 48, physDef: 24, specDef: 26, speed: 40 },
-    selectedSkills: ["sk_shadow_edge", "sk_abyss_nova", "sk_slash", "sk_power_charge"]
-  }
+const RARITY_ORDER = ["N", "R", "SR", "SSR", "UR"];
+const EQUIP_POOL = [
+  "eq_wp_iron_sword",
+  "eq_wp_flame_blade",
+  "eq_wp_aqua_staff",
+  "eq_hl_knight_helm",
+  "eq_nk_wind_amulet",
+  "eq_rg_ruby_ring"
 ];
 
+let latestShopCallbacks = {};
+
 /**
- * ショップの品揃えデータを初期化・再生成する
+ * 中間ショップの品揃え初期化
  */
-export function initShopStock(resetRerollCount = false) {
+export function initShopStock(isMidRun = true) {
   const { saveData, runState } = appState;
-  if (!saveData) return;
-  if (!saveData.upgrades) {
-    saveData.upgrades = createDefaultUpgrades();
-  }
+  if (!runState) return;
 
-  const luckLv = saveData.upgrades.luckLevel || 0;
-  const prevReroll = resetRerollCount ? 0 : runState?.shopState?.rerollCount || 0;
-
-  // 4部位装備（武器・ヘルメット・ネックレス・指輪）から4品抽選
-  const equipments = [];
-  for (let i = 0; i < 4; i++) {
-    const offer = generateShopEquipment(luckLv);
-    equipments.push({
-      id: `shop_eq_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
-      ...offer,
-      sold: false
-    });
-  }
-
-  // 追加カードパック2種類
-  const packs = [
-    {
-      id: "pack_standard",
-      title: "戦術カードパック（標準）",
-      description: "現在の運気Lvと排出枚数でカードを即座に全獲得します。",
-      bonusLuck: 0,
-      extraCards: 0,
-      price: 160
-    },
-    {
-      id: "pack_blessed",
-      title: "祝福の豪華カードパック（運気+2＆+2枚）",
-      description: "一時的に運気Lv+2・排出枚数+2枚で抽選する上位狙いパック。",
-      bonusLuck: 2,
-      extraCards: 2,
-      price: 340
-    }
-  ];
-
-  // 傭兵2名をランダム選出
-  const shuffledMercs = [...MERCENARY_POOL].sort(() => Math.random() - 0.5);
-  const mercenaries = shuffledMercs.slice(0, 2).map(m => ({
-    ...m,
-    hired: false
+  const luckLv = saveData?.upgrades?.luckLevel || 0;
+  const shopCards = generatePackCards(4, luckLv + 1).map((cInst, idx) => ({
+    uid: `shop_card_${Date.now()}_${idx}`,
+    cardInst: cInst,
+    price: 85 + idx * 25,
+    sold: false
   }));
 
-  const shopState = {
-    rerollCount: prevReroll,
-    equipments,
-    packs,
-    mercenaries,
-    lastOpenedPackCards: []
+  const shopEquips = [0, 1].map(idx => {
+    const masterId = EQUIP_POOL[Math.floor(Math.random() * EQUIP_POOL.length)];
+    const rarity = Math.random() < 0.35 ? "R" : "N";
+    const eqInst =
+      typeof createEquipmentInstance === "function"
+        ? createEquipmentInstance(masterId, rarity)
+        : { uid: `eq_${Date.now()}_${idx}`, masterId, rarity, socketedCardUids: [] };
+    return {
+      uid: `shop_eq_${Date.now()}_${idx}`,
+      eqInst,
+      price: rarity === "R" ? 180 : 120,
+      sold: false
+    };
+  });
+
+  runState.shopState = {
+    isMidRun,
+    shopCards,
+    shopEquips,
+    fusionBaseUid: null,
+    fusionMaterialUid: null,
+    lastFusionComparison: null
   };
-
-  if (runState) {
-    runState.shopState = shopState;
-  } else {
-    appState.fallbackShopState = shopState;
-  }
-  return shopState;
-}
-
-function getActiveShopState() {
-  if (appState.runState?.shopState) return appState.runState.shopState;
-  if (appState.fallbackShopState) return appState.fallbackShopState;
-  return initShopStock(true);
 }
 
 /**
- * 上部ヘッダーの所持金・所持カード数を同期
- */
-function syncTopResourceHeader() {
-  const { saveData } = appState;
-  if (!saveData) return;
-  const goldEl = document.getElementById("player-gold");
-  const cardEl = document.getElementById("total-cards-count");
-  if (goldEl) goldEl.textContent = saveData.gold;
-  if (cardEl) cardEl.textContent = saveData.ownedCards.length;
-}
-
-/**
- * 「上限解放・運気強化（永久アップグレード）」パネルを #screen-shop に確保
- */
-function ensureShopUpgradesPanel() {
-  const shopScreen = document.getElementById("screen-shop");
-  const shopGrid = shopScreen?.querySelector(".shop-grid");
-  if (!shopScreen || !shopGrid) return;
-
-  if (!document.getElementById("shop-upgrades-panel")) {
-    const panel = document.createElement("section");
-    panel.id = "shop-upgrades-panel";
-    panel.className = "panel";
-    panel.style.marginBottom = "16px";
-    shopScreen.insertBefore(panel, shopGrid);
-  }
-}
-
-/**
- * 中間ショップ画面全体の描画エントリーポイント
+ * ショップ＆カード合成画面の描画
  */
 export function renderShopScreen(callbacks = {}) {
-  const { saveData } = appState;
-  if (!saveData) return;
-  if (!saveData.upgrades) {
-    saveData.upgrades = createDefaultUpgrades();
-  }
-
-  if (typeof callbacks.onLeaveShop === "function") {
-    currentLeaveShopCallback = callbacks.onLeaveShop;
-  }
-
-  ensureShopUpgradesPanel();
-  const shopState = getActiveShopState();
-
-  if (!isShopStaticEventsBound) {
-    document.getElementById("btn-shop-reroll")?.addEventListener("click", () => {
-      const st = getActiveShopState();
-      const cost = 50 + (st.rerollCount || 0) * 25;
-      if (appState.saveData.gold < cost) {
-        alert(`ゴールドが足りません（必要: ${cost}G）`);
-        return;
-      }
-      appState.saveData.gold -= cost;
-      st.rerollCount = (st.rerollCount || 0) + 1;
-      initShopStock(false);
-      persistSaveData();
-      syncTopResourceHeader();
-      renderShopScreen();
-    });
-
-    document.getElementById("btn-leave-shop")?.addEventListener("click", () => {
-      if (typeof currentLeaveShopCallback === "function") {
-        currentLeaveShopCallback();
-      } else {
-        window.dispatchEvent(new CustomEvent("shop-leave"));
-      }
-    });
-
-    isShopStaticEventsBound = true;
-  }
-
-  const rerollCost = 50 + (shopState.rerollCount || 0) * 25;
-  const rerollEl = document.getElementById("reroll-cost");
-  if (rerollEl) rerollEl.textContent = rerollCost;
-
-  syncTopResourceHeader();
-  renderUpgradesSection();
-  renderEquipmentsSection(shopState);
-  renderPacksSection(shopState);
-  renderMercenariesSection(shopState);
-}
-
-/**
- * ① 4大上限解放・運気強化セクションの描画
- */
-function renderUpgradesSection() {
-  const panel = document.getElementById("shop-upgrades-panel");
-  if (!panel) return;
-
+  latestShopCallbacks = { ...latestShopCallbacks, ...callbacks };
   const { saveData, runState } = appState;
-  const upg = saveData.upgrades;
+  if (!saveData || !runState) return;
 
-  // 1. 運気Lv
-  const luckLv = upg.luckLevel || 0;
-  const isLuckMax = luckLv >= 10;
-  const luckCost = isLuckMax ? 0 : LUCK_UPGRADE_COSTS[luckLv];
-  const rates = getRarityDropRatesPercent(luckLv);
+  if (!runState.shopState) {
+    initShopStock(true);
+  }
 
-  const ratesBadgeHtml = RARITY_ORDER.map(r => {
-    const pct = rates[r] || 0;
-    const locked = pct <= 0;
-    return `<span class="badge" style="font-size:0.74rem; padding:2px 7px; opacity:${locked ? 0.45 : 1}; border:1px solid ${locked ? "#475569" : "#38bdf8"};">
-      ${r}: ${locked ? "🔒0%" : `${pct}%`}
-    </span>`;
-  }).join(" ");
+  syncGlobalHeaderStats();
 
-  // 2. パック排出枚数
-  const drawBonus = upg.packDrawBonus || 0;
-  const curDrawCount = getCurrentPackDrawCount();
-  const isDrawMax = drawBonus >= 9; // 最大15枚
-  const drawCost = 180 + drawBonus * 140;
+  const screenShop = document.getElementById("screen-shop");
+  if (!screenShop) return;
 
-  // 3. 装備カード挿入枠上限
-  const socketBonus = upg.equipSocketBonus || 0;
-  const curSockets = getMaxSocketsPerEquipment();
-  const isSocketMax = socketBonus >= 4; // 最大6枠
-  const socketCost = 220 + socketBonus * 200;
+  let root = document.getElementById("shop-dynamic-root");
+  if (!root) {
+    root = document.createElement("div");
+    root.id = "shop-dynamic-root";
+    screenShop.innerHTML = "";
+    screenShop.appendChild(root);
+  }
 
-  // 4. 1ターン1キャラの消費カード上限（3枚 → … → 無限∞）
-  const curConsumeLimit = getCurrentTurnConsumeLimit();
-  const stepIdx = CONSUME_LIMIT_STEPS.findIndex(v => v === curConsumeLimit);
-  const safeStepIdx = stepIdx === -1 ? 0 : stepIdx;
-  const isConsumeMax = curConsumeLimit === Infinity || safeStepIdx >= CONSUME_LIMIT_STEPS.length - 1;
-  const nextConsumeVal = isConsumeMax ? Infinity : CONSUME_LIMIT_STEPS[safeStepIdx + 1];
-  const consumeCost = isConsumeMax ? 0 : CONSUME_LIMIT_COSTS[safeStepIdx];
+  const shop = runState.shopState;
+  const equippedCardSet = new Set(getAllEquippedCardUids());
+  const availableOwnedCards = (saveData.ownedCards || []).filter(
+    c => !equippedCardSet.has(c.uid)
+  );
 
-  const curConsumeText = curConsumeLimit === Infinity ? "無限 (∞)" : `${curConsumeLimit} 枚`;
-  const nextConsumeText = nextConsumeVal === Infinity ? "無限 (∞) 解放!" : `${nextConsumeVal} 枚`;
+  // 選択中カードの整合性チェック
+  if (shop.fusionBaseUid && !availableOwnedCards.some(c => c.uid === shop.fusionBaseUid)) {
+    shop.fusionBaseUid = null;
+  }
+  if (
+    shop.fusionMaterialUid &&
+    (!availableOwnedCards.some(c => c.uid === shop.fusionMaterialUid) ||
+      shop.fusionMaterialUid === shop.fusionBaseUid)
+  ) {
+    shop.fusionMaterialUid = null;
+  }
 
-  panel.innerHTML = `
-    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+  const baseCardInst = availableOwnedCards.find(c => c.uid === shop.fusionBaseUid) || null;
+  const matCardInst = availableOwnedCards.find(c => c.uid === shop.fusionMaterialUid) || null;
+  const previewResultInst =
+    baseCardInst && matCardInst ? buildSynthesizedCardPreview(baseCardInst, matCardInst) : null;
+  const fusionCost = 90;
+
+  root.innerHTML = `
+    <div class="panel" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
       <div>
-        <h3 style="margin:0;">✨ 運気強化 ＆ 上限解放（永久アップグレード）</h3>
-        <p class="sub-text" style="margin:2px 0 0 0;">
-          初期状態（運気Lv.0）では <strong>UR・LR・MYTHIC</strong> は一切排出されません。運気を上げて上位レアリティを解禁しよう！
-        </p>
+        <h2>🏪 中間ショップ＆カード合成ラボ</h2>
+        <p class="sub-text">所持ゴールド：<strong>${saveData.gold || 0} G</strong> ／ 購入したカードもクリア後の持ち帰り候補に入ります。</p>
       </div>
-      <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
-        <span style="font-size:0.78rem; color:#93c5fd; font-weight:bold;">現在の排出率:</span>
-        ${ratesBadgeHtml}
-      </div>
+      <button type="button" class="btn btn-accent" id="btn-shop-next-wave">
+        ⚔️ ショップを出て次のWAVEへ進む
+      </button>
     </div>
 
-    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(225px, 1fr)); gap:12px;">
-      <!-- 1. 運気Lv -->
-      <div class="detail-chip" style="display:flex; flex-direction:column; justify-content:space-between; gap:8px; border-color:#f59e0b;">
+    <!-- 直前に完了した合成のBefore / After 2枚横並び比較 -->
+    <div id="shop-last-fusion-compare"></div>
+
+    <!-- カード合成セクション（合成前 vs 合成後 リアルタイム2枚横並び比較） -->
+    <div class="panel" style="border-color: rgba(245, 158, 11, 0.45);">
+      <div class="section-header">
         <div>
-          <div style="font-weight:bold; color:#fbbf24;">🍀 パック運気レベル</div>
-          <div style="font-size:1.05rem; margin:4px 0;">現在: <strong>Lv.${luckLv}</strong> / 10</div>
-          <div class="sub-text" style="margin:0; font-size:0.75rem;">
-            Lv.1で<strong>UR</strong>解禁 ／ Lv.3で<strong>LR</strong>解禁 ／ Lv.5で<strong>MYTHIC</strong>解禁
-          </div>
+          <h3>⚗️ カード進化合成（合成前・合成後の2枚横並び比較）</h3>
+          <p class="sub-text">ベースカード（1枚目）と素材カード（2枚目）を選ぶと、合成前後のカードを横に並べて比較できます。</p>
         </div>
-        <button id="btn-upg-luck" class="btn btn-accent btn-small" ${isLuckMax || saveData.gold < luckCost ? "disabled" : ""}>
-          ${isLuckMax ? "MAX到達" : `運気Lv.${luckLv + 1}へ強化 (${luckCost}G)`}
+        <button type="button" class="btn btn-small btn-secondary" id="btn-clear-fusion-pick">
+          選択リセット
         </button>
       </div>
 
-      <!-- 2. パック排出枚数 -->
-      <div class="detail-chip" style="display:flex; flex-direction:column; justify-content:space-between; gap:8px;">
-        <div>
-          <div style="font-weight:bold; color:#60a5fa;">📦 パック排出枚数</div>
-          <div style="font-size:1.05rem; margin:4px 0;">現在: <strong>${curDrawCount} 枚</strong> / パック</div>
-          <div class="sub-text" style="margin:0; font-size:0.75rem;">
-            ウェーブ勝利パック＆ショップパックの全獲得枚数が+1枚増加します。
-          </div>
-        </div>
-        <button id="btn-upg-draw" class="btn btn-primary btn-small" ${isDrawMax || saveData.gold < drawCost ? "disabled" : ""}>
-          ${isDrawMax ? "MAX到達 (15枚)" : `${curDrawCount + 1}枚へ増加 (${drawCost}G)`}
-        </button>
-      </div>
+      <div id="shop-live-fusion-compare"></div>
 
-      <!-- 3. 装備カード挿入枠上限 -->
-      <div class="detail-chip" style="display:flex; flex-direction:column; justify-content:space-between; gap:8px;">
-        <div>
-          <div style="font-weight:bold; color:#34d399;">💎 装備カード挿入枠の上限</div>
-          <div style="font-size:1.05rem; margin:4px 0;">現在: 1装備あたり <strong>${curSockets} 枠</strong></div>
-          <div class="sub-text" style="margin:0; font-size:0.75rem;">
-            武器・ヘルメット・ネックレス・指輪すべてに挿入できるカード上限が+1されます。
-          </div>
-        </div>
-        <button id="btn-upg-socket" class="btn btn-primary btn-small" ${isSocketMax || saveData.gold < socketCost ? "disabled" : ""}>
-          ${isSocketMax ? "MAX到達 (6枠)" : `${curSockets + 1}枠へ上限解放 (${socketCost}G)`}
-        </button>
-      </div>
+      <h4 style="margin-top:12px;">所持カード一覧（クリックでベース／素材を選択）</h4>
+      <div class="cards-grid" id="shop-fusion-pool-grid"></div>
+    </div>
 
-      <!-- 4. 1ターン1キャラ消費枚数上限 -->
-      <div class="detail-chip" style="display:flex; flex-direction:column; justify-content:space-between; gap:8px; border-color:#a855f7;">
-        <div>
-          <div style="font-weight:bold; color:#d8b4fe;">🔥 1ターン消費カード上限</div>
-          <div style="font-size:1.05rem; margin:4px 0;">現在: 1キャラ <strong>${curConsumeText}</strong></div>
-          <div class="sub-text" style="margin:0; font-size:0.75rem;">
-            1ターンに1人のキャラが使用できる手札上限を 3枚 → … → <strong>無限(∞)</strong> まで解放！
-          </div>
-        </div>
-        <button id="btn-upg-consume" class="btn btn-primary btn-small" ${isConsumeMax || saveData.gold < consumeCost ? "disabled" : ""}>
-          ${isConsumeMax ? "★ 無限(∞)解放済み" : `${nextConsumeText} (${consumeCost}G)`}
-        </button>
+    <!-- 販売カード -->
+    <div class="panel">
+      <div class="section-header">
+        <h3>🃏 販売カード（探索獲得扱い・持ち帰り可）</h3>
       </div>
+      <div class="cards-grid" id="shop-buy-cards-grid"></div>
+    </div>
+
+    <!-- 販売装備 -->
+    <div class="panel">
+      <div class="section-header">
+        <h3>🛡️ 販売装備</h3>
+      </div>
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(250px, 1fr)); gap:10px;" id="shop-buy-equips-grid"></div>
     </div>
   `;
 
-  // ボタンイベント紐付け
-  panel.querySelector("#btn-upg-luck")?.addEventListener("click", () => {
-    if (isLuckMax || saveData.gold < luckCost) return;
-    saveData.gold -= luckCost;
-    upg.luckLevel = luckLv + 1;
-    persistSaveData();
-    renderShopScreen();
-  });
-
-  panel.querySelector("#btn-upg-draw")?.addEventListener("click", () => {
-    if (isDrawMax || saveData.gold < drawCost) return;
-    saveData.gold -= drawCost;
-    upg.packDrawBonus = drawBonus + 1;
-    persistSaveData();
-    renderShopScreen();
-  });
-
-  panel.querySelector("#btn-upg-socket")?.addEventListener("click", () => {
-    if (isSocketMax || saveData.gold < socketCost) return;
-    saveData.gold -= socketCost;
-    upg.equipSocketBonus = socketBonus + 1;
-    persistSaveData();
-    renderShopScreen();
-  });
-
-  panel.querySelector("#btn-upg-consume")?.addEventListener("click", () => {
-    if (isConsumeMax || saveData.gold < consumeCost) return;
-    saveData.gold -= consumeCost;
-    upg.turnConsumeLimit = nextConsumeVal;
-    if (runState?.battleState) {
-      runState.battleState.consumeCardLimitPerAlly = nextConsumeVal;
-    }
-    persistSaveData();
-    renderShopScreen();
-  });
-}
-
-/**
- * ② 4部位装備（武器・ヘルメット・ネックレス・指輪）の販売リスト描画
- */
-function renderEquipmentsSection(shopState) {
-  const container = document.getElementById("shop-weapons-list");
-  if (!container) return;
-
-  const { saveData } = appState;
-  const maxSockets = getMaxSocketsPerEquipment();
-  container.innerHTML = "";
-
-  for (const item of shopState.equipments) {
-    const eq = item.resolved;
-    if (!eq) continue;
-
-    const slotName = EQUIP_SLOT_LABELS[eq.slot] || "装備";
-    const canBuy = !item.sold && saveData.gold >= item.price;
-
-    const card = document.createElement("div");
-    card.className = "detail-chip";
-    card.style.cssText =
-      "display:flex; flex-direction:column; gap:6px; justify-content:space-between;";
-
-    card.innerHTML = `
-      <div>
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-          <span>
-            <span class="badge" style="font-size:0.72rem;">${slotName}</span>
-            ${getElementBadgeHtml(eq.element)}
-            <strong>${eq.name}</strong>
-          </span>
-          <strong style="color:#fde047;">${eq.rarity}</strong>
-        </div>
-        <div class="sub-text" style="margin:4px 0 2px 0; font-size:0.8rem;">
-          ${formatWeaponStats(eq)}
-        </div>
-        <div style="font-size:0.75rem; color:#7dd3fc;">
-          カード挿入スロット: 最大 ${maxSockets} 枠
-        </div>
-      </div>
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px;">
-        <span style="font-weight:bold; color:#fbbf24;">価格: ${item.price} G</span>
-        <button class="btn btn-small ${item.sold ? "btn-secondary" : "btn-primary"}" ${canBuy ? "" : "disabled"}>
-          ${item.sold ? "購入済み" : "購入する"}
-        </button>
-      </div>
-    `;
-
-    card.querySelector("button")?.addEventListener("click", () => {
-      if (item.sold || saveData.gold < item.price) return;
-      saveData.gold -= item.price;
-      if (!Array.isArray(saveData.ownedEquipments)) {
-        saveData.ownedEquipments = [];
-      }
-      saveData.ownedEquipments.push(item.inst);
-      item.sold = true;
-      persistSaveData();
-      renderShopScreen();
-    });
-
-    container.appendChild(card);
-  }
-}
-
-/**
- * ③ 追加カードパック販売＆開封結果表示セクション
- */
-function renderPacksSection(shopState) {
-  const container = document.getElementById("shop-packs-list");
-  if (!container) return;
-
-  const { saveData, runState } = appState;
-  const baseLuck = saveData.upgrades?.luckLevel || 0;
-  const baseDrawCount = getCurrentPackDrawCount();
-  container.innerHTML = "";
-
-  for (const pack of shopState.packs) {
-    const drawCount = baseDrawCount + pack.extraCards;
-    const effectiveLuck = Math.min(10, baseLuck + pack.bonusLuck);
-    const canBuy = saveData.gold >= pack.price;
-
-    const box = document.createElement("div");
-    box.className = "detail-chip";
-    box.style.cssText = "display:flex; flex-direction:column; gap:6px;";
-    box.innerHTML = `
-      <div>
-        <strong>${pack.title}</strong>
-        <div class="sub-text" style="margin:3px 0; font-size:0.78rem;">${pack.description}</div>
-        <div style="font-size:0.78rem; color:#6ee7b7;">
-          排出枚数: <strong>${drawCount} 枚（すべて入手）</strong> ／ 実効運気: <strong>Lv.${effectiveLuck}</strong>
-        </div>
-      </div>
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px;">
-        <span style="font-weight:bold; color:#fbbf24;">価格: ${pack.price} G</span>
-        <button class="btn btn-small btn-accent" ${canBuy ? "" : "disabled"}>
-          パック購入＆即開封
-        </button>
-      </div>
-    `;
-
-    box.querySelector("button")?.addEventListener("click", () => {
-      if (saveData.gold < pack.price) return;
-      saveData.gold -= pack.price;
-
-      const drawnCards = generatePackCards(drawCount, effectiveLuck);
-      saveData.ownedCards.push(...drawnCards);
-
-      if (runState && Array.isArray(runState.acquiredCardsThisRun)) {
-        runState.acquiredCardsThisRun.push(...drawnCards);
-      }
-
-      shopState.lastOpenedPackCards = drawnCards;
-      persistSaveData();
-      renderShopScreen();
-    });
-
-    container.appendChild(box);
+  // 1. 直前に合成したカードの2枚横並び比較表示
+  const lastCompareHost = root.querySelector("#shop-last-fusion-compare");
+  if (lastCompareHost && shop.lastFusionComparison) {
+    const { beforeInst, afterInst } = shop.lastFusionComparison;
+    lastCompareHost.appendChild(
+      renderTwoCardComparisonBox({
+        heading: "✨ 合成完了！合成前・合成後の比較",
+        beforeLabel: "【合成前】元のベースカード",
+        afterLabel: "【合成後】誕生した強化カード",
+        beforeInst,
+        afterInst,
+        actionHtml: `<span class="socket-pill" style="background:rgba(16,185,129,0.25); color:#6ee7b7; border-color:#10b981;">✓ 所持カードに追加済</span>`
+      })
+    );
   }
 
-  // 直前にショップで開封したパックの中身を表示
-  if (shopState.lastOpenedPackCards && shopState.lastOpenedPackCards.length > 0) {
-    const resultWrap = document.createElement("div");
-    resultWrap.className = "detail-chip";
-    resultWrap.style.borderColor = "#34d399";
-    resultWrap.innerHTML = `
-      <div style="font-weight:bold; color:#6ee7b7; margin-bottom:6px;">
-        ★ 開封結果（全 ${shopState.lastOpenedPackCards.length} 枚を手札・倉庫へ獲得！）
-      </div>
-      <div id="shop-opened-cards-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(145px, 1fr)); gap:8px;"></div>
-    `;
-    const grid = resultWrap.querySelector("#shop-opened-cards-grid");
-    for (const cInst of shopState.lastOpenedPackCards) {
-      const resolved = resolveCard(cInst);
-      if (resolved) {
-        grid.appendChild(createCardElement(cInst));
-      }
-    }
-    container.appendChild(resultWrap);
-  }
-}
+  // 2. 合成前のリアルタイム2枚横並び比較プレビュー
+  const liveCompareHost = root.querySelector("#shop-live-fusion-compare");
+  if (liveCompareHost) {
+    if (baseCardInst && previewResultInst) {
+      liveCompareHost.appendChild(
+        renderTwoCardComparisonBox({
+          heading: "🔍 合成プレビュー（2枚並べて性能比較）",
+          beforeLabel: "【合成前】ベースカード",
+          afterLabel: "【合成後】合成完成プレビュー",
+          beforeInst: baseCardInst,
+          afterInst: previewResultInst,
+          actionHtml: `
+            <button type="button" class="btn btn-accent" id="btn-confirm-fusion">
+              ⚗️ 合成を実行する（${fusionCost} G）
+            </button>
+          `
+        })
+      );
 
-/**
- * ④ 傭兵雇用・パーティー枠拡張（最大4人まで）セクション
- */
-function renderMercenariesSection(shopState) {
-  const container = document.getElementById("shop-mercenaries-list");
-  if (!container) return;
+      liveCompareHost.querySelector("#btn-confirm-fusion")?.addEventListener("click", () => {
+        if ((saveData.gold || 0) < fusionCost) {
+          alert("合成に必要なゴールド（90G）が足りません。");
+          return;
+        }
+        saveData.gold -= fusionCost;
 
-  const { saveData, runState } = appState;
-  const bs = runState?.battleState;
-  const currentPartyCount = bs?.allies?.length || 0;
-  const isPartyFull = currentPartyCount >= 4;
-
-  container.innerHTML = `
-    <div class="sub-text" style="margin:0 0 6px 0; font-size:0.78rem;">
-      現在の出撃パーティー人数: <strong>${currentPartyCount} / 4 人</strong>
-    </div>
-  `;
-
-  for (const merc of shopState.mercenaries) {
-    const alreadyInParty = Boolean(bs?.allies?.some(a => a.allyId === merc.id));
-    const disabled = merc.hired || alreadyInParty || isPartyFull || saveData.gold < merc.price;
-
-    let btnText = "雇用して参戦";
-    if (merc.hired || alreadyInParty) btnText = "参戦済み";
-    else if (isPartyFull) btnText = "パーティー満員(4人)";
-
-    const card = document.createElement("div");
-    card.className = "detail-chip";
-    card.style.cssText = "display:flex; flex-direction:column; gap:6px;";
-    card.innerHTML = `
-      <div>
-        <div style="display:flex; align-items:center; gap:6px;">
-          ${getElementBadgeHtml(merc.element)}
-          <strong>${merc.name}</strong>
-          ${getRoleBadgeHtml(merc.role)}
-        </div>
-        <div class="sub-text" style="margin:4px 0 0 0; font-size:0.76rem;">
-          HP:${merc.baseStats.maxHp} / 物攻:${merc.baseStats.physAtk} / 特攻:${merc.baseStats.specAtk} / 速度:${merc.baseStats.speed}
-        </div>
-      </div>
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px;">
-        <span style="font-weight:bold; color:#fbbf24;">雇用費: ${merc.price} G</span>
-        <button class="btn btn-small ${merc.hired || alreadyInParty ? "btn-secondary" : "btn-primary"}" ${disabled ? "disabled" : ""}>
-          ${btnText}
-        </button>
-      </div>
-    `;
-
-    card.querySelector("button")?.addEventListener("click", () => {
-      if (disabled) return;
-      saveData.gold -= merc.price;
-      merc.hired = true;
-
-      if (!saveData.allyLoadouts) saveData.allyLoadouts = {};
-      if (!saveData.allyLoadouts[merc.id]) {
-        saveData.allyLoadouts[merc.id] = {
-          weapon: null,
-          helmet: null,
-          necklace: null,
-          ring: null,
-          charCardUids: []
+        const beforeSnapshot = JSON.parse(JSON.stringify(baseCardInst));
+        const finalNewCard = {
+          ...JSON.parse(JSON.stringify(previewResultInst)),
+          uid: `card_synth_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
         };
-      }
 
-      if (bs && Array.isArray(bs.allies) && bs.allies.length < 4) {
-        bs.allies.push({
-          allyId: merc.id,
-          name: merc.name,
-          element: merc.element,
-          role: merc.role,
-          baseStats: { ...merc.baseStats },
-          currentHp: merc.baseStats.maxHp,
-          maxHp: merc.baseStats.maxHp,
-          selectedSkills: [...merc.selectedSkills],
-          tempModifiers: { physAtk: 1, specAtk: 1, physDef: 1, specDef: 1, speed: 0 },
-          latestHitInfo: null
+        // 素材2枚を削除し、合成後の新カードを追加
+        saveData.ownedCards = saveData.ownedCards.filter(
+          c => c.uid !== baseCardInst.uid && c.uid !== matCardInst.uid
+        );
+        saveData.ownedCards.push(finalNewCard);
+        recordRunAcquiredCard(finalNewCard);
+
+        shop.lastFusionComparison = {
+          beforeInst: beforeSnapshot,
+          afterInst: finalNewCard
+        };
+        shop.fusionBaseUid = null;
+        shop.fusionMaterialUid = null;
+
+        persistSaveData();
+        renderShopScreen();
+      });
+    } else {
+      liveCompareHost.innerHTML = `
+        <div class="detail-chip" style="text-align:center; padding:16px;">
+          <p class="sub-text" style="margin:0;">
+            下の所持カードから <strong>1枚目（ベース）</strong> と <strong>2枚目（素材）</strong> を選択すると、<br>
+            ここに <strong>合成前カード</strong> と <strong>合成後カード</strong> が2枚横に並んで表示されます。
+          </p>
+        </div>
+      `;
+    }
+  }
+
+  // 3. 合成素材選択用カード一覧
+  const poolGrid = root.querySelector("#shop-fusion-pool-grid");
+  if (poolGrid) {
+    if (availableOwnedCards.length === 0) {
+      poolGrid.innerHTML = `<p class="sub-text">合成に使える未装備カードがありません。</p>`;
+    } else {
+      for (const cInst of availableOwnedCards) {
+        const cardEl = createCardElement(cInst);
+        cardEl.style.cursor = "pointer";
+        const isBase = cInst.uid === shop.fusionBaseUid;
+        const isMat = cInst.uid === shop.fusionMaterialUid;
+
+        if (isBase || isMat) {
+          cardEl.classList.add("consume-checked");
+          const badge = document.createElement("div");
+          badge.className = "consume-tag";
+          badge.textContent = isBase ? "① ベース選択中" : "② 素材選択中";
+          cardEl.appendChild(badge);
+        }
+
+        cardEl.addEventListener("click", () => {
+          if (shop.fusionBaseUid === cInst.uid) {
+            shop.fusionBaseUid = null;
+          } else if (shop.fusionMaterialUid === cInst.uid) {
+            shop.fusionMaterialUid = null;
+          } else if (!shop.fusionBaseUid) {
+            shop.fusionBaseUid = cInst.uid;
+          } else if (!shop.fusionMaterialUid) {
+            shop.fusionMaterialUid = cInst.uid;
+          } else {
+            shop.fusionMaterialUid = cInst.uid;
+          }
+          renderShopScreen();
         });
 
-        if (runState && runState.plannedActions) {
-          const firstEnemy = bs.enemies?.find(e => e.currentHp > 0);
-          runState.plannedActions[merc.id] = {
-            skillId: merc.selectedSkills[0],
-            targetEnemyUid: firstEnemy ? firstEnemy.uid : null,
-            tempCardUids: []
-          };
-        }
+        poolGrid.appendChild(cardEl);
       }
-
-      persistSaveData();
-      renderShopScreen();
-    });
-
-    container.appendChild(card);
+    }
   }
+
+  // 4. 販売カード一覧
+  const buyCardsGrid = root.querySelector("#shop-buy-cards-grid");
+  if (buyCardsGrid) {
+    for (const item of shop.shopCards) {
+      const wrap = document.createElement("div");
+      wrap.style.cssText = "display:flex; flex-direction:column; gap:6px;";
+      const cardEl = createCardElement(item.cardInst);
+      if (item.sold) cardEl.style.opacity = "0.45";
+      wrap.appendChild(cardEl);
+
+      const btn = document.createElement("button");
+      btn.className = `btn btn-small ${item.sold ? "btn-secondary" : "btn-primary"}`;
+      btn.disabled = item.sold;
+      btn.textContent = item.sold ? "SOLD OUT" : `購入する（${item.price} G）`;
+      btn.addEventListener("click", () => {
+        if (item.sold) return;
+        if ((saveData.gold || 0) < item.price) {
+          alert("ゴールドが足りません。");
+          return;
+        }
+        saveData.gold -= item.price;
+        item.sold = true;
+        const bought = {
+          ...JSON.parse(JSON.stringify(item.cardInst)),
+          uid: `card_shop_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+        };
+        saveData.ownedCards.push(bought);
+        recordRunAcquiredCard(bought);
+        persistSaveData();
+        renderShopScreen();
+      });
+      wrap.appendChild(btn);
+      buyCardsGrid.appendChild(wrap);
+    }
+  }
+
+  // 5. 販売装備一覧
+  const buyEquipsGrid = root.querySelector("#shop-buy-equips-grid");
+  if (buyEquipsGrid) {
+    for (const item of shop.shopEquips) {
+      const res = resolveEquipment(item.eqInst);
+      if (!res) continue;
+      const box = document.createElement("div");
+      box.className = "detail-chip";
+      box.style.margin = "0";
+      box.innerHTML = `
+        <div>
+          ${getElementBadgeHtml(res.element)}
+          <strong>${res.name}</strong> (${res.rarity})
+          <div class="sub-text" style="font-size:0.76rem; margin-top:4px;">${formatWeaponStats(res)}</div>
+        </div>
+        <button class="btn btn-small ${item.sold ? "btn-secondary" : "btn-primary"}" style="margin-top:8px; width:100%;" ${
+          item.sold ? "disabled" : ""
+        }>
+          ${item.sold ? "SOLD OUT" : `装備を購入（${item.price} G）`}
+        </button>
+      `;
+      box.querySelector("button")?.addEventListener("click", () => {
+        if (item.sold) return;
+        if ((saveData.gold || 0) < item.price) {
+          alert("ゴールドが足りません。");
+          return;
+        }
+        saveData.gold -= item.price;
+        item.sold = true;
+        saveData.ownedEquipments.push(JSON.parse(JSON.stringify(item.eqInst)));
+        persistSaveData();
+        renderShopScreen();
+      });
+      buyEquipsGrid.appendChild(box);
+    }
+  }
+
+  root.querySelector("#btn-clear-fusion-pick")?.addEventListener("click", () => {
+    shop.fusionBaseUid = null;
+    shop.fusionMaterialUid = null;
+    renderShopScreen();
+  });
+
+  root.querySelector("#btn-shop-next-wave")?.addEventListener("click", () => {
+    if (typeof latestShopCallbacks.onLeaveShop === "function") {
+      latestShopCallbacks.onLeaveShop();
+    }
+  });
+}
+
+/**
+ * 合成後のカードインスタンスを生成（レアリティ上昇＋強化ボーナス付与）
+ */
+function buildSynthesizedCardPreview(baseInst, matInst) {
+  if (typeof CardMod.synthesizeCards === "function") {
+    return CardMod.synthesizeCards(baseInst, matInst);
+  }
+
+  const next = JSON.parse(JSON.stringify(baseInst));
+  const curIdx = RARITY_ORDER.indexOf(next.rarity || "N");
+  const matIdx = RARITY_ORDER.indexOf(matInst.rarity || "N");
+  const targetIdx = Math.min(
+    RARITY_ORDER.length - 1,
+    Math.max(curIdx + 1, matIdx + 1)
+  );
+  next.rarity = RARITY_ORDER[targetIdx];
+  next.synthLevel = (next.synthLevel || 0) + 1;
+
+  // カスタム補正値がある場合はプラス効果を強化
+  if (next.plus && typeof next.plus === "object") {
+    for (const k of Object.keys(next.plus)) {
+      if (typeof next.plus[k] === "number") {
+        next.plus[k] = Number((next.plus[k] * 1.15).toFixed(2));
+      }
+    }
+  }
+
+  return next;
+}
+
+/**
+ * 合成前と合成後の2枚のカードを横に並べて比較するUIボックス生成
+ */
+function renderTwoCardComparisonBox({
+  heading,
+  beforeLabel,
+  afterLabel,
+  beforeInst,
+  afterInst,
+  actionHtml
+}) {
+  const beforeRes = resolveCard(beforeInst);
+  const afterRes = resolveCard(afterInst);
+
+  const wrapper = document.createElement("div");
+  wrapper.innerHTML = `
+    <div style="font-weight:800; color:#fde047; margin-bottom:6px; font-size:0.95rem;">${heading}</div>
+    <div class="fusion-compare-grid">
+      <div class="fusion-compare-col" id="col-before">
+        <div class="fusion-compare-label before">${beforeLabel}</div>
+      </div>
+
+      <div class="fusion-arrow-box">
+        <div>➡ 合成進化 ➡</div>
+        <div class="sub-text" style="font-size:0.75rem; color:#6ee7b7; margin:4px 0;">
+          レアリティ: ${beforeRes?.rarity || "N"} ➡ <strong>${afterRes?.rarity || "R"}</strong>
+        </div>
+        <div style="margin-top:8px;">${actionHtml || ""}</div>
+      </div>
+
+      <div class="fusion-compare-col" id="col-after">
+        <div class="fusion-compare-label after">${afterLabel}</div>
+      </div>
+    </div>
+  `;
+
+  const colBefore = wrapper.querySelector("#col-before");
+  const colAfter = wrapper.querySelector("#col-after");
+
+  if (colBefore && beforeInst) {
+    const elBefore = createCardElement(beforeInst);
+    colBefore.appendChild(elBefore);
+  }
+  if (colAfter && afterInst) {
+    const elAfter = createCardElement(afterInst);
+    elAfter.classList.add("consume-checked");
+    colAfter.appendChild(elAfter);
+  }
+
+  return wrapper;
 }
