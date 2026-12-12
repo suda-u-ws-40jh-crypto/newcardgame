@@ -1,10 +1,11 @@
 // ==========================================
-// ui_battle.js : バトル画面描画（押しやすい上部行動決定・キャラ別カード選択・敵物防/特防表示・攻撃/被弾エフェクト）
+// ui_battle.js : 左端（キャラ・武器・技・対象選択）＋ 中央上（敵味方名前・HP・行動決定ボタン）＋ 中央下（円弧状手札）
 // ==========================================
 
 import {
   appState,
   EQUIP_SLOT_KEYS,
+  EQUIP_SLOT_LABELS,
   persistSaveData,
   saveSuspendedBattleRun,
   getAllEquippedCardUids,
@@ -25,7 +26,8 @@ import {
 } from "./card.js";
 
 import {
-  resolveEquipment
+  resolveEquipment,
+  formatWeaponStats
 } from "./weapon.js";
 
 import {
@@ -52,15 +54,14 @@ let latestBattleCallbacks = {};
  */
 export function renderBattleScreen(callbacks = {}) {
   latestBattleCallbacks = { ...latestBattleCallbacks, ...callbacks };
-  const { runState } = appState;
-  if (!runState || !runState.battleState) return;
+  const { saveData, runState } = appState;
+  if (!saveData || !runState || !runState.battleState) return;
 
   syncGlobalHeaderStats();
 
   const screenBattle = document.getElementById("screen-battle");
   if (!screenBattle) return;
 
-  // 古い静的ボタンが二重に見えないよう隠しつつイベント連携は維持
   const legacyExecBtn = document.getElementById("btn-execute-turn");
   if (legacyExecBtn) {
     legacyExecBtn.style.display = "none";
@@ -84,9 +85,10 @@ export function renderBattleScreen(callbacks = {}) {
   }
 
   const activePlan = selectedAlly ? runState.plannedActions[selectedAlly.allyId] : null;
+  const activeSkill = activePlan ? getSkillMaster(activePlan.skillId) : null;
   const equippedCardSet = new Set(getAllEquippedCardUids());
 
-  // どのカードがどのキャラクターに消費予約されているかの逆引きマップ
+  // どの手札カードがどの味方キャラに消費予約されているかの逆引きマップ
   const cardOwnerMap = new Map();
   for (const ally of bs.allies) {
     const p = runState.plannedActions[ally.allyId];
@@ -97,283 +99,372 @@ export function renderBattleScreen(callbacks = {}) {
     }
   }
 
-  // 未装備の手札カード全件（他キャラ予約中も含めて一覧表示し、誰が使うか一目瞭然にする）
-  const handCards = (appState.saveData?.ownedCards || []).filter(
-    c => !equippedCardSet.has(c.uid)
-  );
-
+  const handCards = (saveData.ownedCards || []).filter(c => !equippedCardSet.has(c.uid));
   const isOneTurnMode = bs.maxTurns === 1;
 
-  // 各味方の行動サマリーテキスト
-  const planSummaryHtml = bs.allies
+  // 選択中キャラクターの武器＆その他装備情報の生成
+  const weaponInst = selectedAlly ? getAllyEquippedItem(selectedAlly.allyId, "weapon") : null;
+  const resWeapon = resolveEquipment(weaponInst);
+  const otherGearHtml = selectedAlly
+    ? EQUIP_SLOT_KEYS.filter(k => k !== "weapon")
+        .map(slotKey => {
+          const eq = resolveEquipment(getAllyEquippedItem(selectedAlly.allyId, slotKey));
+          return `<span class="socket-pill">${EQUIP_SLOT_LABELS[slotKey]}: ${eq ? eq.name : "なし"}</span>`;
+        })
+        .join("")
+    : "";
+
+  const weaponSocketHtml = resWeapon
+    ? (resWeapon.socketedCardUids || [])
+        .map(cUid => {
+          const rc = resolveCard(saveData.ownedCards.find(c => c.uid === cUid));
+          return rc ? `<span class="socket-pill">${getElementBadgeHtml(rc.element)}${rc.name}</span>` : "";
+        })
+        .join("")
+    : "";
+
+  // 左パネル用：技を放つ対象（ターゲット）選択HTML
+  const targetSelectorHtml = buildLeftTargetSelectorHtml(bs, selectedAlly, activePlan, activeSkill);
+
+  // 中央上：各味方の行動サマリー
+  const partyActionSummaryHtml = bs.allies
     .filter(a => a.currentHp > 0)
     .map(a => {
       const p = runState.plannedActions[a.allyId] || {};
       const sk = getSkillMaster(p.skillId);
       const cnt = (p.tempCardUids || []).length;
-      return `<span class="socket-pill">${a.name.split("・")[0]}：${sk?.name || "-"}（カード${cnt}枚）</span>`;
+      return `<span class="socket-pill">${a.name.split("・")[0]}：${sk?.name || "-"} (カード${cnt}枚)</span>`;
     })
-    .join(" ");
+    .join("");
 
   dynamicRoot.innerHTML = `
-    <!-- 押しやすい上部固定・行動決定バー -->
-    <div class="battle-sticky-actionbar">
-      <div>
-        <div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:4px;">
-          <strong>${bs.stageName}</strong>
-          <span class="socket-pill">WAVE ${bs.waveNumber} / ${bs.totalWaves === Infinity ? "∞" : bs.totalWaves}</span>
-          <span class="socket-pill" style="${
-            isOneTurnMode
-              ? "background:rgba(244,63,94,0.28); color:#fda4af; border-color:#f43f5e;"
-              : "background:rgba(245,158,11,0.22); color:#fde047; border-color:#f59e0b;"
-          }">
-            ⏳ ターン：${bs.turn} / ${bs.maxTurns}
-          </span>
-        </div>
-        <div style="display:flex; flex-wrap:wrap; gap:4px;">
-          ${planSummaryHtml}
-        </div>
-      </div>
-
-      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-        <button type="button" class="btn btn-small btn-secondary" id="btn-battle-suspend">
-          ⏸ 中断して拠点へ
-        </button>
-        <button type="button" class="btn btn-execute-big" id="btn-sticky-execute-turn">
-          ⚔️ 行動決定・ターン実行
-        </button>
-      </div>
-    </div>
-
-    <!-- 敵・味方バトルフィールド（2カラム並置で見やすく表示） -->
-    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:12px; margin-bottom:10px;">
-      <!-- 敵フィールド（物防・特防を常時表示） -->
-      <div class="panel" style="margin-bottom:0;">
-        <div class="section-header">
-          <h3>👾 敵ユニット（クリックでターゲット指定）</h3>
-        </div>
-        <div class="battle-arena-grid" id="battle-enemies-grid">
-          ${bs.enemies
-            .map(enemy => {
-              const isDead = enemy.currentHp <= 0;
-              const isTargeted = !isDead && activePlan?.targetEnemyUid === enemy.uid;
-              const hpPct = Math.max(0, Math.min(100, Math.round((enemy.currentHp / enemy.maxHp) * 100)));
-              return `
-                <div class="unit-card enemy-unit ${isTargeted ? "is-targeted" : ""} ${isDead ? "is-dead" : ""}"
-                     data-unit-uid="${enemy.uid}"
-                     style="cursor:${isDead ? "default" : "pointer"};">
-                  <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-                    <div>
-                      ${getElementBadgeHtml(enemy.element)}
-                      <strong>${enemy.name}</strong>
-                    </div>
-                    ${isTargeted ? `<span class="socket-pill" style="background:rgba(244,63,94,0.3); color:#fecdd3; border-color:#fb7185;">🎯 TARGET</span>` : ""}
-                  </div>
-                  <div class="hp-bar-track">
-                    <div class="hp-bar-fill" style="width:${hpPct}%;"></div>
-                  </div>
-                  <div style="display:flex; justify-content:space-between; font-size:0.78rem;">
-                    <span>HP: <strong>${Math.max(0, enemy.currentHp)}</strong> / ${enemy.maxHp}</span>
-                    <span style="color:#fbbf24;">報酬: ${enemy.goldReward}G</span>
-                  </div>
-                  <div class="unit-stats-grid">
-                    <div class="unit-stat-cell"><span>物攻</span><strong>${enemy.stats.physAtk}</strong></div>
-                    <div class="unit-stat-cell"><span>特攻</span><strong>${enemy.stats.specAtk}</strong></div>
-                    <div class="unit-stat-cell def-highlight"><span>物防</span><strong>${enemy.stats.physDef}</strong></div>
-                    <div class="unit-stat-cell def-highlight"><span>特防</span><strong>${enemy.stats.specDef}</strong></div>
-                    <div class="unit-stat-cell"><span>速度</span><strong>${enemy.stats.speed}</strong></div>
-                  </div>
-                </div>
-              `;
-            })
-            .join("")}
-        </div>
-      </div>
-
-      <!-- 味方フィールド -->
-      <div class="panel" style="margin-bottom:0;">
-        <div class="section-header">
-          <h3>🛡️ 味方パーティー（クリックで操作キャラ切替）</h3>
-        </div>
-        <div class="battle-arena-grid" id="battle-allies-grid">
+    <div class="battle-workspace">
+      <!-- ==========================================
+           左端：パーティーキャラ・武器・技・対象選択パネル
+           ========================================== -->
+      <aside class="battle-left-sidebar">
+        <!-- 1. パーティーのキャラクター選択 -->
+        <div class="left-section-box">
+          <div class="left-section-title">
+            <span>👥 パーティー選択</span>
+            <span style="font-size:0.72rem; color:#94a3b8;">クリックで切替</span>
+          </div>
           ${bs.allies
             .map(ally => {
               const isDead = ally.currentHp <= 0;
-              const isSelected = selectedAlly?.allyId === ally.allyId;
-              const plan = runState.plannedActions[ally.allyId] || {};
-              const plannedSkill = getSkillMaster(plan.skillId);
-              const hpPct = Math.max(0, Math.min(100, Math.round((ally.currentHp / ally.maxHp) * 100)));
-              const effStats = computeAllyEffectiveStats(ally, plan.tempCardUids || []);
-
+              const isActive = selectedAlly?.allyId === ally.allyId;
+              const p = runState.plannedActions[ally.allyId] || {};
+              const sk = getSkillMaster(p.skillId);
+              const cardCount = (p.tempCardUids || []).length;
               return `
-                <div class="unit-card ally-unit ${isSelected ? "is-selected" : ""} ${isDead ? "is-dead" : ""}"
-                     data-ally-id="${ally.allyId}"
-                     style="cursor:pointer;">
-                  <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-                    <div>
-                      ${getElementBadgeHtml(ally.element)}
-                      <strong>${ally.name}</strong>
-                      ${getRoleBadgeHtml(ally.role)}
-                    </div>
-                    ${
-                      effStats.flipTriggered
-                        ? `<span class="socket-pill" style="background:rgba(245,158,11,0.3); color:#fde047; border-color:#f59e0b;">⚡ 負乗算反転!</span>`
-                        : ""
-                    }
+                <button type="button"
+                        class="left-choice-btn btn-left-select-ally ${isActive ? "is-active" : ""} ${isDead ? "is-dead" : ""}"
+                        data-ally-id="${ally.allyId}"
+                        ${isDead ? "disabled" : ""}>
+                  <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <span>${getElementBadgeHtml(ally.element)} <strong>${ally.name}</strong></span>
+                    <span class="socket-pill">カード ${cardCount}/${bs.consumeCardLimitPerAlly}</span>
                   </div>
-                  <div class="hp-bar-track">
-                    <div class="hp-bar-fill" style="width:${hpPct}%;"></div>
+                  <div style="display:flex; justify-content:space-between; font-size:0.73rem; color:#cbd5e1; margin-top:3px;">
+                    <span>HP: ${Math.max(0, ally.currentHp)}/${ally.maxHp}</span>
+                    <span>技: ${sk?.name || "-"}</span>
                   </div>
-                  <div style="display:flex; justify-content:space-between; font-size:0.78rem;">
-                    <span>HP: <strong>${Math.max(0, ally.currentHp)}</strong> / ${ally.maxHp}</span>
-                    <span style="color:#93c5fd;">予定技: <strong>${plannedSkill?.name || "-"}</strong></span>
-                  </div>
-                  <div class="unit-stats-grid">
-                    <div class="unit-stat-cell"><span>物攻</span><strong>${effStats.physAtk}</strong></div>
-                    <div class="unit-stat-cell"><span>特攻</span><strong>${effStats.specAtk}</strong></div>
-                    <div class="unit-stat-cell def-highlight"><span>物防</span><strong>${effStats.physDef}</strong></div>
-                    <div class="unit-stat-cell def-highlight"><span>特防</span><strong>${effStats.specDef}</strong></div>
-                    <div class="unit-stat-cell"><span>速度</span><strong>${effStats.speed}</strong></div>
-                  </div>
-                </div>
+                </button>
               `;
             })
             .join("")}
         </div>
-      </div>
-    </div>
 
-    <!-- キャラクターごとの行動技＆使用カード選択エリア -->
-    ${
-      selectedAlly && selectedAlly.currentHp > 0
-        ? `
-      <div class="panel">
-        <div class="section-header">
-          <div>
-            <h3>⚡ キャラクター別：行動技＆消費カード設定</h3>
-            <p class="sub-text">下のタブでキャラクターを切り替え、それぞれが使う技と消費カード（1人最大${bs.consumeCardLimitPerAlly}枚）を選択してください。</p>
+        <!-- 2. 選択中キャラクターの武器＆装備 -->
+        <div class="left-section-box">
+          <div class="left-section-title">
+            <span>🗡️ キャラクターの武器・装備</span>
+            <span>${selectedAlly ? selectedAlly.name.split("・")[0] : ""}</span>
+          </div>
+          <div class="weapon-showcase-card">
+            ${
+              resWeapon
+                ? `
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <span>${getElementBadgeHtml(resWeapon.element)} <strong>${resWeapon.name}</strong></span>
+                <span class="card-rarity">${resWeapon.rarity}</span>
+              </div>
+              <div class="sub-text" style="font-size:0.73rem; margin-top:4px;">${formatWeaponStats(resWeapon)}</div>
+              <div class="socket-chip-row">
+                ${weaponSocketHtml || `<span class="sub-text" style="font-size:0.7rem; margin:0;">武器カード未装着</span>`}
+              </div>
+            `
+                : `<div class="sub-text" style="margin:0;">武器：未装備（素手）</div>`
+            }
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:6px;">
+            ${otherGearHtml}
           </div>
         </div>
 
-        <!-- キャラクター切り替えタブ（誰がどのカードを使っているか一目で確認可能） -->
-        <div class="ally-char-tabs">
-          ${bs.allies
-            .map(ally => {
-              const isDead = ally.currentHp <= 0;
-              const isTabActive = ally.allyId === selectedAlly.allyId;
-              const p = runState.plannedActions[ally.allyId] || { tempCardUids: [] };
-              const sk = getSkillMaster(p.skillId);
-              const assignedBadges = (p.tempCardUids || [])
-                .map(cUid => {
-                  const ci = appState.saveData?.ownedCards?.find(c => c.uid === cUid);
-                  const rc = resolveCard(ci);
-                  return rc ? `<span class="socket-pill">${rc.name}</span>` : "";
-                })
-                .join("");
-
-              return `
-                <div class="ally-char-tab ${isTabActive ? "active" : ""} ${isDead ? "is-dead" : ""}"
-                     data-tab-ally-id="${ally.allyId}">
-                  <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <strong>${getElementBadgeHtml(ally.element)} ${ally.name}</strong>
-                    <span class="socket-pill">${(p.tempCardUids || []).length}/${bs.consumeCardLimitPerAlly}枚</span>
-                  </div>
-                  <div class="sub-text" style="font-size:0.75rem; margin:3px 0;">
-                    使用技：<strong>${sk?.name || "-"}</strong>
-                  </div>
-                  <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:4px;">
-                    ${assignedBadges || `<span class="sub-text" style="font-size:0.72rem; margin:0;">消費カード未選択</span>`}
-                  </div>
-                </div>
-              `;
-            })
-            .join("")}
+        <!-- 3. 使用する技の選択 -->
+        <div class="left-section-box">
+          <div class="left-section-title">
+            <span>⚡ 使用する技を選択</span>
+            <span>4枠</span>
+          </div>
+          ${
+            selectedAlly && selectedAlly.currentHp > 0
+              ? (selectedAlly.selectedSkills || [])
+                  .map(sId => {
+                    const sk = getSkillMaster(sId);
+                    if (!sk) return "";
+                    const isChosen = activePlan?.skillId === sId;
+                    return `
+                      <button type="button"
+                              class="left-choice-btn btn-left-pick-skill ${isChosen ? "is-active" : ""}"
+                              data-skill-id="${sId}">
+                        <div style="display:flex; justify-content:space-between; align-items:center;">
+                          <span>${getElementBadgeHtml(sk.element)} <strong>${sk.name}</strong></span>
+                          ${isChosen ? `<span class="socket-pill" style="background:#0284c7; color:#fff;">選択中</span>` : ""}
+                        </div>
+                        <div class="sub-text" style="font-size:0.71rem; margin-top:2px;">${sk.description || ""}</div>
+                      </button>
+                    `;
+                  })
+                  .join("")
+              : `<p class="sub-text">行動可能なキャラクターがいません。</p>`
+          }
         </div>
 
-        <!-- 選択中キャラの技一覧 -->
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(215px, 1fr)); gap:8px; margin-bottom:12px;">
-          ${(selectedAlly.selectedSkills || [])
-            .map(sId => {
-              const sk = getSkillMaster(sId);
-              if (!sk) return "";
-              const isChosen = activePlan?.skillId === sId;
-              return `
-                <div class="detail-chip btn-pick-skill" data-skill-id="${sId}"
-                     style="margin:0; cursor:pointer; ${isChosen ? "border-color:#38bdf8; background:rgba(30, 58, 138, 0.55);" : ""}">
-                  <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <span>${getElementBadgeHtml(sk.element)} <strong>${sk.name}</strong></span>
-                    ${isChosen ? `<span class="socket-pill" style="background:#0284c7; color:#fff;">選択中</span>` : ""}
-                  </div>
-                  <div class="sub-text" style="font-size:0.74rem; margin-top:4px;">${sk.description || ""}</div>
-                </div>
-              `;
-            })
-            .join("")}
+        <!-- 4. 技を放つ対象（ターゲット）選択 -->
+        <div class="left-section-box">
+          <div class="left-section-title">
+            <span>🎯 技を放つ対象を選択</span>
+            <span>${activeSkill?.name || ""}</span>
+          </div>
+          ${targetSelectorHtml}
         </div>
 
-        <!-- 手札カード一覧（どのキャラに割り当てられているか明示＆クリックで割当/解除） -->
-        <h4>🃏 【${selectedAlly.name}】が使用する手札カードを選択（クリックで割当／解除）</h4>
-        <div class="cards-grid" id="battle-hand-cards-grid"></div>
-      </div>
-    `
-        : ""
-    }
+        <!-- 5. バトルログ（コンパクト表示） -->
+        <div class="left-section-box" id="battle-log-panel">
+          <div class="left-section-title">
+            <span>📜 バトルログ</span>
+          </div>
+          <div id="battle-logs-list" style="max-height:145px; overflow-y:auto;">
+            ${(bs.logs || [])
+              .slice(-18)
+              .reverse()
+              .map(l => `<div class="log-item ${l.type || ""}">${l.text}</div>`)
+              .join("")}
+          </div>
+        </div>
+      </aside>
 
-    <!-- バトルログ -->
-    <div class="panel" id="battle-log-panel">
-      <div class="section-header">
-        <h3>📜 バトルログ</h3>
-      </div>
-      <div id="battle-logs-list" style="max-height:175px; overflow-y:auto;">
-        ${(bs.logs || [])
-          .slice(-25)
-          .reverse()
-          .map(l => `<div class="log-item ${l.type || ""}">${l.text}</div>`)
-          .join("")}
-      </div>
+      <!-- ==========================================
+           中央エリア：上（敵味方の名前・HP・行動決定ボタン）＋ 下（円弧状の手札カード）
+           ========================================== -->
+      <section class="battle-center-stage">
+        <!-- 中央上：敵と味方の名前・HP・行動決定ボタン -->
+        <div class="battle-center-top-arena">
+          <div class="center-top-meta-bar">
+            <div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px;">
+              <strong style="font-size:1rem;">${bs.stageName}</strong>
+              <span class="socket-pill">WAVE ${bs.waveNumber} / ${bs.totalWaves === Infinity ? "∞" : bs.totalWaves}</span>
+              <span class="socket-pill" style="${
+                isOneTurnMode
+                  ? "background:rgba(244,63,94,0.28); color:#fda4af; border-color:#f43f5e;"
+                  : "background:rgba(245,158,11,0.22); color:#fde047; border-color:#f59e0b;"
+              }">
+                ⏳ ターン：${bs.turn} / ${bs.maxTurns}
+              </span>
+            </div>
+            <button type="button" class="btn btn-small btn-secondary" id="btn-battle-suspend">
+              ⏸ 中断して拠点へ
+            </button>
+          </div>
+
+          <!-- 敵の名前・HP（物防・特防付き） -->
+          <div class="arena-row-label">👾 ENEMY（クリックでもターゲット指定可）</div>
+          <div class="battle-arena-grid" id="battle-enemies-grid">
+            ${bs.enemies
+              .map(enemy => {
+                const isDead = enemy.currentHp <= 0;
+                const isTargeted =
+                  !isDead &&
+                  (activeSkill?.target === "all_enemies" || activePlan?.targetEnemyUid === enemy.uid);
+                const hpPct = Math.max(0, Math.min(100, Math.round((enemy.currentHp / enemy.maxHp) * 100)));
+                return `
+                  <div class="unit-card enemy-unit ${isTargeted ? "is-targeted" : ""} ${isDead ? "is-dead" : ""}"
+                       data-unit-uid="${enemy.uid}"
+                       style="cursor:${isDead ? "default" : "pointer"};">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                      <div>
+                        ${getElementBadgeHtml(enemy.element)}
+                        <strong>${enemy.name}</strong>
+                      </div>
+                      ${
+                        isTargeted
+                          ? `<span class="socket-pill" style="background:rgba(244,63,94,0.32); color:#fecdd3; border-color:#fb7185;">🎯 TARGET</span>`
+                          : ""
+                      }
+                    </div>
+                    <div class="hp-bar-track">
+                      <div class="hp-bar-fill" style="width:${hpPct}%;"></div>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; font-size:0.78rem;">
+                      <span>HP: <strong>${Math.max(0, enemy.currentHp)}</strong> / ${enemy.maxHp}</span>
+                      <span style="color:#fbbf24;">${enemy.goldReward}G</span>
+                    </div>
+                    <div class="unit-stats-grid">
+                      <div class="unit-stat-cell"><span>物攻</span><strong>${enemy.stats.physAtk}</strong></div>
+                      <div class="unit-stat-cell"><span>特攻</span><strong>${enemy.stats.specAtk}</strong></div>
+                      <div class="unit-stat-cell def-highlight"><span>物防</span><strong>${enemy.stats.physDef}</strong></div>
+                      <div class="unit-stat-cell def-highlight"><span>特防</span><strong>${enemy.stats.specDef}</strong></div>
+                      <div class="unit-stat-cell"><span>速度</span><strong>${enemy.stats.speed}</strong></div>
+                    </div>
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>
+
+          <!-- 中央上の行動決定ボタンバー -->
+          <div class="center-action-decision-strip">
+            <div style="display:flex; flex-wrap:wrap; gap:5px; align-items:center;">
+              ${partyActionSummaryHtml}
+            </div>
+            <button type="button" class="btn-execute-big" id="btn-center-execute-turn">
+              ⚔️ 行動決定（ターン実行）
+            </button>
+          </div>
+
+          <!-- 味方の名前・HP -->
+          <div class="arena-row-label">🛡️ PARTY（クリックで操作キャラ切替）</div>
+          <div class="battle-arena-grid" id="battle-allies-grid">
+            ${bs.allies
+              .map(ally => {
+                const isDead = ally.currentHp <= 0;
+                const isSelected = selectedAlly?.allyId === ally.allyId;
+                const plan = runState.plannedActions[ally.allyId] || {};
+                const plannedSkill = getSkillMaster(plan.skillId);
+                const hpPct = Math.max(0, Math.min(100, Math.round((ally.currentHp / ally.maxHp) * 100)));
+                const effStats = computeAllyEffectiveStats(ally, plan.tempCardUids || []);
+
+                return `
+                  <div class="unit-card ally-unit ${isSelected ? "is-selected" : ""} ${isDead ? "is-dead" : ""}"
+                       data-ally-id="${ally.allyId}"
+                       style="cursor:pointer;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                      <div>
+                        ${getElementBadgeHtml(ally.element)}
+                        <strong>${ally.name}</strong>
+                        ${getRoleBadgeHtml(ally.role)}
+                      </div>
+                      ${
+                        effStats.flipTriggered
+                          ? `<span class="socket-pill" style="background:rgba(245,158,11,0.3); color:#fde047; border-color:#f59e0b;">⚡ 負乗算反転!</span>`
+                          : ""
+                      }
+                    </div>
+                    <div class="hp-bar-track">
+                      <div class="hp-bar-fill" style="width:${hpPct}%;"></div>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; font-size:0.78rem;">
+                      <span>HP: <strong>${Math.max(0, ally.currentHp)}</strong> / ${ally.maxHp}</span>
+                      <span style="color:#93c5fd;">技: <strong>${plannedSkill?.name || "-"}</strong></span>
+                    </div>
+                    <div class="unit-stats-grid">
+                      <div class="unit-stat-cell"><span>物攻</span><strong>${effStats.physAtk}</strong></div>
+                      <div class="unit-stat-cell"><span>特攻</span><strong>${effStats.specAtk}</strong></div>
+                      <div class="unit-stat-cell def-highlight"><span>物防</span><strong>${effStats.physDef}</strong></div>
+                      <div class="unit-stat-cell def-highlight"><span>特防</span><strong>${effStats.specDef}</strong></div>
+                      <div class="unit-stat-cell"><span>速度</span><strong>${effStats.speed}</strong></div>
+                    </div>
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>
+        </div>
+
+        <!-- 中央下：自分の持ちカードを円弧状に選択配置 -->
+        <div class="battle-center-bottom-hand">
+          <div class="section-header" style="margin-bottom:4px;">
+            <div>
+              <h3>🃏 持ちカード（手札）— 円弧からクリックで【${selectedAlly ? selectedAlly.name.split("・")[0] : ""}】にセット</h3>
+              <p class="sub-text" style="margin:0;">
+                カードにカーソルを合わせると拡大表示されます（使用上限：1人あたり ${bs.consumeCardLimitPerAlly}枚/T）
+              </p>
+            </div>
+            <span class="socket-pill">手札枚数：${handCards.length}枚</span>
+          </div>
+
+          <div class="arc-hand-stage" id="battle-arc-hand-stage"></div>
+        </div>
+      </section>
     </div>
   `;
 
-  // 手札カードの描画（キャラ別割当バッジ付き）
-  const handGrid = dynamicRoot.querySelector("#battle-hand-cards-grid");
-  if (handGrid && selectedAlly && activePlan) {
+  // ==========================================
+  // 中央下：円弧状（ファン状）手札カードの配置とイベント
+  // ==========================================
+  const arcStage = dynamicRoot.querySelector("#battle-arc-hand-stage");
+  if (arcStage) {
     if (handCards.length === 0) {
-      handGrid.innerHTML = `<p class="sub-text">消費可能な未装備手札カードがありません。</p>`;
+      arcStage.style.height = "90px";
+      arcStage.innerHTML = `<p class="sub-text" style="text-align:center; padding-top:26px;">使用可能な持ちカード（未装備手札）がありません。</p>`;
     } else {
-      for (const cInst of handCards) {
-        const cardEl = createCardElement(cInst);
-        cardEl.style.cursor = "pointer";
+      const total = handCards.length;
+      const centerIdx = (total - 1) / 2;
+      // 枚数に応じて角度と横幅を自動調整し、綺麗な円弧を描く
+      const angleStep = total <= 1 ? 0 : Math.min(6.2, 46 / (total - 1));
+      const xStep = total <= 1 ? 0 : Math.min(112, 660 / (total - 1));
 
+      handCards.forEach((cInst, idx) => {
+        const offset = idx - centerIdx;
+        const norm = total <= 1 ? 0 : offset / centerIdx;
+        const rotDeg = (offset * angleStep).toFixed(2);
+        const xPx = Math.round(offset * xStep);
+        // 中央が高く、左右へ行くほど下がる円弧カーブ
+        const yPx = Math.round(norm * norm * 36);
+
+        const slot = document.createElement("div");
+        slot.className = "arc-card-slot";
+        slot.style.setProperty("--arc-x", `${xPx}px`);
+        slot.style.setProperty("--arc-y", `${yPx}px`);
+        slot.style.setProperty("--arc-rot", `${rotDeg}deg`);
+        slot.style.setProperty("--arc-z", String(10 + idx));
+
+        const cardEl = createCardElement(cInst);
         const ownerAlly = cardOwnerMap.get(cInst.uid) || null;
-        const isMine = ownerAlly?.allyId === selectedAlly.allyId;
+        const isMine = selectedAlly && ownerAlly?.allyId === selectedAlly.allyId;
 
         if (isMine) {
+          slot.classList.add("is-mine");
           cardEl.classList.add("consume-checked");
           const tag = document.createElement("div");
           tag.className = "consume-tag";
           tag.textContent = `✓ ${selectedAlly.name.split("・")[0]} が使用`;
           cardEl.appendChild(tag);
         } else if (ownerAlly) {
+          slot.classList.add("is-other");
           cardEl.classList.add("card-assigned-other");
           const tag = document.createElement("div");
           tag.className = "other-ally-tag";
-          tag.textContent = `📌 ${ownerAlly.name.split("・")[0]} が予約中（クリックで変更）`;
+          tag.textContent = `📌 ${ownerAlly.name.split("・")[0]} 予約中`;
           cardEl.appendChild(tag);
         }
 
-        cardEl.addEventListener("click", () => {
+        slot.appendChild(cardEl);
+
+        slot.addEventListener("click", () => {
+          if (!selectedAlly || selectedAlly.currentHp <= 0 || !activePlan) return;
           const myList = activePlan.tempCardUids || [];
           const myIdx = myList.indexOf(cInst.uid);
 
           if (myIdx !== -1) {
-            // 自分の選択を解除
             myList.splice(myIdx, 1);
           } else {
             if (myList.length >= bs.consumeCardLimitPerAlly) {
               alert(`1ターンに消費できるカードは1人あたり ${bs.consumeCardLimitPerAlly} 枚までです。`);
               return;
             }
-            // 他キャラが予約中だった場合はそちらから外して現在のキャラへ割り当て
             if (ownerAlly && runState.plannedActions[ownerAlly.allyId]) {
               const otherList = runState.plannedActions[ownerAlly.allyId].tempCardUids || [];
               runState.plannedActions[ownerAlly.allyId].tempCardUids = otherList.filter(
@@ -386,13 +477,17 @@ export function renderBattleScreen(callbacks = {}) {
           renderBattleScreen();
         });
 
-        handGrid.appendChild(cardEl);
-      }
+        arcStage.appendChild(slot);
+      });
     }
   }
 
+  // ==========================================
   // イベントバインド
-  dynamicRoot.querySelector("#btn-sticky-execute-turn")?.addEventListener("click", () => {
+  // ==========================================
+
+  // 行動決定ボタン
+  dynamicRoot.querySelector("#btn-center-execute-turn")?.addEventListener("click", () => {
     const sysExec = document.getElementById("btn-execute-turn");
     if (sysExec) {
       sysExec.click();
@@ -401,6 +496,7 @@ export function renderBattleScreen(callbacks = {}) {
     }
   });
 
+  // 中断ボタン
   dynamicRoot.querySelector("#btn-battle-suspend")?.addEventListener("click", () => {
     saveSuspendedBattleRun();
     if (typeof latestBattleCallbacks.onBattleSuspended === "function") {
@@ -410,6 +506,42 @@ export function renderBattleScreen(callbacks = {}) {
     }
   });
 
+  // 左パネル：キャラクター選択
+  dynamicRoot.querySelectorAll(".btn-left-select-ally").forEach(btn => {
+    btn.addEventListener("click", () => {
+      runState.selectedBattleAllyId = btn.dataset.allyId;
+      renderBattleScreen();
+    });
+  });
+
+  // 左パネル：使用する技選択
+  dynamicRoot.querySelectorAll(".btn-left-pick-skill").forEach(btn => {
+    btn.addEventListener("click", () => {
+      if (!activePlan) return;
+      activePlan.skillId = btn.dataset.skillId;
+      renderBattleScreen();
+    });
+  });
+
+  // 左パネル：敵ターゲット選択
+  dynamicRoot.querySelectorAll(".btn-left-target-enemy").forEach(btn => {
+    btn.addEventListener("click", () => {
+      if (!activePlan) return;
+      activePlan.targetEnemyUid = btn.dataset.enemyUid;
+      renderBattleScreen();
+    });
+  });
+
+  // 左パネル：味方ターゲット選択（単体回復など）
+  dynamicRoot.querySelectorAll(".btn-left-target-ally").forEach(btn => {
+    btn.addEventListener("click", () => {
+      if (!activePlan) return;
+      activePlan.targetAllyId = btn.dataset.targetAllyId;
+      renderBattleScreen();
+    });
+  });
+
+  // 中央上：敵カードクリックでターゲット指定
   dynamicRoot.querySelectorAll(".enemy-unit").forEach(el => {
     el.addEventListener("click", () => {
       const uid = el.dataset.unitUid;
@@ -420,36 +552,110 @@ export function renderBattleScreen(callbacks = {}) {
     });
   });
 
+  // 中央上：味方カードクリックで操作キャラ切替
   dynamicRoot.querySelectorAll(".ally-unit").forEach(el => {
     el.addEventListener("click", () => {
-      runState.selectedBattleAllyId = el.dataset.allyId;
-      renderBattleScreen();
-    });
-  });
-
-  dynamicRoot.querySelectorAll(".ally-char-tab").forEach(el => {
-    el.addEventListener("click", () => {
-      const targetId = el.dataset.tabAllyId;
-      const targetAlly = bs.allies.find(a => a.allyId === targetId);
+      const targetAlly = bs.allies.find(a => a.allyId === el.dataset.allyId);
       if (!targetAlly || targetAlly.currentHp <= 0) return;
-      runState.selectedBattleAllyId = targetId;
-      renderBattleScreen();
-    });
-  });
-
-  dynamicRoot.querySelectorAll(".btn-pick-skill").forEach(el => {
-    el.addEventListener("click", () => {
-      if (!activePlan) return;
-      activePlan.skillId = el.dataset.skillId;
+      runState.selectedBattleAllyId = targetAlly.allyId;
       renderBattleScreen();
     });
   });
 }
 
+/**
+ * 左パネル用：技種別に応じた対象（ターゲット）選択UI生成
+ */
+function buildLeftTargetSelectorHtml(bs, selectedAlly, activePlan, activeSkill) {
+  if (!selectedAlly || !activePlan || !activeSkill) {
+    return `<p class="sub-text">対象情報なし</p>`;
+  }
+
+  if (activeSkill.target === "all_enemies") {
+    return `
+      <div class="detail-chip" style="margin:0; border-color:#fb7185; text-align:center;">
+        <strong style="color:#fda4af;">🔥 敵全体が攻撃対象です</strong>
+      </div>
+    `;
+  }
+
+  if (activeSkill.target === "all_allies") {
+    return `
+      <div class="detail-chip" style="margin:0; border-color:#34d399; text-align:center;">
+        <strong style="color:#6ee7b7;">💚 味方全体が対象です</strong>
+      </div>
+    `;
+  }
+
+  if (activeSkill.target === "self") {
+    return `
+      <div class="detail-chip" style="margin:0; border-color:#38bdf8; text-align:center;">
+        <strong style="color:#7dd3fc;">✨ 自分自身（${selectedAlly.name.split("・")[0]}）が対象です</strong>
+      </div>
+    `;
+  }
+
+  if (activeSkill.target === "ally") {
+    const aliveAllies = bs.allies.filter(a => a.currentHp > 0);
+    const chosenId =
+      activePlan.targetAllyId && aliveAllies.some(a => a.allyId === activePlan.targetAllyId)
+        ? activePlan.targetAllyId
+        : aliveAllies.sort((a, b) => a.currentHp / a.maxHp - b.currentHp / b.maxHp)[0]?.allyId;
+
+    return bs.allies
+      .map(ally => {
+        const isDead = ally.currentHp <= 0;
+        const isChosen = !isDead && ally.allyId === chosenId;
+        return `
+          <button type="button"
+                  class="left-choice-btn btn-left-target-ally ${isChosen ? "is-active" : ""} ${isDead ? "is-dead" : ""}"
+                  data-target-ally-id="${ally.allyId}"
+                  ${isDead ? "disabled" : ""}>
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <span>${getElementBadgeHtml(ally.element)} <strong>${ally.name}</strong></span>
+              ${isChosen ? `<span class="socket-pill" style="background:#059669; color:#fff;">💚 対象中</span>` : ""}
+            </div>
+            <div style="font-size:0.72rem; color:#cbd5e1; margin-top:2px;">
+              HP: ${Math.max(0, ally.currentHp)} / ${ally.maxHp}
+            </div>
+          </button>
+        `;
+      })
+      .join("");
+  }
+
+  // デフォルト：敵単体ターゲット選択
+  const aliveEnemies = bs.enemies.filter(e => e.currentHp > 0);
+  const currentTargetUid =
+    activePlan.targetEnemyUid && aliveEnemies.some(e => e.uid === activePlan.targetEnemyUid)
+      ? activePlan.targetEnemyUid
+      : aliveEnemies[0]?.uid;
+
+  return bs.enemies
+    .map(enemy => {
+      const isDead = enemy.currentHp <= 0;
+      const isTarget = !isDead && enemy.uid === currentTargetUid;
+      return `
+        <button type="button"
+                class="left-choice-btn btn-left-target-enemy ${isTarget ? "is-target-active" : ""} ${isDead ? "is-dead" : ""}"
+                data-enemy-uid="${enemy.uid}"
+                ${isDead ? "disabled" : ""}>
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span>${getElementBadgeHtml(enemy.element)} <strong>${enemy.name}</strong></span>
+            ${isTarget ? `<span class="socket-pill" style="background:#e11d48; color:#fff;">🎯 狙う</span>` : ""}
+          </div>
+          <div style="font-size:0.72rem; color:#cbd5e1; margin-top:2px;">
+            HP: ${Math.max(0, enemy.currentHp)}/${enemy.maxHp} ｜ 物防:${enemy.stats.physDef} / 特防:${enemy.stats.specDef}
+          </div>
+        </button>
+      `;
+    })
+    .join("");
+}
+
 export function renderBattleSidebar() {
-  const { runState } = appState;
   const logPanel = document.getElementById("battle-log-panel");
-  if (logPanel && runState) {
+  if (logPanel) {
     logPanel.style.display = "block";
   }
 }
@@ -622,14 +828,17 @@ export function handleExecuteTurn({ onWaveVictory, onBattleFailed } = {}) {
       const eff = allyEffMap[ally.allyId];
 
       if (skill.category === "heal") {
-        const targets =
-          skill.target === "all_allies"
-            ? bs.allies.filter(a => a.currentHp > 0)
-            : [
-                bs.allies
-                  .filter(a => a.currentHp > 0)
-                  .sort((a, b) => a.currentHp / a.maxHp - b.currentHp / b.maxHp)[0]
-              ].filter(Boolean);
+        const aliveAllies = bs.allies.filter(a => a.currentHp > 0);
+        let targets = [];
+        if (skill.target === "all_allies") {
+          targets = aliveAllies;
+        } else {
+          const picked = aliveAllies.find(a => a.allyId === plan.targetAllyId);
+          const lowest = [...aliveAllies].sort(
+            (a, b) => a.currentHp / a.maxHp - b.currentHp / b.maxHp
+          )[0];
+          targets = [picked || lowest].filter(Boolean);
+        }
 
         for (const t of targets) {
           const healAmt = Math.max(12, Math.round(eff.specAtk * (skill.power || 1.1)));
