@@ -1,187 +1,176 @@
 // ==========================================
-// weapon.js : 4部位装備（武器・ヘルメット・ネックレス・指輪）＆7段階レアリティ
+// weapon.js : 4部位装備（武器・兜・首飾り・指輪）解決・ドロップ生成・ステータス計算分離
 // ==========================================
 
-import { RARITY_ORDER, RARITY_STAT_SCALE, rollCardRarity } from "./card.js";
+import { EQUIP_SLOT_KEYS } from "./state.js";
 
-export const EQUIPMENT_MASTERS = [
-  // --- 武器 (weapon) ---
-  {
-    id: "eq_wp_iron_sword",
-    slot: "weapon",
-    name: "紅蓮の戦刃",
-    element: "fire",
-    stats: { physAtk: 28, speed: 4 }
-  },
-  {
-    id: "eq_wp_aqua_staff",
-    slot: "weapon",
-    name: "蒼氷の魔導杖",
-    element: "water",
-    stats: { specAtk: 30, specDef: 6 }
-  },
-  {
-    id: "eq_wp_gale_dagger",
-    slot: "weapon",
-    name: "疾風の双短剣",
-    element: "wind",
-    stats: { physAtk: 20, speed: 16 }
-  },
-  {
-    id: "eq_wp_holy_mace",
-    slot: "weapon",
-    name: "聖光の戦鎚",
-    element: "light",
-    stats: { specAtk: 22, physDef: 10 }
-  },
-  {
-    id: "eq_wp_abyss_scythe",
-    slot: "weapon",
-    name: "深淵の大鎌",
-    element: "dark",
-    stats: { physAtk: 24, specAtk: 24 }
-  },
+const RARITIES = ["N", "R", "SR", "SSR", "UR"];
+const ELEMENTS = ["fire", "water", "wind", "light", "dark", "none"];
 
-  // --- ヘルメット (helmet) ---
+export const EQUIPMENT_MASTER_LIST = [
   {
-    id: "eq_hm_knight_helm",
-    slot: "helmet",
-    name: "重装騎士の兜",
+    equipId: "eq_iron_sword",
+    slot: "weapon",
+    name: "鋼鉄の戦剣",
+    rarity: "N",
     element: "none",
-    stats: { maxHp: 90, physDef: 18, specDef: 10 }
+    physAtk: 18,
+    specAtk: 6,
+    physDef: 0,
+    specDef: 0,
+    speed: 2
   },
   {
-    id: "eq_hm_flame_crown",
-    slot: "helmet",
-    name: "業火のサークレット",
+    equipId: "eq_flame_blade",
+    slot: "weapon",
+    name: "紅蓮の魔剣",
+    rarity: "R",
     element: "fire",
-    stats: { maxHp: 65, physAtk: 14, physDef: 12 }
+    physAtk: 28,
+    specAtk: 14,
+    physDef: 0,
+    specDef: 0,
+    speed: 4
   },
   {
-    id: "eq_hm_mist_hood",
-    slot: "helmet",
-    name: "水霧のフード",
-    element: "water",
-    stats: { maxHp: 75, specDef: 20, speed: 5 }
-  },
-
-  // --- ネックレス (necklace) ---
-  {
-    id: "eq_nk_sun_amulet",
-    slot: "necklace",
-    name: "太陽神のアミュレット",
+    equipId: "eq_astral_staff",
+    slot: "weapon",
+    name: "星詠みの聖杖",
+    rarity: "SR",
     element: "light",
-    stats: { specAtk: 18, specDef: 15, maxHp: 50 }
+    physAtk: 12,
+    specAtk: 42,
+    physDef: 4,
+    specDef: 10,
+    speed: 6
   },
   {
-    id: "eq_nk_shadow_pendant",
+    equipId: "eq_leather_helm",
+    slot: "helmet",
+    name: "旅人の護り兜",
+    rarity: "N",
+    element: "none",
+    physAtk: 0,
+    specAtk: 0,
+    physDef: 14,
+    specDef: 12,
+    speed: 1
+  },
+  {
+    equipId: "eq_knight_helm",
+    slot: "helmet",
+    name: "聖騎士のサークレット",
+    rarity: "SR",
+    element: "light",
+    physAtk: 4,
+    specAtk: 4,
+    physDef: 28,
+    specDef: 24,
+    speed: 3
+  },
+  {
+    equipId: "eq_aqua_amulet",
     slot: "necklace",
-    name: "夜闇のペンダント",
-    element: "dark",
-    stats: { physAtk: 16, specAtk: 16, speed: 6 }
-  },
-  {
-    id: "eq_nk_breeze_choker",
-    slot: "necklace",
-    name: "翠風のチョーカー",
-    element: "wind",
-    stats: { speed: 14, specDef: 12 }
-  },
-
-  // --- 指輪 (ring) ---
-  {
-    id: "eq_rg_ruby_ring",
-    slot: "ring",
-    name: "紅玉の闘気指輪",
-    element: "fire",
-    stats: { physAtk: 18, speed: 6 }
-  },
-  {
-    id: "eq_rg_sapphire_ring",
-    slot: "ring",
-    name: "蒼玉の叡智指輪",
+    name: "蒼海の首飾り",
+    rarity: "R",
     element: "water",
-    stats: { specAtk: 20, specDef: 8 }
+    physAtk: 4,
+    specAtk: 16,
+    physDef: 6,
+    specDef: 20,
+    speed: 4
   },
   {
-    id: "eq_rg_wind_band",
+    equipId: "eq_wind_ring",
     slot: "ring",
-    name: "神速の風精リング",
+    name: "疾風の指輪",
+    rarity: "R",
     element: "wind",
-    stats: { speed: 18, physAtk: 8 }
-  },
-  {
-    id: "eq_rg_eclipse_ring",
-    slot: "ring",
-    name: "日蝕の双極リング",
-    element: "dark",
-    stats: { physAtk: 14, specAtk: 14, maxHp: 45 }
+    physAtk: 12,
+    specAtk: 12,
+    physDef: 4,
+    specDef: 4,
+    speed: 11
   }
 ];
 
-const EQUIPMENT_MASTER_MAP = new Map(EQUIPMENT_MASTERS.map(e => [e.id, e]));
-
-export function getEquipmentMaster(masterId) {
-  return EQUIPMENT_MASTER_MAP.get(masterId) || null;
-}
+const EQUIP_MASTER_MAP = new Map(EQUIPMENT_MASTER_LIST.map(e => [e.equipId, e]));
 
 /**
- * 装備インスタンスからレアリティ補正済みの最終ステータスを解決
+ * 装備インスタンスを純粋関数として解決（元のオブジェクトは絶対に書き換えない）
+ * ※ ソケットカードの効果はここでは合算せず、バトル計算側で重複なく1回だけ適用する
  */
 export function resolveEquipment(eqInst) {
   if (!eqInst) return null;
-  const master = EQUIPMENT_MASTER_MAP.get(eqInst.masterId);
-  if (!master) return null;
-
-  const rarity = RARITY_ORDER.includes(eqInst.rarity) ? eqInst.rarity : "N";
-  const scale = RARITY_STAT_SCALE[rarity] || 1.0;
-
-  const scaledStats = {};
-  for (const [k, v] of Object.entries(master.stats)) {
-    scaledStats[k] = Math.round(v * scale);
-  }
+  const master = EQUIP_MASTER_MAP.get(eqInst.equipId || eqInst.id) || {};
 
   return {
-    ...master,
     uid: eqInst.uid,
-    rarity,
-    socketedCardUids: eqInst.socketedCardUids || [],
-    stats: scaledStats
-  };
-}
-
-export function createEquipmentInstance(masterId, rarity = "N") {
-  return {
-    uid: `eq_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-    masterId,
-    rarity,
-    socketedCardUids: []
+    equipId: eqInst.equipId || master.equipId || "eq_custom",
+    slot: eqInst.slot || master.slot || "weapon",
+    name: eqInst.name || master.name || "精霊の武具",
+    rarity: eqInst.rarity || master.rarity || "N",
+    element: eqInst.element || master.element || "none",
+    physAtk: Number(eqInst.physAtk ?? master.physAtk ?? 0),
+    specAtk: Number(eqInst.specAtk ?? master.specAtk ?? 0),
+    physDef: Number(eqInst.physDef ?? master.physDef ?? 0),
+    specDef: Number(eqInst.specDef ?? master.specDef ?? 0),
+    speed: Number(eqInst.speed ?? master.speed ?? 0),
+    socketedCardUids: Array.isArray(eqInst.socketedCardUids) ? [...eqInst.socketedCardUids] : []
   };
 }
 
 /**
- * ショップ用のランダム装備を1つ生成（運気レベル反映）
+ * 装備基礎ステータスの整形表示
  */
-export function generateShopEquipment(luckLevel = 0) {
-  const master =
-    EQUIPMENT_MASTERS[Math.floor(Math.random() * EQUIPMENT_MASTERS.length)];
-  const rarity = rollCardRarity(luckLevel);
-  const inst = createEquipmentInstance(master.id, rarity);
-  const resolved = resolveEquipment(inst);
-  const scale = RARITY_STAT_SCALE[rarity] || 1.0;
-  const price = Math.round(120 * scale);
-  return { inst, resolved, price };
+export function formatWeaponStats(resEq) {
+  if (!resEq) return "";
+  const parts = [];
+  if (resEq.physAtk) parts.push(`物攻+${resEq.physAtk}`);
+  if (resEq.specAtk) parts.push(`特攻+${resEq.specAtk}`);
+  if (resEq.physDef) parts.push(`物防+${resEq.physDef}`);
+  if (resEq.specDef) parts.push(`特防+${resEq.specDef}`);
+  if (resEq.speed) parts.push(`速度+${resEq.speed}`);
+  return parts.length > 0 ? parts.join(" / ") : "基本性能";
 }
 
-export function formatWeaponStats(eqOrMaster) {
-  if (!eqOrMaster || !eqOrMaster.stats) return "";
-  const s = eqOrMaster.stats;
-  const parts = [];
-  if (s.maxHp) parts.push(`HP+${s.maxHp}`);
-  if (s.physAtk) parts.push(`物攻+${s.physAtk}`);
-  if (s.specAtk) parts.push(`特攻+${s.specAtk}`);
-  if (s.physDef) parts.push(`物防+${s.physDef}`);
-  if (s.specDef) parts.push(`特防+${s.specDef}`);
-  if (s.speed) parts.push(`速度+${s.speed}`);
-  return parts.join(" / ");
+/**
+ * ステージクリア・WAVE報酬用の装備・防具ドロップ生成
+ */
+export function generateDropEquipment({ waveNumber = 1, isStageClear = false, luckLevel = 0 } = {}) {
+  const slot = EQUIP_SLOT_KEYS[Math.floor(Math.random() * EQUIP_SLOT_KEYS.length)];
+  const element = ELEMENTS[Math.floor(Math.random() * ELEMENTS.length)];
+
+  const bonusRoll = Math.random() * 100 + luckLevel * 4 + waveNumber * 3 + (isStageClear ? 22 : 0);
+  let rarity = "N";
+  if (bonusRoll > 96) rarity = "UR";
+  else if (bonusRoll > 82) rarity = "SSR";
+  else if (bonusRoll > 58) rarity = "SR";
+  else if (bonusRoll > 28) rarity = "R";
+
+  const rarIdx = RARITIES.indexOf(rarity);
+  const scale = 1 + rarIdx * 0.36 + Math.min(0.6, waveNumber * 0.05);
+
+  const slotTitleMap = {
+    weapon: ["戦乙女の魔剣", "烈火の大剣", "星屑の魔導杖", "龍牙の双刃"],
+    helmet: ["守護騎士の兜", "星詠みのサークレット", "竜鱗のヘルム", "聖光の冠"],
+    necklace: ["深海の護符", "太陽神の首飾り", "精霊のロケット", "賢者のペンダント"],
+    ring: ["疾風の指輪", "覇王のリング", "魔導の印章指輪", "不屈の誓約輪"]
+  };
+  const titles = slotTitleMap[slot] || ["冒険者の武具"];
+  const title = titles[Math.floor(Math.random() * titles.length)];
+
+  return {
+    uid: `eq_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    slot,
+    name: `${title}`,
+    rarity,
+    element,
+    physAtk: slot === "weapon" ? Math.round(20 * scale) : slot === "ring" ? Math.round(8 * scale) : Math.round(3 * scale),
+    specAtk: slot === "weapon" ? Math.round(20 * scale) : slot === "necklace" ? Math.round(10 * scale) : Math.round(3 * scale),
+    physDef: slot === "helmet" ? Math.round(18 * scale) : Math.round(6 * scale),
+    specDef: slot === "helmet" || slot === "necklace" ? Math.round(18 * scale) : Math.round(6 * scale),
+    speed: slot === "ring" ? Math.round(11 * scale) : Math.round(3 * scale),
+    socketedCardUids: []
+  };
 }
