@@ -1,11 +1,11 @@
 // ==========================================
 // ui_home.js : 拠点出撃準備画面
-// 左端：ステージ一覧 ／ 中央上：パーティー編成 ／ 中央下：ショップ ／ 右側：キャラ解放・カード倉庫・カード合成
+// 左端：ステージ一覧 ／ 中央上：パーティー編成 ／ 中央下：ショップ(全アップグレード修正) ／ 右側：キャラ解放・合成・10枚ページング倉庫
 // ==========================================
 
 import {
   appState,
-  EQUIP_SLOT_KEYS,
+  ensureSaveDataDefaults,
   persistSaveData,
   getAllEquippedCardUids,
   getCurrentTurnConsumeLimit,
@@ -21,8 +21,15 @@ import {
 
 import {
   resolveCard,
-  createCardElement
+  createCardElement,
+  groupCardsIntoStacks,
+  paginateItems,
+  generateRandomCardInstance
 } from "./card.js";
+
+import {
+  generateDropEquipment
+} from "./weapon.js";
 
 import {
   getAllCharacterMasters,
@@ -37,23 +44,22 @@ import {
 
 let latestHomeCallbacks = {};
 
-// 拠点画面内のUIローカル状態（倉庫フィルター・合成選択UID）
 const homeLocalState = {
   warehouseRarityFilter: "ALL",
   warehouseEquipFilter: "ALL",
+  warehousePage: 1,
   fusionBaseUid: null,
   fusionMaterialUid: null
 };
 
 const RARITY_ORDER = ["N", "R", "SR", "SSR", "UR"];
 
-/**
- * 拠点画面の描画エントリーポイント
- */
 export function renderHomeScreen(callbacks = {}) {
   latestHomeCallbacks = { ...latestHomeCallbacks, ...callbacks };
+  if (!appState.saveData) return;
+
+  appState.saveData = ensureSaveDataDefaults(appState.saveData);
   const { saveData } = appState;
-  if (!saveData) return;
 
   syncGlobalHeaderStats();
 
@@ -86,12 +92,38 @@ export function renderHomeScreen(callbacks = {}) {
   const consumeLimit = getCurrentTurnConsumeLimit();
   const packCount = getCurrentPackDrawCount();
   const socketMax = getMaxSocketsPerEquipment();
-  const luckLv = saveData.upgrades?.luckLevel || 0;
+  const luckLv = Number(saveData.upgrades.luckLevel || 0);
+
+  const upgradeDefs = [
+    {
+      key: "consumeLimitLevel",
+      title: "⚡ 1T手札消費上限 UP",
+      desc: `現在：1人あたり <strong>${consumeLimit}枚</strong>`,
+      cost: 150 * (Number(saveData.upgrades.consumeLimitLevel || 0) + 1)
+    },
+    {
+      key: "packCountLevel",
+      title: "📦 パック開封枚数 UP",
+      desc: `現在：1回 <strong>${packCount}枚</strong> 開封`,
+      cost: 180 * (Number(saveData.upgrades.packCountLevel || 0) + 1)
+    },
+    {
+      key: "socketLevel",
+      title: "💎 装備カード枠上限 UP",
+      desc: `現在：1装備 <strong>${socketMax}枠</strong>`,
+      cost: 220 * (Number(saveData.upgrades.socketLevel || 0) + 1)
+    },
+    {
+      key: "luckLevel",
+      title: "🍀 レア排出幸運度 UP",
+      desc: `現在：Lv.<strong>${luckLv}</strong>`,
+      cost: 160 * (luckLv + 1)
+    }
+  ];
 
   const equippedSet = new Set(getAllEquippedCardUids());
   const ownedCards = saveData.ownedCards || [];
 
-  // 合成選択UIDの整合性チェック（売却・消費・装備された場合はクリア）
   if (
     homeLocalState.fusionBaseUid &&
     (!ownedCards.some(c => c.uid === homeLocalState.fusionBaseUid) ||
@@ -115,15 +147,11 @@ export function renderHomeScreen(callbacks = {}) {
     baseCardInst && matCardInst ? buildFusedCardInstance(baseCardInst, matCardInst) : null;
 
   const baseResolved = resolveCard(baseCardInst);
-  const fusionCost = baseResolved
-    ? (RARITY_ORDER.indexOf(baseResolved.rarity) + 1) * 90
-    : 100;
+  const fusionCost = baseResolved ? (RARITY_ORDER.indexOf(baseResolved.rarity) + 1) * 90 : 100;
 
   root.innerHTML = `
     <div class="home-workspace">
-      <!-- ==========================================
-           1. 左端：ステージ一覧
-           ========================================== -->
+      <!-- 1. 左端：ステージ一覧 -->
       <aside class="home-left-col">
         ${
           hasSuspended
@@ -134,8 +162,8 @@ export function renderHomeScreen(callbacks = {}) {
               ${saveData.suspendedRun.runState.battleState?.stageName || "探索"}（WAVE ${saveData.suspendedRun.runState.battleState?.waveNumber || 1}）
             </div>
             <div style="display:flex; gap:6px;">
-              <button class="btn btn-accent btn-small" id="btn-home-resume" style="flex:1;">再開</button>
-              <button class="btn btn-danger btn-small" id="btn-home-discard-suspend">破棄</button>
+              <button type="button" class="btn btn-accent btn-small" id="btn-home-resume" style="flex:1;">再開</button>
+              <button type="button" class="btn btn-danger btn-small" id="btn-home-discard-suspend">破棄</button>
             </div>
           </div>
         `
@@ -150,9 +178,9 @@ export function renderHomeScreen(callbacks = {}) {
             </div>
           </div>
 
-          <button class="btn btn-accent" id="btn-home-endless" style="width:100%; margin-bottom:10px;">
+          <button type="button" class="btn btn-accent" id="btn-home-endless" style="width:100%; margin-bottom:10px;">
             ♾️ エンドレス深淵出撃<br>
-            <span style="font-size:0.72rem; font-weight:600;">（ノーマル3T / ハード1T 選択）</span>
+            <span style="font-size:0.72rem; font-weight:600;">（ノーマル3T / ハード1T ｜ カード持ち帰り不可）</span>
           </button>
 
           <div class="home-stage-list">
@@ -183,9 +211,10 @@ export function renderHomeScreen(callbacks = {}) {
                       }">
                         ⏳ ${st.maxTurns}ターン
                       </span>
+                      <span class="socket-pill" style="background:rgba(245,158,11,0.2); color:#fde047;">🛡️ 装備ドロップ</span>
                     </div>
                     <p class="sub-text" style="font-size:0.74rem; margin-bottom:7px;">${st.description}</p>
-                    <button class="btn ${isOneTurn ? "btn-danger" : "btn-primary"} btn-small btn-launch-stage"
+                    <button type="button" class="btn ${isOneTurn ? "btn-danger" : "btn-primary"} btn-small btn-launch-stage"
                             data-stage-id="${st.id}"
                             style="width:100%;">
                       ⚔️ このステージに出撃
@@ -198,21 +227,17 @@ export function renderHomeScreen(callbacks = {}) {
         </div>
       </aside>
 
-      <!-- ==========================================
-           2. 中央エリア：上（パーティー編成）＋ 下（ショップ）
-           ========================================== -->
+      <!-- 2. 中央エリア：上（パーティー編成）＋ 下（ショップ） -->
       <section class="home-center-col">
-        <!-- 中央上：パーティー編成＆装備・技カスタマイズ -->
         <div class="panel home-center-top">
           <div class="section-header">
             <div>
               <h3>👥 パーティー編成（最大3名）・技＆装備セット</h3>
-              <p class="sub-text" style="margin:0;">解放済みメンバーから出撃パーティー（最大3名）を編成し、技・4部位装備・カード枠を設定します。</p>
+              <p class="sub-text" style="margin:0;">解放済みメンバーから出撃パーティーを編成し、技・4部位装備・カード枠を設定します。</p>
             </div>
             <span class="socket-pill">出撃編成中：${partyAllies.length} / 3 名</span>
           </div>
 
-          <!-- 解放済みキャラのパーティー入れ替え＆技変更グリッド -->
           <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(225px, 1fr)); gap:8px; margin-bottom:10px;">
             ${unlockedAllies
               .map(char => {
@@ -245,10 +270,10 @@ export function renderHomeScreen(callbacks = {}) {
                       <strong>技:</strong> ${skillNames}
                     </div>
                     <div style="display:flex; gap:6px; margin-top:7px; flex-wrap:wrap;">
-                      <button class="btn btn-small ${inParty ? "btn-danger" : "btn-primary"} btn-toggle-party" data-ally="${allyId}">
+                      <button type="button" class="btn btn-small ${inParty ? "btn-danger" : "btn-primary"} btn-toggle-party" data-ally="${allyId}">
                         ${inParty ? "編成から外す" : "パーティーに入れる"}
                       </button>
-                      <button class="btn btn-small btn-secondary btn-edit-skills" data-ally="${allyId}">
+                      <button type="button" class="btn btn-small btn-secondary btn-edit-skills" data-ally="${allyId}">
                         技変更 (4枠)
                       </button>
                     </div>
@@ -258,7 +283,6 @@ export function renderHomeScreen(callbacks = {}) {
               .join("")}
           </div>
 
-          <!-- 出撃メンバーの4部位装備＆カード枠選択 -->
           <div style="border-top:1px solid rgba(148, 163, 184, 0.18); padding-top:8px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
               <strong style="font-size:0.86rem; color:#a5b4fc;">🛡️ 出撃メンバーの4部位装備＆カード枠設定</strong>
@@ -268,12 +292,12 @@ export function renderHomeScreen(callbacks = {}) {
           </div>
         </div>
 
-        <!-- 中央下：ショップ（カードパック購入・装備ボックス・拠点研究強化） -->
+        <!-- 中央下：ショップ＆アップグレード -->
         <div class="panel home-center-bottom">
           <div class="section-header">
             <div>
               <h3>🏪 拠点ショップ＆研究工房</h3>
-              <p class="sub-text" style="margin:0;">ゴールドを消費してカードパックや装備を購入、または探索能力を強化します。</p>
+              <p class="sub-text" style="margin:0;">ゴールドでカードパックや装備を購入、または探索能力を恒久強化します。</p>
             </div>
             <span class="socket-pill" style="background:rgba(245,158,11,0.22); color:#fde047; border-color:#f59e0b;">
               💰 所持ゴールド：<strong>${saveData.gold || 0} G</strong>
@@ -281,86 +305,62 @@ export function renderHomeScreen(callbacks = {}) {
           </div>
 
           <div class="home-shop-grid">
-            <!-- 商品1：スタンダードカードパック -->
             <div class="detail-chip" style="margin:0; border-color:rgba(56,189,248,0.45);">
               <div style="display:flex; justify-content:space-between; align-items:center;">
                 <strong>🃏 スタンダードパック (${packCount}枚)</strong>
                 <span class="card-rarity">PACK</span>
               </div>
               <p class="sub-text" style="font-size:0.75rem;">ランダムな効果カードを${packCount}枚獲得します。</p>
-              <button class="btn btn-small btn-primary btn-shop-buy-pack" data-tier="normal" data-cost="120" style="width:100%; margin-top:4px;">
+              <button type="button" class="btn btn-small btn-primary btn-shop-buy-pack" data-tier="normal" data-cost="120" style="width:100%; margin-top:4px;">
                 購入して開封する（120 G）
               </button>
             </div>
 
-            <!-- 商品2：ハイレア確定パック -->
             <div class="detail-chip" style="margin:0; border-color:rgba(250,204,21,0.55);">
               <div style="display:flex; justify-content:space-between; align-items:center;">
                 <strong>✨ ハイレア確定パック (${packCount}枚)</strong>
                 <span class="card-rarity" style="color:#fde047;">SR+</span>
               </div>
               <p class="sub-text" style="font-size:0.75rem;">SR以上の高レアリティカードが必ず1枚以上封入されます。</p>
-              <button class="btn btn-small btn-accent btn-shop-buy-pack" data-tier="high" data-cost="320" style="width:100%; margin-top:4px;">
+              <button type="button" class="btn btn-small btn-accent btn-shop-buy-pack" data-tier="high" data-cost="320" style="width:100%; margin-top:4px;">
                 購入して開封する（320 G）
               </button>
             </div>
 
-            <!-- 商品3：ランダム装備ボックス -->
             <div class="detail-chip" style="margin:0; border-color:rgba(192,132,252,0.45);">
               <div style="display:flex; justify-content:space-between; align-items:center;">
                 <strong>🗡️ 武具・装飾品ボックス</strong>
                 <span class="card-rarity">GEAR</span>
               </div>
-              <p class="sub-text" style="font-size:0.75rem;">武器・兜・首飾り・指輪のいずれか1つをランダム獲得します。</p>
-              <button class="btn btn-small btn-primary btn-shop-buy-gear" data-cost="200" style="width:100%; margin-top:4px;">
+              <p class="sub-text" style="font-size:0.75rem;">武器・兜・首飾り・指輪のいずれか1つを獲得します。</p>
+              <button type="button" class="btn btn-small btn-primary btn-shop-buy-gear" data-cost="200" style="width:100%; margin-top:4px;">
                 装備を購入する（200 G）
               </button>
             </div>
 
-            <!-- 強化1：1ターン手札消費上限 -->
-            <div class="detail-chip" style="margin:0;">
-              <strong>⚡ 1T手札消費上限 UP</strong>
-              <div class="sub-text" style="font-size:0.75rem;">現在：1人あたり <strong>${consumeLimit}枚</strong></div>
-              <button class="btn btn-small btn-secondary btn-upgrade" data-upg="consumeLimitLevel" style="width:100%; margin-top:4px;">
-                強化する（${150 * ((saveData.upgrades?.consumeLimitLevel || 0) + 1)} G）
-              </button>
-            </div>
-
-            <!-- 強化2：WAVE報酬パック枚数 -->
-            <div class="detail-chip" style="margin:0;">
-              <strong>📦 パック開封枚数 UP</strong>
-              <div class="sub-text" style="font-size:0.75rem;">現在：1回 <strong>${packCount}枚</strong> 開封</div>
-              <button class="btn btn-small btn-secondary btn-upgrade" data-upg="packCountLevel" style="width:100%; margin-top:4px;">
-                強化する（${180 * ((saveData.upgrades?.packCountLevel || 0) + 1)} G）
-              </button>
-            </div>
-
-            <!-- 強化3：装備カードスロット上限 -->
-            <div class="detail-chip" style="margin:0;">
-              <strong>💎 装備カード枠上限 UP</strong>
-              <div class="sub-text" style="font-size:0.75rem;">現在：1装備 <strong>${socketMax}枠</strong></div>
-              <button class="btn btn-small btn-secondary btn-upgrade" data-upg="socketLevel" style="width:100%; margin-top:4px;">
-                強化する（${220 * ((saveData.upgrades?.socketLevel || 0) + 1)} G）
-              </button>
-            </div>
-
-            <!-- 強化4：レア排出幸運度 -->
-            <div class="detail-chip" style="margin:0;">
-              <strong>🍀 レア排出幸運度 UP</strong>
-              <div class="sub-text" style="font-size:0.75rem;">現在：Lv.<strong>${luckLv}</strong></div>
-              <button class="btn btn-small btn-secondary btn-upgrade" data-upg="luckLevel" style="width:100%; margin-top:4px;">
-                強化する（${160 * (luckLv + 1)} G）
-              </button>
-            </div>
+            ${upgradeDefs
+              .map(
+                u => `
+                <div class="detail-chip" style="margin:0;">
+                  <strong>${u.title}</strong>
+                  <div class="sub-text" style="font-size:0.75rem;">${u.desc}</div>
+                  <button type="button"
+                          class="btn btn-small btn-secondary btn-shop-upgrade"
+                          data-upg-key="${u.key}"
+                          data-upg-cost="${u.cost}"
+                          style="width:100%; margin-top:4px;">
+                    強化する（${u.cost} G）
+                  </button>
+                </div>
+              `
+              )
+              .join("")}
           </div>
         </div>
       </section>
 
-      <!-- ==========================================
-           3. 右側：キャラクター解放 ・ カード倉庫 ・ カード合成
-           ========================================== -->
+      <!-- 3. 右側：キャラクター解放 ・ カード合成 ・ カード倉庫（10枚ページング） -->
       <aside class="home-right-col">
-        <!-- 3-A. キャラクター解放 -->
         <div class="panel">
           <div class="section-header">
             <div>
@@ -389,7 +389,7 @@ export function renderHomeScreen(callbacks = {}) {
                         <div class="sub-text" style="font-size:0.72rem; margin:4px 0;">
                           HP:${char.baseStats?.maxHp} / 物攻:${char.baseStats?.physAtk} / 特攻:${char.baseStats?.specAtk} / 物防:${char.baseStats?.physDef} / 特防:${char.baseStats?.specDef} / 速度:${char.baseStats?.speed}
                         </div>
-                        <button class="btn btn-small btn-accent btn-unlock-ally"
+                        <button type="button" class="btn btn-small btn-accent btn-unlock-ally"
                                 data-ally="${allyId}"
                                 data-cost="${cost}"
                                 style="width:100%;">
@@ -402,7 +402,6 @@ export function renderHomeScreen(callbacks = {}) {
           }
         </div>
 
-        <!-- 3-B. カード合成 -->
         <div class="panel">
           <div class="section-header">
             <div>
@@ -441,13 +440,10 @@ export function renderHomeScreen(callbacks = {}) {
             </div>
           </div>
 
-          <!-- 合成前 vs 合成後 プレビュー -->
           <div id="home-fusion-preview-area"></div>
 
           <div style="display:flex; gap:6px; margin-top:6px;">
-            <button type="button" class="btn btn-small btn-secondary" id="btn-fusion-clear">
-              クリア
-            </button>
+            <button type="button" class="btn btn-small btn-secondary" id="btn-fusion-clear">クリア</button>
             <button type="button"
                     class="btn btn-small btn-accent"
                     id="btn-fusion-execute"
@@ -459,17 +455,15 @@ export function renderHomeScreen(callbacks = {}) {
           </div>
         </div>
 
-        <!-- 3-C. カード倉庫 -->
         <div class="panel">
           <div class="section-header">
             <div>
-              <h3>📦 カード倉庫</h3>
-              <p class="sub-text" style="margin:0;">所持カードの確認・合成セット・売却</p>
+              <h3>📦 カード倉庫（10枚ページング＆重ね表示）</h3>
+              <p class="sub-text" style="margin:0;">同一カードはまとめて表示されます</p>
             </div>
             <span class="socket-pill">総所持：${ownedCards.length} 枚</span>
           </div>
 
-          <!-- 倉庫フィルター -->
           <div style="display:flex; flex-wrap:wrap; gap:4px; margin-bottom:8px;">
             ${["ALL", "N", "R", "SR", "SSR", "UR"]
               .map(rar => {
@@ -487,22 +481,20 @@ export function renderHomeScreen(callbacks = {}) {
           <div class="warehouse-scroll-box">
             <div class="warehouse-cards-grid" id="home-warehouse-cards-grid"></div>
           </div>
+
+          <div class="card-pagination-bar" id="home-wh-pagination"></div>
         </div>
       </aside>
     </div>
   `;
 
-  // ==========================================
-  // 中央上：4部位装備＆カード枠エディタの描画
-  // ==========================================
+  // 中央上：4部位装備エディタ描画
   const gearContainer = root.querySelector("#home-party-gear-editor");
   if (gearContainer) {
     renderPartyGearEditor(gearContainer, partyAllies, () => renderHomeScreen());
   }
 
-  // ==========================================
-  // 右側：カード合成プレビューの描画
-  // ==========================================
+  // 右側：カード合成プレビュー描画
   const fusionPreviewArea = root.querySelector("#home-fusion-preview-area");
   if (fusionPreviewArea) {
     if (!baseCardInst) {
@@ -523,9 +515,7 @@ export function renderHomeScreen(callbacks = {}) {
       `;
       const beforeSlot = fusionPreviewArea.querySelector("#fusion-before-slot");
       const afterSlot = fusionPreviewArea.querySelector("#fusion-after-slot");
-      if (beforeSlot) {
-        beforeSlot.appendChild(createCardElement(baseCardInst));
-      }
+      if (beforeSlot) beforeSlot.appendChild(createCardElement(baseCardInst));
       if (afterSlot) {
         if (previewFusedInst) {
           afterSlot.appendChild(createCardElement(previewFusedInst));
@@ -540,10 +530,9 @@ export function renderHomeScreen(callbacks = {}) {
     }
   }
 
-  // ==========================================
-  // 右側：カード倉庫グリッドの描画
-  // ==========================================
+  // 右側：カード倉庫グリッド（同一カード重ね＋10枚ページング）
   const whGrid = root.querySelector("#home-warehouse-cards-grid");
+  const whPagination = root.querySelector("#home-wh-pagination");
   if (whGrid) {
     const filteredCards = ownedCards.filter(cInst => {
       const rc = resolveCard(cInst);
@@ -560,19 +549,25 @@ export function renderHomeScreen(callbacks = {}) {
       return true;
     });
 
-    if (filteredCards.length === 0) {
+    const stacks = groupCardsIntoStacks(filteredCards);
+    const paged = paginateItems(stacks, homeLocalState.warehousePage, 10);
+    homeLocalState.warehousePage = paged.currentPage;
+
+    if (paged.slice.length === 0) {
       whGrid.innerHTML = `<p class="sub-text" style="grid-column:1/-1; text-align:center; padding:12px 0;">該当するカードがありません。</p>`;
     } else {
-      for (const cInst of filteredCards) {
-        const rc = resolveCard(cInst);
-        const isEq = equippedSet.has(cInst.uid);
-        const isBase = homeLocalState.fusionBaseUid === cInst.uid;
-        const isMat = homeLocalState.fusionMaterialUid === cInst.uid;
+      for (const st of paged.slice) {
+        const rep = st.representative;
+        const rc = st.resolved;
+        const unequippedItems = st.items.filter(it => !equippedSet.has(it.uid));
+        const targetInst = unequippedItems[0] || rep;
+        const isBase = st.items.some(it => it.uid === homeLocalState.fusionBaseUid);
+        const isMat = st.items.some(it => it.uid === homeLocalState.fusionMaterialUid);
 
         const wrap = document.createElement("div");
         wrap.style.cssText = "display:flex; flex-direction:column; gap:4px;";
 
-        const cardEl = createCardElement(cInst);
+        const cardEl = createCardElement(rep, { stackCount: st.items.length });
         if (isBase) {
           cardEl.classList.add("consume-checked");
           const tag = document.createElement("div");
@@ -585,40 +580,41 @@ export function renderHomeScreen(callbacks = {}) {
           tag.className = "other-ally-tag";
           tag.textContent = "⚗️ 合成素材中";
           cardEl.appendChild(tag);
-        } else if (isEq) {
+        } else if (unequippedItems.length === 0) {
           const tag = document.createElement("div");
           tag.className = "other-ally-tag";
-          tag.textContent = "🛡️ 装備装着中";
+          tag.textContent = "🛡️ 全て装備中";
           cardEl.appendChild(tag);
         }
 
         wrap.appendChild(cardEl);
 
-        // 操作ボタン行（未装備なら合成セット・売却が可能）
         const btnRow = document.createElement("div");
         btnRow.style.cssText = "display:flex; gap:3px;";
 
-        if (!isEq) {
+        if (unequippedItems.length > 0) {
           const sellPrice = (RARITY_ORDER.indexOf(rc?.rarity || "N") + 1) * 25;
           btnRow.innerHTML = `
             <button type="button" class="btn btn-small btn-secondary btn-wh-set-base" style="flex:1; padding:3px 4px; font-size:0.68rem;">ベース</button>
             <button type="button" class="btn btn-small btn-secondary btn-wh-set-mat" style="flex:1; padding:3px 4px; font-size:0.68rem;">素材</button>
-            <button type="button" class="btn btn-small btn-danger btn-wh-sell" style="padding:3px 6px; font-size:0.68rem;" title="売却して${sellPrice}G獲得">売${sellPrice}G</button>
+            <button type="button" class="btn btn-small btn-danger btn-wh-sell" style="padding:3px 6px; font-size:0.68rem;">売${sellPrice}G</button>
           `;
 
           btnRow.querySelector(".btn-wh-set-base")?.addEventListener("click", () => {
             homeLocalState.fusionBaseUid =
-              homeLocalState.fusionBaseUid === cInst.uid ? null : cInst.uid;
-            if (homeLocalState.fusionMaterialUid === cInst.uid) {
+              homeLocalState.fusionBaseUid === targetInst.uid ? null : targetInst.uid;
+            if (homeLocalState.fusionMaterialUid === targetInst.uid) {
               homeLocalState.fusionMaterialUid = null;
             }
             renderHomeScreen();
           });
 
           btnRow.querySelector(".btn-wh-set-mat")?.addEventListener("click", () => {
+            const matCandidate =
+              unequippedItems.find(it => it.uid !== homeLocalState.fusionBaseUid) || targetInst;
             homeLocalState.fusionMaterialUid =
-              homeLocalState.fusionMaterialUid === cInst.uid ? null : cInst.uid;
-            if (homeLocalState.fusionBaseUid === cInst.uid) {
+              homeLocalState.fusionMaterialUid === matCandidate.uid ? null : matCandidate.uid;
+            if (homeLocalState.fusionBaseUid === matCandidate.uid) {
               homeLocalState.fusionBaseUid = null;
             }
             renderHomeScreen();
@@ -629,7 +625,7 @@ export function renderHomeScreen(callbacks = {}) {
               alert("最後の1枚は売却できません。");
               return;
             }
-            saveData.ownedCards = saveData.ownedCards.filter(c => c.uid !== cInst.uid);
+            saveData.ownedCards = saveData.ownedCards.filter(c => c.uid !== targetInst.uid);
             saveData.gold = (saveData.gold || 0) + sellPrice;
             persistSaveData();
             renderHomeScreen();
@@ -642,13 +638,35 @@ export function renderHomeScreen(callbacks = {}) {
         whGrid.appendChild(wrap);
       }
     }
+
+    if (whPagination) {
+      whPagination.innerHTML = `
+        <button type="button" class="btn btn-small btn-secondary" id="btn-wh-prev" ${
+          paged.currentPage <= 1 ? "disabled" : ""
+        }>◀ 前</button>
+        <span class="card-page-indicator">${paged.currentPage} / ${paged.totalPages} ページ</span>
+        <button type="button" class="btn btn-small btn-secondary" id="btn-wh-next" ${
+          paged.currentPage >= paged.totalPages ? "disabled" : ""
+        }>次 ▶</button>
+      `;
+      whPagination.querySelector("#btn-wh-prev")?.addEventListener("click", () => {
+        if (homeLocalState.warehousePage > 1) {
+          homeLocalState.warehousePage -= 1;
+          renderHomeScreen();
+        }
+      });
+      whPagination.querySelector("#btn-wh-next")?.addEventListener("click", () => {
+        if (homeLocalState.warehousePage < paged.totalPages) {
+          homeLocalState.warehousePage += 1;
+          renderHomeScreen();
+        }
+      });
+    }
   }
 
   // ==========================================
   // イベントバインド
   // ==========================================
-
-  // 左端：中断復帰・破棄・エンドレス・ステージ出撃
   root.querySelector("#btn-home-resume")?.addEventListener("click", () => {
     latestHomeCallbacks.onResumeSuspended?.();
   });
@@ -670,7 +688,6 @@ export function renderHomeScreen(callbacks = {}) {
     });
   });
 
-  // 中央上：パーティー編成入れ替え
   root.querySelectorAll(".btn-toggle-party").forEach(btn => {
     btn.addEventListener("click", () => {
       const id = btn.dataset.ally;
@@ -693,7 +710,6 @@ export function renderHomeScreen(callbacks = {}) {
     });
   });
 
-  // 中央上：技変更モーダル
   root.querySelectorAll(".btn-edit-skills").forEach(btn => {
     btn.addEventListener("click", () => {
       const charMaster = findCharacterMaster(btn.dataset.ally);
@@ -703,7 +719,7 @@ export function renderHomeScreen(callbacks = {}) {
     });
   });
 
-  // 中央下：ショップ（カードパック購入＋連続めくり開封モーダル）
+  // ショップ：パック購入（白紙カードが絶対に出ない generateRandomCardInstance を使用）
   root.querySelectorAll(".btn-shop-buy-pack").forEach(btn => {
     btn.addEventListener("click", () => {
       const cost = Number(btn.dataset.cost || 120);
@@ -713,7 +729,17 @@ export function renderHomeScreen(callbacks = {}) {
         return;
       }
       saveData.gold -= cost;
-      const drawnCards = generateShopPackCards(packCount, tier, luckLv);
+
+      const drawnCards = [];
+      for (let i = 0; i < packCount; i++) {
+        drawnCards.push(
+          generateRandomCardInstance({
+            forceMinRarity: tier === "high" && i === 0 ? "SR" : null,
+            luckLevel: luckLv
+          })
+        );
+      }
+
       saveData.ownedCards.push(...drawnCards);
       persistSaveData();
       syncGlobalHeaderStats();
@@ -739,7 +765,7 @@ export function renderHomeScreen(callbacks = {}) {
     });
   });
 
-  // 中央下：ショップ（ランダム装備ボックス購入）
+  // ショップ：装備ボックス購入
   root.querySelectorAll(".btn-shop-buy-gear").forEach(btn => {
     btn.addEventListener("click", () => {
       const cost = Number(btn.dataset.cost || 200);
@@ -748,10 +774,11 @@ export function renderHomeScreen(callbacks = {}) {
         return;
       }
       saveData.gold -= cost;
-      const newEquip = generateShopEquipmentInstance(luckLv);
-      if (!Array.isArray(saveData.ownedEquipments)) {
-        saveData.ownedEquipments = [];
-      }
+      const newEquip = generateDropEquipment({
+        waveNumber: 2,
+        isStageClear: false,
+        luckLevel: luckLv
+      });
       saveData.ownedEquipments.push(newEquip);
       persistSaveData();
       syncGlobalHeaderStats();
@@ -760,30 +787,30 @@ export function renderHomeScreen(callbacks = {}) {
     });
   });
 
-  // 中央下：拠点研究アップグレード
-  root.querySelectorAll(".btn-upgrade").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const key = btn.dataset.upg;
-      const curLv = saveData.upgrades?.[key] || 0;
-      const basePrices = {
-        consumeLimitLevel: 150,
-        packCountLevel: 180,
-        socketLevel: 220,
-        luckLevel: 160
-      };
-      const cost = (basePrices[key] || 150) * (curLv + 1);
+  // ショップ：全4種のアップグレード実行（バグ完全修正済み）
+  root.querySelectorAll(".btn-shop-upgrade").forEach(btn => {
+    btn.addEventListener("click", e => {
+      const targetBtn = e.currentTarget;
+      const upgKey = targetBtn.dataset.upgKey;
+      const cost = Number(targetBtn.dataset.upgCost || 150);
+
+      if (!upgKey || !(upgKey in saveData.upgrades)) {
+        saveData.upgrades[upgKey] = 0;
+      }
       if ((saveData.gold || 0) < cost) {
         alert("ゴールドが足りません。");
         return;
       }
+
       saveData.gold -= cost;
-      saveData.upgrades[key] = curLv + 1;
+      saveData.upgrades[upgKey] = Number(saveData.upgrades[upgKey] || 0) + 1;
       persistSaveData();
+      syncGlobalHeaderStats();
       renderHomeScreen();
     });
   });
 
-  // 右側：キャラクター解放
+  // キャラクター解放
   root.querySelectorAll(".btn-unlock-ally").forEach(btn => {
     btn.addEventListener("click", () => {
       const id = btn.dataset.ally;
@@ -810,7 +837,7 @@ export function renderHomeScreen(callbacks = {}) {
     });
   });
 
-  // 右側：カード合成プルダウン・クリア・実行
+  // カード合成
   root.querySelector("#select-fusion-base")?.addEventListener("change", e => {
     homeLocalState.fusionBaseUid = e.target.value || null;
     renderHomeScreen();
@@ -827,8 +854,8 @@ export function renderHomeScreen(callbacks = {}) {
     renderHomeScreen();
   });
 
-  root.querySelector("#btn-fusion-execute")?.addEventListener("click", btn => {
-    const cost = Number(btn.currentTarget?.dataset?.cost || 100);
+  root.querySelector("#btn-fusion-execute")?.addEventListener("click", e => {
+    const cost = Number(e.currentTarget?.dataset?.cost || 100);
     if (!baseCardInst || !matCardInst || !previewFusedInst) return;
     if ((saveData.gold || 0) < cost) {
       alert("合成に必要なゴールドが足りません。");
@@ -836,7 +863,6 @@ export function renderHomeScreen(callbacks = {}) {
     }
 
     saveData.gold -= cost;
-    // 素材カードを消費し、ベースカードを合成後データへ置き換える
     saveData.ownedCards = saveData.ownedCards
       .filter(c => c.uid !== matCardInst.uid)
       .map(c => (c.uid === baseCardInst.uid ? previewFusedInst : c));
@@ -846,23 +872,22 @@ export function renderHomeScreen(callbacks = {}) {
     renderHomeScreen();
   });
 
-  // 右側：倉庫フィルター
+  // 倉庫フィルター
   root.querySelectorAll(".btn-wh-rarity").forEach(btn => {
     btn.addEventListener("click", () => {
       homeLocalState.warehouseRarityFilter = btn.dataset.rarity || "ALL";
+      homeLocalState.warehousePage = 1;
       renderHomeScreen();
     });
   });
 
   root.querySelector("#select-wh-equip-filter")?.addEventListener("change", e => {
     homeLocalState.warehouseEquipFilter = e.target.value || "ALL";
+    homeLocalState.warehousePage = 1;
     renderHomeScreen();
   });
 }
 
-/**
- * 2枚のカードから合成強化後のカードインスタンスを生成
- */
 function buildFusedCardInstance(baseInst, matInst) {
   const baseRes = resolveCard(baseInst) || {};
   const matRes = resolveCard(matInst) || {};
@@ -879,13 +904,10 @@ function buildFusedCardInstance(baseInst, matInst) {
   const rawBaseName = (baseRes.name || baseInst.name || "強化カード").replace(/\+\d+$/, "");
 
   const boostModifier = (modObj, mult) => {
-    if (!modObj || typeof modObj !== "object") return modObj;
+    if (!modObj || typeof modObj !== "object") return { physAtk: 1.25 };
     const cloned = { ...modObj };
-    if (typeof cloned.value === "number") {
-      cloned.value = Number((cloned.value * mult).toFixed(2));
-    }
     for (const [k, v] of Object.entries(cloned)) {
-      if (typeof v === "number" && k !== "value") {
+      if (typeof v === "number") {
         cloned[k] = k === "speed" ? Math.round(v * mult) : Number((v * mult).toFixed(2));
       }
     }
@@ -897,107 +919,13 @@ function buildFusedCardInstance(baseInst, matInst) {
     uid: baseInst.uid,
     name: `${rawBaseName}+${nextFusionLv}`,
     rarity: nextRarity,
+    element: baseRes.element || "none",
     fusionLevel: nextFusionLv,
-    plus: boostModifier(baseRes.plus, 1.22),
-    minus: baseRes.minus
+    plus: boostModifier(baseRes.plus, 1.18),
+    minus: { ...(baseRes.minus || { speed: -3 }) }
   };
 }
 
-/**
- * ショップパック購入用の新規カード生成
- */
-function generateShopPackCards(count, tier = "normal", luckLv = 0) {
-  const existing = appState.saveData?.ownedCards || [];
-  const samplePool = existing.map(c => resolveCard(c)).filter(Boolean);
-  const elements = ["fire", "water", "wind", "light", "dark", "none"];
-  const stats = ["physAtk", "specAtk", "physDef", "specDef", "speed"];
-
-  const pickRarity = forceHigh => {
-    const roll = Math.random() * 100 + luckLv * 3;
-    if (forceHigh) {
-      if (roll > 92) return "UR";
-      if (roll > 72) return "SSR";
-      return "SR";
-    }
-    if (roll > 96) return "UR";
-    if (roll > 86) return "SSR";
-    if (roll > 66) return "SR";
-    if (roll > 36) return "R";
-    return "N";
-  };
-
-  const results = [];
-  for (let i = 0; i < count; i++) {
-    const rarity = pickRarity(tier === "high" && i === 0);
-    const uid = `card_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}`;
-
-    if (samplePool.length > 0 && Math.random() < 0.65) {
-      const tmpl = samplePool[Math.floor(Math.random() * samplePool.length)];
-      results.push({
-        uid,
-        cardId: tmpl.cardId || tmpl.id,
-        name: tmpl.name,
-        rarity,
-        element: tmpl.element || "none",
-        plus: tmpl.plus,
-        minus: tmpl.minus
-      });
-    } else {
-      const elem = elements[Math.floor(Math.random() * elements.length)];
-      const pStat = stats[Math.floor(Math.random() * stats.length)];
-      const mStat = stats[(stats.indexOf(pStat) + 1) % stats.length];
-      const rarBonus = 1 + RARITY_ORDER.indexOf(rarity) * 0.14;
-      results.push({
-        uid,
-        name: `${rarity}戦術の刻印`,
-        rarity,
-        element: elem,
-        plus: { [pStat]: pStat === "speed" ? Math.round(8 * rarBonus) : Number((1.2 * rarBonus).toFixed(2)) },
-        minus: { [mStat]: mStat === "speed" ? -4 : 0.88 }
-      });
-    }
-  }
-  return results;
-}
-
-/**
- * ショップ装備ボックス購入用の新規装備生成
- */
-function generateShopEquipmentInstance(luckLv = 0) {
-  const slots = EQUIP_SLOT_KEYS;
-  const slot = slots[Math.floor(Math.random() * slots.length)];
-  const elements = ["fire", "water", "wind", "light", "dark", "none"];
-  const element = elements[Math.floor(Math.random() * elements.length)];
-
-  const roll = Math.random() * 100 + luckLv * 3;
-  const rarity = roll > 94 ? "UR" : roll > 80 ? "SSR" : roll > 55 ? "SR" : roll > 25 ? "R" : "N";
-  const mult = 1 + RARITY_ORDER.indexOf(rarity) * 0.35;
-
-  const slotNames = {
-    weapon: "聖戦の魔剣",
-    helmet: "守護のサークレット",
-    necklace: "星詠みの首飾り",
-    ring: "覇道の指輪"
-  };
-
-  return {
-    uid: `eq_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    slot,
-    name: `${slotNames[slot] || "精霊の武具"}`,
-    rarity,
-    element,
-    physAtk: slot === "weapon" || slot === "ring" ? Math.round(18 * mult) : Math.round(5 * mult),
-    specAtk: slot === "weapon" || slot === "necklace" ? Math.round(18 * mult) : Math.round(5 * mult),
-    physDef: slot === "helmet" ? Math.round(16 * mult) : Math.round(6 * mult),
-    specDef: slot === "helmet" || slot === "necklace" ? Math.round(16 * mult) : Math.round(6 * mult),
-    speed: slot === "ring" ? Math.round(9 * mult) : Math.round(3 * mult),
-    socketedCardUids: []
-  };
-}
-
-/**
- * 技セット編集モーダル（6種から最大4つ選択）
- */
 function openSkillSelectModal(charMaster, onUpdated) {
   const { saveData } = appState;
   const allyId = charMaster.id || charMaster.allyId;
@@ -1007,20 +935,6 @@ function openSkillSelectModal(charMaster, onUpdated) {
   }
 
   const baseLearnable = [...(charMaster.learnableSkills || charMaster.defaultSkills || [])];
-  const fallbackSkills = [
-    "sk_slash",
-    "sk_heavy_blow",
-    "sk_heal_light",
-    "sk_power_charge",
-    "sk_aqua_guard",
-    "sk_wind_cheer"
-  ];
-  for (const sId of fallbackSkills) {
-    if (baseLearnable.length >= 6) break;
-    if (!baseLearnable.includes(sId)) {
-      baseLearnable.push(sId);
-    }
-  }
 
   openModal(`${charMaster.name} の技セット編集（${baseLearnable.length}種から最大4つ選択）`, bodyEl => {
     for (const sId of baseLearnable) {
@@ -1038,7 +952,7 @@ function openSkillSelectModal(charMaster, onUpdated) {
           <strong>${sk.name}</strong>
           <div class="sub-text" style="margin:2px 0 0 0; font-size:0.76rem;">${sk.description || ""}</div>
         </div>
-        <button class="btn btn-small ${isSelected ? "btn-danger" : "btn-primary"}">
+        <button type="button" class="btn btn-small ${isSelected ? "btn-danger" : "btn-primary"}">
           ${isSelected ? "外す" : "セット"}
         </button>
       `;
