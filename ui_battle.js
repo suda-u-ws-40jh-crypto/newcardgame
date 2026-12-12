@@ -1,5 +1,5 @@
 // ==========================================
-// ui_battle.js : 左パネル ＋ 中央上(敵味方HP・行動決定) ＋ 中央下(10枚ページング円弧手札・重ね枚数選択・検索フィルター)
+// ui_battle.js : 左パネル ＋ 中央上(敵味方HP・行動決定) ＋ 中央下(10枚ページング円弧手札・負乗算反転計算)
 // ==========================================
 
 import {
@@ -374,7 +374,7 @@ export function renderBattleScreen(callbacks = {}) {
             </button>
           </div>
 
-          <div class="arena-row-label">🛡️ PARTY（クリックで操作キャラ切替）</div>
+          <div class="arena-row-label">🛡️ PARTY（クリックで操作キャラ切替 ／ 負乗算2枚以上で＋反転！）</div>
           <div class="battle-arena-grid" id="battle-allies-grid">
             ${bs.allies
               .map(ally => {
@@ -397,7 +397,9 @@ export function renderBattleScreen(callbacks = {}) {
                       </div>
                       ${
                         effStats.flipTriggered
-                          ? `<span class="socket-pill" style="background:rgba(245,158,11,0.3); color:#fde047; border-color:#f59e0b;">⚡ 負乗算反転!</span>`
+                          ? `<span class="socket-pill" style="background:rgba(245,158,11,0.3); color:#fde047; border-color:#f59e0b;">⚡ 負×負＝＋反転 (${effStats.flippedBonusText})</span>`
+                          : effStats.negativeCount === 1
+                          ? `<span class="socket-pill" style="background:rgba(244,63,94,0.25); color:#fda4af;">▼ 負乗算1枚中</span>`
                           : ""
                       }
                     </div>
@@ -427,7 +429,7 @@ export function renderBattleScreen(callbacks = {}) {
             <div>
               <h3>🃏 持ちカード（手札）— 【${selectedAlly ? selectedAlly.name.split("・")[0] : ""}】の使用枚数を選択</h3>
               <p class="sub-text" style="margin:0;">
-                同一カードは束で表示されます（1ページ最大10種類 ／ 1人あたり最大 ${bs.consumeCardLimitPerAlly}枚使用可）
+                同一カードは束で表示されます（1ページ最大10種類 ／ 1人あたり最大 ${bs.consumeCardLimitPerAlly}枚使用可 ／ 負乗算2枚以上で＋反転！）
               </p>
             </div>
             <span class="socket-pill">全${rawHandCards.length}枚（${allHandStacks.length}種類）</span>
@@ -437,7 +439,7 @@ export function renderBattleScreen(callbacks = {}) {
             <input type="text" id="btl-filter-kw" placeholder="🔍 カード名・効果検索..." value="${battleHandFilter.keyword}" style="flex:1; min-width:130px;">
             <select id="btl-filter-rarity">
               <option value="ALL">レア度: 全て</option>
-              ${["N", "R", "SR", "SSR", "UR"]
+              ${["N", "R", "SR", "SSR", "UR", "LR", "MYTHIC"]
                 .map(r => `<option value="${r}" ${battleHandFilter.rarity === r ? "selected" : ""}>${r}</option>`)
                 .join("")}
             </select>
@@ -452,19 +454,19 @@ export function renderBattleScreen(callbacks = {}) {
             </select>
             <select id="btl-filter-plus">
               <option value="ALL">▲プラス効果: 全て</option>
-              <option value="physAtk" ${battleHandFilter.plusStat === "physAtk" ? "selected" : ""}>▲物攻UP</option>
-              <option value="specAtk" ${battleHandFilter.plusStat === "specAtk" ? "selected" : ""}>▲特攻UP</option>
-              <option value="physDef" ${battleHandFilter.plusStat === "physDef" ? "selected" : ""}>▲物防UP</option>
-              <option value="specDef" ${battleHandFilter.plusStat === "specDef" ? "selected" : ""}>▲特防UP</option>
-              <option value="speed" ${battleHandFilter.plusStat === "speed" ? "selected" : ""}>▲速度UP</option>
+              <option value="physAtk" ${battleHandFilter.plusStat === "physAtk" ? "selected" : ""}>▲物攻</option>
+              <option value="specAtk" ${battleHandFilter.plusStat === "specAtk" ? "selected" : ""}>▲特攻</option>
+              <option value="physDef" ${battleHandFilter.plusStat === "physDef" ? "selected" : ""}>▲物防</option>
+              <option value="specDef" ${battleHandFilter.plusStat === "specDef" ? "selected" : ""}>▲特防</option>
+              <option value="speed" ${battleHandFilter.plusStat === "speed" ? "selected" : ""}>▲速度</option>
             </select>
             <select id="btl-filter-minus">
-              <option value="ALL">▼マイナス効果: 全て</option>
-              <option value="physAtk" ${battleHandFilter.minusStat === "physAtk" ? "selected" : ""}>▼物攻DOWN</option>
-              <option value="specAtk" ${battleHandFilter.minusStat === "specAtk" ? "selected" : ""}>▼特攻DOWN</option>
-              <option value="physDef" ${battleHandFilter.minusStat === "physDef" ? "selected" : ""}>▼物防DOWN</option>
-              <option value="specDef" ${battleHandFilter.minusStat === "specDef" ? "selected" : ""}>▼特防DOWN</option>
-              <option value="speed" ${battleHandFilter.minusStat === "speed" ? "selected" : ""}>▼速度DOWN</option>
+              <option value="ALL">▼負乗算効果: 全て</option>
+              <option value="physAtk" ${battleHandFilter.minusStat === "physAtk" ? "selected" : ""}>▼負乗算:物攻</option>
+              <option value="specAtk" ${battleHandFilter.minusStat === "specAtk" ? "selected" : ""}>▼負乗算:特攻</option>
+              <option value="physDef" ${battleHandFilter.minusStat === "physDef" ? "selected" : ""}>▼負乗算:物防</option>
+              <option value="specDef" ${battleHandFilter.minusStat === "specDef" ? "selected" : ""}>▼負乗算:特防</option>
+              <option value="speed" ${battleHandFilter.minusStat === "speed" ? "selected" : ""}>▼負乗算:速度</option>
             </select>
             <button type="button" class="btn btn-small btn-secondary" id="btn-btl-filter-reset">リセット</button>
           </div>
@@ -814,6 +816,11 @@ export function renderBattleSidebar() {
   if (logPanel) logPanel.style.display = "block";
 }
 
+/**
+ * 負乗算（マイナスのかけ算）計算を含む実効ステータス算出
+ * ・負乗算が1枚だけの場合：そのまま対象ステータスに ×0.75 等の減少倍率がかかる
+ * ・負乗算が2枚以上重なった場合：(-0.75) × (-0.80) = +0.60 のように負×負でプラスへ反転し、全能力に乗算ボーナス！
+ */
 function computeAllyEffectiveStats(ally, tempCardUids = []) {
   const { saveData } = appState;
   const stats = {
@@ -828,7 +835,8 @@ function computeAllyEffectiveStats(ally, tempCardUids = []) {
     physAtk: Number(ally.tempModifiers?.physAtk || 1),
     specAtk: Number(ally.tempModifiers?.specAtk || 1),
     physDef: Number(ally.tempModifiers?.physDef || 1),
-    specDef: Number(ally.tempModifiers?.specDef || 1)
+    specDef: Number(ally.tempModifiers?.specDef || 1),
+    speed: 1.0
   };
   let speedBonus = Number(ally.tempModifiers?.speed || 0);
 
@@ -854,39 +862,55 @@ function computeAllyEffectiveStats(ally, tempCardUids = []) {
     }
   }
 
-  let negativeCount = 0;
-
-  const applyEntry = (entry, isMinus) => {
-    if (!entry || typeof entry !== "object") return;
-    if (entry.stat && typeof entry.value === "number") {
-      const val = entry.value;
-      if (val < 0 || (isMinus && val < 1)) negativeCount++;
-      if (entry.stat === "speed") speedBonus += val;
-      else if (mults[entry.stat] !== undefined) mults[entry.stat] *= Math.abs(val);
-      return;
-    }
-    for (const [k, v] of Object.entries(entry)) {
-      if (typeof v !== "number") continue;
-      if (v < 0 || (isMinus && v < 1)) negativeCount++;
-      if (k === "speed") speedBonus += v;
-      else if (mults[k] !== undefined) mults[k] *= Math.abs(v);
-    }
-  };
+  // 負乗算の収集リスト
+  const negMultEntries = [];
 
   for (const cUid of uniqueCardUids) {
     const cInst = saveData?.ownedCards?.find(c => c.uid === cUid);
     const rc = resolveCard(cInst);
     if (!rc) continue;
-    applyEntry(rc.plus, false);
-    applyEntry(rc.minus, true);
+
+    // プラス効果適用
+    for (const [k, v] of Object.entries(rc.plus || {})) {
+      if (typeof v !== "number") continue;
+      if (k === "speed") speedBonus += v;
+      else if (mults[k] !== undefined) mults[k] *= v;
+    }
+
+    // マイナス効果（負乗算：例 -0.75）の収集
+    for (const [k, v] of Object.entries(rc.minus || {})) {
+      if (typeof v !== "number") continue;
+      negMultEntries.push({ stat: k, factor: v });
+    }
   }
 
+  const negativeCount = negMultEntries.length;
   const flipTriggered = negativeCount >= 2;
+  let flippedBonusText = "";
+
   if (flipTriggered) {
-    mults.physAtk *= 1.35;
-    mults.specAtk *= 1.35;
-    mults.physDef *= 1.25;
-    mults.specDef *= 1.25;
+    // 負 × 負 ＝ 正！負の倍率同士を掛け合わせてプラス倍率へ反転させる
+    let product = 1;
+    for (const item of negMultEntries) {
+      product *= item.factor;
+    }
+    const positiveProduct = Math.abs(product);
+    // 反転後の全体強化倍率（例：(-0.75) × (-0.80) = +0.60 → 1 + 0.60 = 1.60倍）
+    const totalFlipMult = Number((1 + positiveProduct).toFixed(2));
+    flippedBonusText = `×${totalFlipMult}`;
+
+    mults.physAtk *= totalFlipMult;
+    mults.specAtk *= totalFlipMult;
+    mults.physDef *= totalFlipMult;
+    mults.specDef *= totalFlipMult;
+    mults.speed *= totalFlipMult;
+  } else if (negativeCount === 1) {
+    // 1枚だけの場合はそのまま減少倍率（例：0.75倍）として乗算される
+    const single = negMultEntries[0];
+    const penaltyMult = Math.abs(single.factor);
+    if (mults[single.stat] !== undefined) {
+      mults[single.stat] *= penaltyMult;
+    }
   }
 
   return {
@@ -894,8 +918,10 @@ function computeAllyEffectiveStats(ally, tempCardUids = []) {
     specAtk: Math.max(1, Math.round(stats.specAtk * mults.specAtk)),
     physDef: Math.max(1, Math.round(stats.physDef * mults.physDef)),
     specDef: Math.max(1, Math.round(stats.specDef * mults.specDef)),
-    speed: Math.max(1, Math.round(stats.speed + speedBonus)),
-    flipTriggered
+    speed: Math.max(1, Math.round((stats.speed + speedBonus) * mults.speed)),
+    negativeCount,
+    flipTriggered,
+    flippedBonusText
   };
 }
 
@@ -919,7 +945,7 @@ export function handleExecuteTurn({ onWaveVictory, onBattleFailed } = {}) {
     if (allyEffMap[ally.allyId].flipTriggered && tempUids.length > 0) {
       bs.logs.push({
         type: "flip",
-        text: `⚡【負乗算反転】${ally.name} の負効果同士が掛け合わさりプラスへ反転！`
+        text: `⚡【負乗算反転】${ally.name} の負乗算（${allyEffMap[ally.allyId].negativeCount}個）が掛け合わさり全能力 ${allyEffMap[ally.allyId].flippedBonusText} に反転！`
       });
     }
 
@@ -1098,9 +1124,9 @@ export function handleExecuteTurn({ onWaveVictory, onBattleFailed } = {}) {
 
     if (allEnemiesDead) {
       bs.status = "victory";
-      const waveGold = bs.enemies.reduce((sum, e) => sum + (e.goldReward || 40), 0);
-      saveData.gold = (saveData.gold || 0) + waveGold;
-      runState.earnedGold = (runState.earnedGold || 0) + waveGold;
+      const waveGold = bs.enemies.reduce((sum, e) => sum + (e.goldReward || 45), 0);
+      saveData.gold = Number(saveData.gold || 0) + waveGold;
+      runState.earnedGold = Number(runState.earnedGold || 0) + waveGold;
       persistSaveData();
       syncGlobalHeaderStats();
       if (typeof onWaveVictory === "function") onWaveVictory();
