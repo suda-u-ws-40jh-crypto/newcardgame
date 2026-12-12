@@ -1,501 +1,359 @@
 // ==========================================
-// character.js : 味方・敵・技・役割（ロール）マスターデータ
+// character.js : 属性・役割・技マスター（各キャラ6種習得）＆キャラクター定義
 // ==========================================
 
-import { ELEMENT_LABELS } from "./card.js";
+export const ELEMENT_NAMES = {
+  fire: "火",
+  water: "水",
+  wind: "風",
+  light: "光",
+  dark: "闇",
+  none: "無"
+};
 
-// ==========================================
-// キャラクターの役割（ロール）定義
-// ------------------------------------------
-// attacker : 攻撃役（物攻・特攻+15% / 与ダメ+10%）
-// defender : 防御役（HP・物防・特防+20% / 被ダメ-15% / 狙われやすい）
-// support  : 補助役（回復・バフ効果+30% / 前衛生存中は敵の単体攻撃対象にならない）
-// ==========================================
 export const ROLES = {
-  attacker: {
-    id: "attacker",
-    label: "攻撃役",
-    shortLabel: "攻撃",
-    description: "物攻・特攻+15%＆与ダメ+10%。前線で敵を撃破するアタッカー。",
-    statMults: { physAtk: 1.15, specAtk: 1.15 },
-    damageBonus: 1.1,
-    healBonus: 1.0,
-    damageTakenMult: 1.0,
+  attack: {
+    id: "attack",
+    name: "攻撃役",
     isBacklineProtected: false,
-    aggroWeight: 1.2
+    description: "高火力アタッカー。敵の単体攻撃対象になります。"
   },
-  defender: {
-    id: "defender",
-    label: "防御役",
-    shortLabel: "防御",
-    description: "HP・物防・特防+20%＆被ダメ-15%。敵の単体攻撃を引き受ける盾役。",
-    statMults: { hp: 1.2, physDef: 1.2, specDef: 1.2 },
-    damageBonus: 1.0,
-    healBonus: 1.0,
-    damageTakenMult: 0.85,
+  defense: {
+    id: "defense",
+    name: "防御役",
     isBacklineProtected: false,
-    aggroWeight: 2.2
+    description: "高HP・高耐久の前衛タンク。補助役を敵の単体攻撃から守ります。"
   },
   support: {
     id: "support",
-    label: "補助役",
-    shortLabel: "補助",
-    description: "回復・支援効果+30%。前衛（攻撃/防御役）が生存中は敵の単体攻撃に狙われない。",
-    statMults: { speed: 1.1, specDef: 1.1 },
-    damageBonus: 1.0,
-    healBonus: 1.3,
-    damageTakenMult: 1.0,
+    name: "補助役",
     isBacklineProtected: true,
-    aggroWeight: 0.0
+    description: "回復・バフ担当。前衛（攻撃役・防御役）が生存中は単体攻撃に狙われません。"
   }
 };
 
-export const ROLE_LABELS = {
-  attacker: "攻撃役",
-  defender: "防御役",
-  support: "補助役"
-};
-
-export function getRoleMaster(roleId) {
-  return ROLES[roleId] || ROLES.attacker;
-}
-
-export function getRoleBadgeHtml(roleId) {
-  const role = getRoleMaster(roleId);
-  return `<span class="role-badge role-${role.id}" title="${role.description}">${role.label}</span>`;
-}
-
-export function getElementBadgeHtml(element) {
-  const el = element || "none";
-  return `<span class="elem-badge elem-${el}">${ELEMENT_LABELS[el] || "無"}</span>`;
-}
-
-// ==========================================
-// 技マスターデータ
-// ------------------------------------------
-// type: "attack" | "heal" | "buff"
-// damageType: "phys" | "spec" (attack時)
-// target: "enemy" | "all_enemies" | "ally" | "all_allies"
-// ==========================================
 export const SKILLS = {
-  // --- 物理攻撃技 ---
-  skl_flame_slash: {
-    id: "skl_flame_slash",
-    name: "紅蓮一閃",
-    element: "fire",
-    type: "attack",
-    damageType: "phys",
-    target: "enemy",
-    power: 1.35,
-    description: "敵単体に火属性の物理斬撃（威力1.35倍）"
-  },
-  skl_meteor_cleave: {
-    id: "skl_meteor_cleave",
-    name: "爆炎薙ぎ払い",
-    element: "fire",
-    type: "attack",
-    damageType: "phys",
-    target: "all_enemies",
-    power: 0.95,
-    description: "敵全体に火属性の物理攻撃（威力0.95倍）"
-  },
-  skl_gale_thrust: {
-    id: "skl_gale_thrust",
-    name: "疾風連突き",
-    element: "wind",
-    type: "attack",
-    damageType: "phys",
-    target: "enemy",
-    power: 1.25,
-    description: "敵単体に風属性の高速物理攻撃（威力1.25倍）"
-  },
-  skl_shield_bash: {
-    id: "skl_shield_bash",
-    name: "重装シールドバッシュ",
+  // --- 物理攻撃系 ---
+  sk_slash: {
+    id: "sk_slash",
+    name: "烈風斬撃",
+    category: "physical",
     element: "none",
-    type: "attack",
-    damageType: "phys",
     target: "enemy",
     power: 1.15,
-    description: "敵単体に無属性の物理打撃（威力1.15倍）"
+    description: "敵単体に無属性の物理攻撃（倍率1.15倍）。"
   },
-  skl_abyss_execute: {
-    id: "skl_abyss_execute",
-    name: "常闇の断罪刃",
-    element: "dark",
-    type: "attack",
-    damageType: "phys",
+  sk_heavy_blow: {
+    id: "sk_heavy_blow",
+    name: "破砕の重撃",
+    category: "physical",
+    element: "none",
     target: "enemy",
-    power: 1.5,
-    description: "敵単体に闇属性の超火力物理斬撃（威力1.50倍）"
+    power: 1.55,
+    description: "敵単体に強力な物理ダメージ（倍率1.55倍）。"
   },
-  skl_shadow_reap: {
-    id: "skl_shadow_reap",
-    name: "影薙ぎの鎌",
-    element: "dark",
-    type: "attack",
-    damageType: "phys",
+  sk_crimson_cleave: {
+    id: "sk_crimson_cleave",
+    name: "紅蓮薙ぎ払い",
+    category: "physical",
+    element: "fire",
     target: "all_enemies",
-    power: 1.0,
-    description: "敵全体に闇属性の物理攻撃（威力1.00倍）"
+    power: 1.05,
+    description: "敵全体に火属性の物理ダメージ（倍率1.05倍）。"
   },
-
-  // --- 特殊攻撃技 ---
-  skl_aqua_lance: {
-    id: "skl_aqua_lance",
-    name: "蒼氷の魔槍",
-    element: "water",
-    type: "attack",
-    damageType: "spec",
+  sk_gale_shot: {
+    id: "sk_gale_shot",
+    name: "疾風連撃",
+    category: "physical",
+    element: "wind",
     target: "enemy",
-    power: 1.38,
-    description: "敵単体に水属性の特殊魔法攻撃（威力1.38倍）"
+    power: 1.35,
+    description: "敵単体に風属性の高速物理攻撃（倍率1.35倍）。"
   },
-  skl_blizzard_nova: {
-    id: "skl_blizzard_nova",
-    name: "絶対零度ノヴァ",
+  sk_shield_bash: {
+    id: "sk_shield_bash",
+    name: "重盾強襲",
+    category: "physical",
     element: "water",
-    type: "attack",
-    damageType: "spec",
-    target: "all_enemies",
-    power: 0.98,
-    description: "敵全体に水属性の特殊魔法攻撃（威力0.98倍）"
-  },
-  skl_holy_ray: {
-    id: "skl_holy_ray",
-    name: "聖光の裁き",
-    element: "light",
-    type: "attack",
-    damageType: "spec",
     target: "enemy",
     power: 1.25,
-    description: "敵単体に光属性の特殊魔法攻撃（威力1.25倍）"
+    description: "敵単体に水属性の物理攻撃（倍率1.25倍）。"
   },
-  skl_tempest_aria: {
-    id: "skl_tempest_aria",
-    name: "烈風の共鳴曲",
-    element: "wind",
-    type: "attack",
-    damageType: "spec",
-    target: "all_enemies",
-    power: 0.9,
-    description: "敵全体に風属性の特殊音波攻撃（威力0.90倍）"
+  sk_shadow_edge: {
+    id: "sk_shadow_edge",
+    name: "影縫いの一閃",
+    category: "physical",
+    element: "dark",
+    target: "enemy",
+    power: 1.45,
+    description: "敵単体に闇属性の鋭い物理攻撃（倍率1.45倍）。"
   },
 
-  // --- 回復・補助技（補助役・防御役が後ろから支援） ---
-  skl_holy_heal: {
-    id: "skl_holy_heal",
-    name: "聖女の慈愛ヒール",
-    element: "light",
-    type: "heal",
-    target: "ally",
-    healRatio: 0.42,
-    description: "最もHPが減っている味方1人のHPを特攻応じて大幅回復"
-  },
-  skl_sanctuary_wave: {
-    id: "skl_sanctuary_wave",
-    name: "聖域の全体癒やし",
-    element: "light",
-    type: "heal",
-    target: "all_allies",
-    healRatio: 0.25,
-    description: "味方全員のHPを同時に回復する"
-  },
-  skl_war_anthem: {
-    id: "skl_war_anthem",
-    name: "鼓舞の戦歌",
+  // --- 特殊攻撃系 ---
+  sk_flame_burst: {
+    id: "sk_flame_burst",
+    name: "業火バースト",
+    category: "special",
     element: "fire",
-    type: "buff",
-    target: "all_allies",
-    buffStat: "attack",
-    buffMult: 1.25,
-    description: "味方全員の物攻・特攻を1.25倍に強化（補助役ならさらに効果増）"
+    target: "enemy",
+    power: 1.5,
+    description: "敵単体に火属性の特殊攻撃（倍率1.50倍）。"
   },
-  skl_aegis_fortress: {
-    id: "skl_aegis_fortress",
-    name: "鉄壁の守護陣",
-    element: "none",
-    type: "buff",
-    target: "all_allies",
-    buffStat: "defense",
-    buffMult: 1.3,
-    description: "味方全員の物防・特防を1.30倍に強化し前衛を守る"
+  sk_aqua_lance: {
+    id: "sk_aqua_lance",
+    name: "蒼氷の魔槍",
+    category: "special",
+    element: "water",
+    target: "enemy",
+    power: 1.45,
+    description: "敵単体に水属性の特殊攻撃（倍率1.45倍）。"
   },
-  skl_tailwind_song: {
-    id: "skl_tailwind_song",
-    name: "追い風の輪舞曲",
+  sk_tidal_wave: {
+    id: "sk_tidal_wave",
+    name: "激流タイダル",
+    category: "special",
+    element: "water",
+    target: "all_enemies",
+    power: 1.05,
+    description: "敵全体に水属性の特殊ダメージ（倍率1.05倍）。"
+  },
+  sk_tempest_storm: {
+    id: "sk_tempest_storm",
+    name: "翠嵐テンペスト",
+    category: "special",
     element: "wind",
-    type: "buff",
+    target: "all_enemies",
+    power: 1.1,
+    description: "敵全体に風属性の特殊ダメージ（倍率1.10倍）。"
+  },
+  sk_holy_ray: {
+    id: "sk_holy_ray",
+    name: "聖光の裁き",
+    category: "special",
+    element: "light",
+    target: "enemy",
+    power: 1.48,
+    description: "敵単体に光属性の特殊攻撃（倍率1.48倍）。"
+  },
+  sk_abyss_nova: {
+    id: "sk_abyss_nova",
+    name: "深淵ノヴァ",
+    category: "special",
+    element: "dark",
+    target: "all_enemies",
+    power: 1.15,
+    description: "敵全体に闇属性の特殊ダメージ（倍率1.15倍）。"
+  },
+
+  // --- 回復・バフ補助系 ---
+  sk_heal_light: {
+    id: "sk_heal_light",
+    name: "癒やしの光",
+    category: "heal",
+    element: "light",
+    target: "ally",
+    power: 1.3,
+    description: "最もHPが減っている味方単体を特攻依存で回復。"
+  },
+  sk_heal_all: {
+    id: "sk_heal_all",
+    name: "聖域の全体治癒",
+    category: "heal",
+    element: "light",
+    target: "all_allies",
+    power: 0.85,
+    description: "味方全体のHPを特攻依存で一斉回復。"
+  },
+  sk_power_charge: {
+    id: "sk_power_charge",
+    name: "闘気解放",
+    category: "buff",
+    element: "fire",
+    target: "self",
+    buffStat: "atk",
+    buffValue: 1.35,
+    description: "自身の物攻・特攻を1.35倍に強化。"
+  },
+  sk_aqua_guard: {
+    id: "sk_aqua_guard",
+    name: "蒼壁の守護陣",
+    category: "buff",
+    element: "water",
+    target: "all_allies",
+    buffStat: "def",
+    buffValue: 1.3,
+    description: "味方全体の物防・特防を1.30倍に強化。"
+  },
+  sk_wind_cheer: {
+    id: "sk_wind_cheer",
+    name: "追い風の鼓舞",
+    category: "buff",
+    element: "wind",
     target: "all_allies",
     buffStat: "speed",
-    buffFlat: 28,
-    description: "味方全員の速度を+28上昇させ行動順を早める"
+    buffValue: 12,
+    description: "味方全体の速度を+12上昇させ行動順を早める。"
+  },
+  sk_battle_hymn: {
+    id: "sk_battle_hymn",
+    name: "勝利の戦歌",
+    category: "buff",
+    element: "light",
+    target: "all_allies",
+    buffStat: "atk",
+    buffValue: 1.25,
+    description: "味方全体の物攻・特攻を1.25倍に引き上げる。"
   }
 };
 
-export function getSkillMaster(skillId) {
-  return SKILLS[skillId] || null;
-}
-
-// ==========================================
-// 味方キャラクターマスターデータ（role付き）
-// ==========================================
+/**
+ * 味方キャラクター定義（全員6個の習得技から4つを選択して編成）
+ */
 export const ALLIES = [
   {
-    id: "ally_kain",
-    name: "烈火の剣士カイン",
+    id: "ally_leon",
+    name: "レオン・紅蓮の剣士",
     element: "fire",
-    role: "attacker",
+    role: "attack",
+    unlockedByDefault: true,
     unlockCost: 0,
-    hireCost: 120,
-    cardSlots: 2,
-    baseStats: {
-      hp: 340,
-      physAtk: 118,
-      physDef: 76,
-      specAtk: 55,
-      specDef: 64,
-      speed: 98
-    },
+    baseStats: { maxHp: 320, physAtk: 58, specAtk: 30, physDef: 28, specDef: 24, speed: 36 },
+    defaultSkills: ["sk_slash", "sk_flame_burst", "sk_crimson_cleave", "sk_power_charge"],
     learnableSkills: [
-      "skl_flame_slash",
-      "skl_meteor_cleave",
-      "skl_war_anthem",
-      "skl_shield_bash"
+      "sk_slash",
+      "sk_flame_burst",
+      "sk_crimson_cleave",
+      "sk_power_charge",
+      "sk_heavy_blow",
+      "sk_battle_hymn"
     ]
   },
   {
-    id: "ally_lyra",
-    name: "蒼氷の魔導士ライラ",
+    id: "ally_mira",
+    name: "ミラ・蒼氷の守護騎士",
     element: "water",
-    role: "attacker",
+    role: "defense",
+    unlockedByDefault: true,
     unlockCost: 0,
-    hireCost: 120,
-    cardSlots: 2,
-    baseStats: {
-      hp: 295,
-      physAtk: 50,
-      physDef: 64,
-      specAtk: 126,
-      specDef: 88,
-      speed: 106
-    },
+    baseStats: { maxHp: 430, physAtk: 32, specAtk: 36, physDef: 52, specDef: 48, speed: 24 },
+    defaultSkills: ["sk_shield_bash", "sk_aqua_lance", "sk_aqua_guard", "sk_heal_light"],
     learnableSkills: [
-      "skl_aqua_lance",
-      "skl_blizzard_nova",
-      "skl_holy_ray",
-      "skl_tailwind_song"
+      "sk_shield_bash",
+      "sk_aqua_lance",
+      "sk_tidal_wave",
+      "sk_aqua_guard",
+      "sk_heal_light",
+      "sk_heavy_blow"
     ]
   },
   {
-    id: "ally_seraphina",
-    name: "聖光の神官セラフィナ（補助）",
-    element: "light",
-    role: "support",
-    unlockCost: 0,
-    hireCost: 130,
-    cardSlots: 2,
-    baseStats: {
-      hp: 310,
-      physAtk: 48,
-      physDef: 74,
-      specAtk: 108,
-      specDef: 102,
-      speed: 102
-    },
-    learnableSkills: [
-      "skl_holy_heal",
-      "skl_sanctuary_wave",
-      "skl_aegis_fortress",
-      "skl_holy_ray"
-    ]
-  },
-  {
-    id: "ally_garrick",
-    name: "鉄壁の重装騎士ガリック",
-    element: "none",
-    role: "defender",
-    unlockCost: 150,
-    hireCost: 150,
-    cardSlots: 2,
-    baseStats: {
-      hp: 450,
-      physAtk: 88,
-      physDef: 122,
-      specAtk: 45,
-      specDef: 105,
-      speed: 74
-    },
-    learnableSkills: [
-      "skl_aegis_fortress",
-      "skl_shield_bash",
-      "skl_war_anthem",
-      "skl_flame_slash"
-    ]
-  },
-  {
-    id: "ally_sylphie",
-    name: "疾風の吟遊詩人シルフィ",
+    id: "ally_sylph",
+    name: "シルフィ・翠風の祈祷師",
     element: "wind",
     role: "support",
-    unlockCost: 220,
-    hireCost: 170,
-    cardSlots: 2,
-    baseStats: {
-      hp: 300,
-      physAtk: 68,
-      physDef: 70,
-      specAtk: 98,
-      specDef: 92,
-      speed: 122
-    },
+    unlockedByDefault: true,
+    unlockCost: 0,
+    baseStats: { maxHp: 285, physAtk: 24, specAtk: 50, physDef: 26, specDef: 38, speed: 44 },
+    defaultSkills: ["sk_gale_shot", "sk_tempest_storm", "sk_heal_all", "sk_wind_cheer"],
     learnableSkills: [
-      "skl_tailwind_song",
-      "skl_sanctuary_wave",
-      "skl_war_anthem",
-      "skl_tempest_aria"
+      "sk_gale_shot",
+      "sk_tempest_storm",
+      "sk_heal_light",
+      "sk_heal_all",
+      "sk_wind_cheer",
+      "sk_battle_hymn"
     ]
   },
   {
-    id: "ally_velvet",
-    name: "常闇の処刑人ヴェルヴェット",
-    element: "dark",
-    role: "attacker",
-    unlockCost: 300,
-    hireCost: 210,
-    cardSlots: 3,
-    baseStats: {
-      hp: 330,
-      physAtk: 136,
-      physDef: 70,
-      specAtk: 85,
-      specDef: 72,
-      speed: 114
-    },
+    id: "ally_lumina",
+    name: "ルミナ・聖光の魔導姫",
+    element: "light",
+    role: "support",
+    unlockedByDefault: false,
+    unlockCost: 220,
+    baseStats: { maxHp: 295, physAtk: 22, specAtk: 56, physDef: 28, specDef: 42, speed: 38 },
+    defaultSkills: ["sk_holy_ray", "sk_heal_all", "sk_battle_hymn", "sk_aqua_guard"],
     learnableSkills: [
-      "skl_abyss_execute",
-      "skl_shadow_reap",
-      "skl_gale_thrust",
-      "skl_war_anthem"
+      "sk_holy_ray",
+      "sk_heal_light",
+      "sk_heal_all",
+      "sk_battle_hymn",
+      "sk_aqua_guard",
+      "sk_wind_cheer"
+    ]
+  },
+  {
+    id: "ally_noctis",
+    name: "ノクティス・深淵の双刃",
+    element: "dark",
+    role: "attack",
+    unlockedByDefault: false,
+    unlockCost: 280,
+    baseStats: { maxHp: 305, physAtk: 54, specAtk: 52, physDef: 24, specDef: 26, speed: 46 },
+    defaultSkills: ["sk_shadow_edge", "sk_abyss_nova", "sk_heavy_blow", "sk_power_charge"],
+    learnableSkills: [
+      "sk_shadow_edge",
+      "sk_abyss_nova",
+      "sk_heavy_blow",
+      "sk_power_charge",
+      "sk_slash",
+      "sk_gale_shot"
     ]
   }
 ];
 
-const ALLY_MAP = new Map(ALLIES.map(a => [a.id, a]));
-
-export function getAllyMaster(allyId) {
-  return ALLY_MAP.get(allyId) || null;
-}
-
-export function createAllyState(allyId) {
-  const master = getAllyMaster(allyId);
-  if (!master) return null;
-  return {
-    allyId: master.id,
-    equippedWeaponUid: null,
-    equippedCardUids: [],
-    selectedSkills: master.learnableSkills.slice(0, 4)
-  };
-}
-
-export function changeCharacterSkill(allyState, slotIndex, newSkillId) {
-  if (!allyState || !Array.isArray(allyState.selectedSkills)) return;
-  const existingIdx = allyState.selectedSkills.indexOf(newSkillId);
-  if (existingIdx !== -1 && existingIdx !== slotIndex) {
-    const temp = allyState.selectedSkills[slotIndex];
-    allyState.selectedSkills[slotIndex] = newSkillId;
-    allyState.selectedSkills[existingIdx] = temp;
-  } else {
-    allyState.selectedSkills[slotIndex] = newSkillId;
-  }
-}
-
-export function formatStatsShort(stats) {
-  if (!stats) return "";
-  return `HP:${stats.hp} 物攻:${stats.physAtk} 特攻:${stats.specAtk} 速度:${stats.speed}`;
-}
-
-// ==========================================
-// 敵マスターデータ
-// ==========================================
 export const ENEMIES = {
-  enm_flame_ogre: {
-    id: "enm_flame_ogre",
-    name: "炎鬼オーガ",
-    element: "fire",
-    goldReward: 55,
-    baseStats: {
-      hp: 460,
-      physAtk: 105,
-      physDef: 72,
-      specAtk: 55,
-      specDef: 60,
-      speed: 78
-    },
-    skills: ["skl_flame_slash", "skl_shield_bash"]
-  },
-  enm_storm_griffin: {
-    id: "enm_storm_griffin",
-    name: "烈風グリフォン",
-    element: "wind",
-    goldReward: 65,
-    baseStats: {
-      hp: 410,
-      physAtk: 102,
-      physDef: 68,
-      specAtk: 88,
-      specDef: 74,
-      speed: 118
-    },
-    skills: ["skl_gale_thrust", "skl_tempest_aria"]
-  },
-  enm_abyss_siren: {
-    id: "enm_abyss_siren",
-    name: "深淵セイレーン",
-    element: "water",
-    goldReward: 70,
-    baseStats: {
-      hp: 430,
-      physAtk: 60,
-      physDef: 70,
-      specAtk: 116,
-      specDef: 92,
-      speed: 96
-    },
-    skills: ["skl_aqua_lance", "skl_blizzard_nova"]
-  },
-  enm_radiant_golem: {
-    id: "enm_radiant_golem",
-    name: "白亜の聖像ゴーレム",
-    element: "light",
-    goldReward: 85,
-    baseStats: {
-      hp: 640,
-      physAtk: 112,
-      physDef: 115,
-      specAtk: 85,
-      specDef: 105,
-      speed: 62
-    },
-    skills: ["skl_shield_bash", "skl_holy_ray"]
-  },
-  enm_demon_overlord: {
-    id: "enm_demon_overlord",
-    name: "虚無の魔王ヴァルガス",
-    element: "dark",
-    goldReward: 180,
-    baseStats: {
-      hp: 1150,
-      physAtk: 142,
-      physDef: 98,
-      specAtk: 138,
-      specDef: 98,
-      speed: 112
-    },
-    skills: ["skl_abyss_execute", "skl_shadow_reap", "skl_blizzard_nova"]
-  }
+  enm_flame_ogre: { id: "enm_flame_ogre", name: "紅蓮オーガ", element: "fire" },
+  enm_storm_griffin: { id: "enm_storm_griffin", name: "疾風グリフォン", element: "wind" },
+  enm_abyss_siren: { id: "enm_abyss_siren", name: "深淵セイレーン", element: "water" },
+  enm_radiant_golem: { id: "enm_radiant_golem", name: "聖光ゴーレム", element: "light" },
+  enm_demon_overlord: { id: "enm_demon_overlord", name: "虚無の魔王ヴァルガス", element: "dark" }
 };
 
-export function getEnemyMaster(enemyId) {
-  return ENEMIES[enemyId] || null;
+export function getSkillMaster(skillId) {
+  return SKILLS[skillId] || SKILLS.sk_slash;
+}
+
+export function getRoleMaster(roleId) {
+  return ROLES[roleId] || ROLES.attack;
+}
+
+export function getAllyMaster(allyId) {
+  return ALLIES.find(a => a.id === allyId) || null;
+}
+
+export function getElementBadgeHtml(element) {
+  const el = element || "none";
+  const label = ELEMENT_NAMES[el] || "無";
+  return `<span class="elem-badge elem-${el}">${label}</span>`;
+}
+
+export function getRoleBadgeHtml(role) {
+  const r = getRoleMaster(role);
+  return `<span class="role-badge role-${r.id}">${r.name}</span>`;
+}
+
+export function getElementMultiplier(atkElem, defElem) {
+  if (!atkElem || !defElem || atkElem === "none" || defElem === "none") return 1.0;
+  if (
+    (atkElem === "fire" && defElem === "wind") ||
+    (atkElem === "wind" && defElem === "water") ||
+    (atkElem === "water" && defElem === "fire")
+  ) {
+    return 1.3;
+  }
+  if (
+    (atkElem === "light" && defElem === "dark") ||
+    (atkElem === "dark" && defElem === "light")
+  ) {
+    return 1.3;
+  }
+  if (
+    (atkElem === "fire" && defElem === "water") ||
+    (atkElem === "water" && defElem === "wind") ||
+    (atkElem === "wind" && defElem === "fire")
+  ) {
+    return 0.8;
+  }
+  return 1.0;
 }
