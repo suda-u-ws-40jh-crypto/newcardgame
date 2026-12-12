@@ -1,5 +1,5 @@
 // ==========================================
-// ui_flow.js : 画面遷移・モーダル・パック開封＆4部位装備編集・リザルト＆持ち帰り選択
+// ui_flow.js : 画面遷移・モーダル・パック連続めくり演出・リザルト＆持ち帰り選択（+10枚＆使用済対応）
 // ==========================================
 
 import {
@@ -32,6 +32,10 @@ import {
   getAllEquippedEquipmentUids,
   getAllyEquippedItem
 } from "./state.js";
+
+import {
+  recordRunAcquiredCard
+} from "./system.js";
 
 let isFlowStaticEventsBound = false;
 let currentFinishPackCallback = null;
@@ -100,7 +104,7 @@ export function closeModal() {
 }
 
 /**
- * フロー系静的イベントの初期化（モーダル閉じる・パック完了・リザルト帰還）
+ * フロー系静的イベントの初期化
  */
 function ensureFlowStaticEvents() {
   if (isFlowStaticEventsBound) return;
@@ -133,7 +137,7 @@ function ensureFlowStaticEvents() {
 }
 
 // ==========================================
-// 1. ウェーブクリア・カードパック開封画面 (#screen-pack)
+// 1. ウェーブクリア・カードパック開封画面（バババババッ！連続高速めくり演出）
 // ==========================================
 
 export function openWavePackScreen({ onFinishPack } = {}) {
@@ -145,16 +149,17 @@ export function openWavePackScreen({ onFinishPack } = {}) {
     currentFinishPackCallback = onFinishPack;
   }
 
-  const luckLv = saveData.upgrades?.luckLevel || 0;
+  const baseLuck = saveData.upgrades?.luckLevel || 0;
+  const hardBonus = runState.difficulty === "hard" ? 2 : 0;
   const drawCount = getCurrentPackDrawCount();
-  const drawnCards = generatePackCards(drawCount, luckLv);
+  const drawnCards = generatePackCards(drawCount, baseLuck + hardBonus);
 
   saveData.ownedCards.push(...drawnCards);
-  if (!Array.isArray(runState.acquiredCardsThisRun)) {
-    runState.acquiredCardsThisRun = [];
+  for (const c of drawnCards) {
+    recordRunAcquiredCard(c);
   }
-  runState.acquiredCardsThisRun.push(...drawnCards);
   runState.currentPackCards = drawnCards;
+  runState.shouldAnimatePackFlip = true;
 
   persistSaveData();
   switchScreen("screen-pack", `WAVE ${runState.battleState?.waveNumber || 1} クリア報酬パック`);
@@ -172,11 +177,39 @@ export function renderPackScreen() {
   const container = document.getElementById("pack-cards-container");
   if (container) {
     container.innerHTML = "";
-    for (const cInst of packCards) {
+    const animateNow = Boolean(runState.shouldAnimatePackFlip);
+    runState.shouldAnimatePackFlip = false;
+
+    packCards.forEach((cInst, idx) => {
       const resolved = resolveCard(cInst);
-      if (!resolved) continue;
+      if (!resolved) return;
+      const wrapper = document.createElement("div");
+      wrapper.className = animateNow
+        ? "pack-card-flip-wrapper is-dealing"
+        : "pack-card-flip-wrapper";
+      wrapper.style.setProperty("--deal-idx", String(idx));
+
       const cardEl = createCardElement(cInst);
-      container.appendChild(cardEl);
+      wrapper.appendChild(cardEl);
+      container.appendChild(wrapper);
+    });
+
+    // 再めくり演出ボタンをコンテナ直下に配置
+    let replayRow = document.getElementById("pack-replay-flip-row");
+    if (!replayRow && container.parentElement) {
+      replayRow = document.createElement("div");
+      replayRow.id = "pack-replay-flip-row";
+      replayRow.style.cssText = "display:flex; justify-content:flex-end; margin-bottom:10px;";
+      replayRow.innerHTML = `
+        <button type="button" class="btn btn-small btn-secondary" id="btn-replay-pack-flip">
+          ⚡ もう一度めくる演出を見る
+        </button>
+      `;
+      container.insertAdjacentElement("afterend", replayRow);
+      replayRow.querySelector("#btn-replay-pack-flip")?.addEventListener("click", () => {
+        runState.shouldAnimatePackFlip = true;
+        renderPackScreen();
+      });
     }
   }
 
@@ -548,7 +581,7 @@ function openCharCardSlotModal(allyId, onUpdated) {
 }
 
 // ==========================================
-// 2. ステージクリア・リザルト＆持ち帰り選択画面 (#screen-result)
+// 2. ステージクリア・リザルト＆持ち帰り選択画面（+10枚＆使用済カード対応）
 // ==========================================
 
 function evaluateRunResult(runState, isVictory) {
@@ -559,21 +592,21 @@ function evaluateRunResult(runState, isVictory) {
   if (!isVictory) {
     return {
       rank: isEndless && waveCleared >= 5 ? "B" : "D",
-      maxCarryover: isEndless ? Math.min(5, Math.floor(waveCleared / 2)) : 1
+      maxCarryover: (isEndless ? Math.min(5, Math.floor(waveCleared / 2)) : 1) + 10
     };
   }
 
   if (isEndless) {
     return {
       rank: waveCleared >= 10 ? "S+" : waveCleared >= 6 ? "S" : "A",
-      maxCarryover: Math.min(6, 2 + Math.floor(waveCleared / 2))
+      maxCarryover: Math.min(6, 2 + Math.floor(waveCleared / 2)) + 10
     };
   }
 
-  if (totalTurns <= 8) return { rank: "S", maxCarryover: 4 };
-  if (totalTurns <= 12) return { rank: "A", maxCarryover: 3 };
-  if (totalTurns <= 18) return { rank: "B", maxCarryover: 2 };
-  return { rank: "C", maxCarryover: 1 };
+  if (totalTurns <= 8) return { rank: "S", maxCarryover: 14 };
+  if (totalTurns <= 12) return { rank: "A", maxCarryover: 13 };
+  if (totalTurns <= 18) return { rank: "B", maxCarryover: 12 };
+  return { rank: "C", maxCarryover: 11 };
 }
 
 export function openResultScreen({ isVictory = true, onReturnHome } = {}) {
@@ -604,10 +637,9 @@ export function openResultScreen({ isVictory = true, onReturnHome } = {}) {
     }
   }
 
-  const survivingAcquired = (runState.acquiredCardsThisRun || []).filter(acq =>
-    saveData.ownedCards.some(c => c.uid === acq.uid)
-  );
-  runState.resultMeta.selectedCarryoverUids = survivingAcquired
+  // バトル中に消費したカードも含めて候補リスト化
+  const candidateCards = runState.acquiredCardsThisRun || [];
+  runState.resultMeta.selectedCarryoverUids = candidateCards
     .slice(0, maxCarryover)
     .map(c => c.uid);
 
@@ -649,36 +681,44 @@ export function renderResultScreen() {
   if (!listEl) return;
   listEl.innerHTML = "";
 
-  const survivingAcquired = (runState.acquiredCardsThisRun || []).filter(acq =>
-    saveData.ownedCards.some(c => c.uid === acq.uid)
-  );
+  // 使用済カードも含め、今回の探索で獲得・使用したカード全件を表示
+  const candidateCards = runState.acquiredCardsThisRun || [];
 
-  if (survivingAcquired.length === 0) {
-    listEl.innerHTML = `<p class="sub-text">今回の探索で新たに残っているカードはありません。</p>`;
+  if (candidateCards.length === 0) {
+    listEl.innerHTML = `<p class="sub-text">今回の探索で獲得・使用した持ち帰り対象カードはありません。</p>`;
     return;
   }
 
-  for (const acq of survivingAcquired) {
-    const cInst = saveData.ownedCards.find(c => c.uid === acq.uid);
-    if (!cInst) continue;
-    const isSelected = selectedCarryoverUids.includes(cInst.uid);
+  for (const acq of candidateCards) {
+    const liveInst = saveData.ownedCards.find(c => c.uid === acq.uid);
+    const displayInst = liveInst || acq;
+    const isConsumed = !liveInst || Boolean(acq.consumedInBattle);
+    const isSelected = selectedCarryoverUids.includes(displayInst.uid);
 
-    const cardEl = createCardElement(cInst);
+    const cardEl = createCardElement(displayInst);
     cardEl.style.cursor = "pointer";
+
+    if (isConsumed) {
+      const usedTag = document.createElement("div");
+      usedTag.className = "consumed-restore-badge";
+      usedTag.textContent = "🔥 バトル使用済（持ち帰り復元可）";
+      cardEl.appendChild(usedTag);
+    }
+
     if (isSelected) {
       cardEl.classList.add("consume-checked");
       const badge = document.createElement("div");
       badge.className = "consume-tag";
-      badge.textContent = "✓ 持ち帰り選択中";
+      badge.textContent = isConsumed ? "✓ 復元して持ち帰り" : "✓ 持ち帰り選択中";
       cardEl.appendChild(badge);
     }
 
     cardEl.addEventListener("click", () => {
-      const idx = selectedCarryoverUids.indexOf(cInst.uid);
+      const idx = selectedCarryoverUids.indexOf(displayInst.uid);
       if (idx !== -1) {
         selectedCarryoverUids.splice(idx, 1);
       } else if (selectedCarryoverUids.length < maxCarryover) {
-        selectedCarryoverUids.push(cInst.uid);
+        selectedCarryoverUids.push(displayInst.uid);
       } else {
         alert(`持ち帰り上限は ${maxCarryover} 枚までです。他のカードの選択を解除してください。`);
         return;
@@ -694,8 +734,23 @@ function finalizeCarryoverAndReturnHome() {
   const { saveData, runState } = appState;
   if (saveData && runState && runState.resultMeta) {
     const keepSet = new Set(runState.resultMeta.selectedCarryoverUids || []);
+    const allRunCards = runState.acquiredCardsThisRun || [];
+
+    // 1. 持ち帰り選択されたカードのうち、バトル中に消費されたものは復元して手持ちへ戻す
+    for (const acq of allRunCards) {
+      if (keepSet.has(acq.uid)) {
+        const alreadyOwned = saveData.ownedCards.some(c => c.uid === acq.uid);
+        if (!alreadyOwned) {
+          const restored = JSON.parse(JSON.stringify(acq));
+          delete restored.consumedInBattle;
+          saveData.ownedCards.push(restored);
+        }
+      }
+    }
+
+    // 2. 持ち帰り選択されなかった探索入手カードは手持ち・装備から除外
     const discardUids = new Set(
-      (runState.acquiredCardsThisRun || [])
+      allRunCards
         .map(c => c.uid)
         .filter(uid => !keepSet.has(uid))
     );
