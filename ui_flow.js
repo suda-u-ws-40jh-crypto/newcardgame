@@ -1,785 +1,765 @@
 // ==========================================
-// ui_flow.js : 画面遷移・モーダル・パック連続めくり演出・リザルト＆持ち帰り選択（+10枚＆使用済対応）
+// ui_flow.js : モーダル・装備カード挿入(10枚ページング&検索)・WAVE/ステージクリア報酬(装備ドロップ&エンドレス持ち帰り制限)
 // ==========================================
-
-import {
-  generatePackCards,
-  createCardElement,
-  resolveCard,
-  formatPlusText,
-  formatMinusText
-} from "./card.js";
-
-import {
-  getElementBadgeHtml,
-  getRoleBadgeHtml
-} from "./character.js";
-
-import {
-  resolveEquipment,
-  formatWeaponStats
-} from "./weapon.js";
 
 import {
   appState,
   EQUIP_SLOT_KEYS,
   EQUIP_SLOT_LABELS,
-  getMaxSocketsPerEquipment,
-  getCurrentPackDrawCount,
   persistSaveData,
-  clearSuspendedBattleRun,
   getAllEquippedCardUids,
-  getAllEquippedEquipmentUids,
-  getAllyEquippedItem
+  getAllyEquippedItem,
+  getMaxSocketsPerEquipment,
+  getCurrentPackDrawCount
 } from "./state.js";
 
 import {
-  recordRunAcquiredCard
+  getElementBadgeHtml
+} from "./character.js";
+
+import {
+  resolveCard,
+  createCardElement,
+  groupCardsIntoStacks,
+  paginateItems,
+  filterCardStacks,
+  generateRandomCardInstance
+} from "./card.js";
+
+import {
+  resolveEquipment,
+  formatWeaponStats,
+  generateDropEquipment
+} from "./weapon.js";
+
+import {
+  registerEndlessTempCards,
+  cleanupEndlessTempCards,
+  generateWaveEnemies
 } from "./system.js";
 
-let isFlowStaticEventsBound = false;
-let currentFinishPackCallback = null;
-let currentReturnHomeCallback = null;
-
 /**
- * 上部ヘッダーの所持金・所持カード枚数を最新化
+ * グローバルヘッダー（所持ゴールド・カード数）の同期
  */
 export function syncGlobalHeaderStats() {
   const { saveData } = appState;
   if (!saveData) return;
-  const goldEl = document.getElementById("player-gold");
-  const countEl = document.getElementById("total-cards-count");
-  if (goldEl) goldEl.textContent = saveData.gold ?? 0;
-  if (countEl) countEl.textContent = (saveData.ownedCards || []).length;
+
+  const goldEl = document.getElementById("header-gold") || document.getElementById("gold-display");
+  if (goldEl) {
+    goldEl.textContent = `${saveData.gold || 0} G`;
+  }
+
+  const cardCountEl = document.getElementById("header-card-count");
+  if (cardCountEl) {
+    cardCountEl.textContent = `${(saveData.ownedCards || []).length} 枚`;
+  }
 }
 
 /**
- * アクティブ画面の切り替え
+ * 汎用モーダル表示
  */
-export function switchScreen(screenId, badgeText = "") {
-  document.querySelectorAll(".screen").forEach(el => {
-    el.classList.remove("active");
-  });
-  const target = document.getElementById(screenId);
-  if (target) {
-    target.classList.add("active");
+export function openModal(title, renderBodyFn, onCloseCallback = null) {
+  let overlay = document.getElementById("modal-overlay");
+  if (!overlay) {
+    overlay = document.createElement("div");
+    overlay.id = "modal-overlay";
+    document.body.appendChild(overlay);
   }
 
-  const badge = document.getElementById("mode-badge");
-  if (badge && badgeText) {
-    badge.textContent = badgeText;
-  }
-
-  syncGlobalHeaderStats();
-  window.scrollTo({ top: 0, behavior: "smooth" });
-}
-
-/**
- * 汎用モーダルを開く
- */
-export function openModal(title, renderBodyFn) {
-  ensureFlowStaticEvents();
-
-  const overlay = document.getElementById("modal-overlay");
-  const titleEl = document.getElementById("modal-title");
-  const bodyEl = document.getElementById("modal-body");
-  if (!overlay || !titleEl || !bodyEl) return;
-
-  titleEl.textContent = title;
-  bodyEl.innerHTML = "";
-  if (typeof renderBodyFn === "function") {
-    renderBodyFn(bodyEl);
-  }
   overlay.classList.remove("hidden");
+  overlay.style.display = "flex";
+  overlay.innerHTML = `
+    <div class="modal-box" id="modal-content">
+      <div class="modal-header">
+        <h3 style="margin:0;">${title}</h3>
+        <button type="button" class="btn btn-small btn-secondary" id="btn-close-modal">✕ 閉じる</button>
+      </div>
+      <div id="modal-body-slot"></div>
+    </div>
+  `;
+
+  const close = () => {
+    overlay.style.display = "none";
+    overlay.classList.add("hidden");
+    if (typeof onCloseCallback === "function") onCloseCallback();
+  };
+
+  overlay.querySelector("#btn-close-modal")?.addEventListener("click", close);
+  const bodySlot = overlay.querySelector("#modal-body-slot");
+  if (bodySlot && typeof renderBodyFn === "function") {
+    renderBodyFn(bodySlot, close);
+  }
 }
 
-/**
- * 汎用モーダルを閉じる
- */
 export function closeModal() {
   const overlay = document.getElementById("modal-overlay");
-  const bodyEl = document.getElementById("modal-body");
-  if (overlay) overlay.classList.add("hidden");
-  if (bodyEl) bodyEl.innerHTML = "";
+  if (overlay) {
+    overlay.style.display = "none";
+    overlay.classList.add("hidden");
+  }
 }
 
 /**
- * フロー系静的イベントの初期化
+ * 装備装着後の実効ステータスを正常計算（重複加算なし・イミュータブル）
  */
-function ensureFlowStaticEvents() {
-  if (isFlowStaticEventsBound) return;
-
-  const modalOverlay = document.getElementById("modal-overlay");
-  modalOverlay?.addEventListener("click", e => {
-    if (e.target === modalOverlay) closeModal();
-  });
-
-  document.getElementById("btn-close-modal")?.addEventListener("click", () => {
-    closeModal();
-  });
-
-  document.getElementById("btn-finish-pack")?.addEventListener("click", () => {
-    if (appState.runState) {
-      appState.runState.currentPackCards = null;
-    }
-    if (typeof currentFinishPackCallback === "function") {
-      currentFinishPackCallback();
-    } else {
-      window.dispatchEvent(new CustomEvent("pack-finished"));
-    }
-  });
-
-  document.getElementById("btn-return-home")?.addEventListener("click", () => {
-    finalizeCarryoverAndReturnHome();
-  });
-
-  isFlowStaticEventsBound = true;
-}
-
-// ==========================================
-// 1. ウェーブクリア・カードパック開封画面（バババババッ！連続高速めくり演出）
-// ==========================================
-
-export function openWavePackScreen({ onFinishPack } = {}) {
-  const { saveData, runState } = appState;
-  if (!saveData || !runState) return;
-
-  ensureFlowStaticEvents();
-  if (typeof onFinishPack === "function") {
-    currentFinishPackCallback = onFinishPack;
-  }
-
-  const baseLuck = saveData.upgrades?.luckLevel || 0;
-  const hardBonus = runState.difficulty === "hard" ? 2 : 0;
-  const drawCount = getCurrentPackDrawCount();
-  const drawnCards = generatePackCards(drawCount, baseLuck + hardBonus);
-
-  saveData.ownedCards.push(...drawnCards);
-  for (const c of drawnCards) {
-    recordRunAcquiredCard(c);
-  }
-  runState.currentPackCards = drawnCards;
-  runState.shouldAnimatePackFlip = true;
-
-  persistSaveData();
-  switchScreen("screen-pack", `WAVE ${runState.battleState?.waveNumber || 1} クリア報酬パック`);
-  renderPackScreen();
-}
-
-export function renderPackScreen() {
-  const { runState } = appState;
-  if (!runState) return;
-
-  const packCards = runState.currentPackCards || [];
-  const totalCountEl = document.getElementById("pack-total-count");
-  if (totalCountEl) totalCountEl.textContent = packCards.length;
-
-  const container = document.getElementById("pack-cards-container");
-  if (container) {
-    container.innerHTML = "";
-    const animateNow = Boolean(runState.shouldAnimatePackFlip);
-    runState.shouldAnimatePackFlip = false;
-
-    packCards.forEach((cInst, idx) => {
-      const resolved = resolveCard(cInst);
-      if (!resolved) return;
-      const wrapper = document.createElement("div");
-      wrapper.className = animateNow
-        ? "pack-card-flip-wrapper is-dealing"
-        : "pack-card-flip-wrapper";
-      wrapper.style.setProperty("--deal-idx", String(idx));
-
-      const cardEl = createCardElement(cInst);
-      wrapper.appendChild(cardEl);
-      container.appendChild(wrapper);
-    });
-
-    // 再めくり演出ボタンをコンテナ直下に配置
-    let replayRow = document.getElementById("pack-replay-flip-row");
-    if (!replayRow && container.parentElement) {
-      replayRow = document.createElement("div");
-      replayRow.id = "pack-replay-flip-row";
-      replayRow.style.cssText = "display:flex; justify-content:flex-end; margin-bottom:10px;";
-      replayRow.innerHTML = `
-        <button type="button" class="btn btn-small btn-secondary" id="btn-replay-pack-flip">
-          ⚡ もう一度めくる演出を見る
-        </button>
-      `;
-      container.insertAdjacentElement("afterend", replayRow);
-      replayRow.querySelector("#btn-replay-pack-flip")?.addEventListener("click", () => {
-        runState.shouldAnimatePackFlip = true;
-        renderPackScreen();
-      });
-    }
-  }
-
-  const partyEditor = document.getElementById("pack-party-editor");
-  const partyAllies = runState.battleState?.allies || [];
-  if (partyEditor) {
-    renderPartyGearEditor(partyEditor, partyAllies, () => {
-      syncGlobalHeaderStats();
-      renderPackScreen();
-    });
-  }
-}
-
-export function renderPartyGearEditor(containerEl, alliesList, onUpdated) {
+export function calculatePreviewAllyGearStats(allyMaster) {
   const { saveData } = appState;
-  if (!containerEl || !saveData) return;
+  const allyId = allyMaster.id || allyMaster.allyId;
+  const base = allyMaster.baseStats || { physAtk: 20, specAtk: 20, physDef: 15, specDef: 15, speed: 20 };
+
+  const stats = {
+    physAtk: Number(base.physAtk || 0),
+    specAtk: Number(base.specAtk || 0),
+    physDef: Number(base.physDef || 0),
+    specDef: Number(base.specDef || 0),
+    speed: Number(base.speed || 0)
+  };
+
+  const uniqueCardUids = new Set();
+  const loadout = saveData?.allyLoadouts?.[allyId];
+
+  if (loadout) {
+    for (const cUid of loadout.charCardUids || []) {
+      uniqueCardUids.add(cUid);
+    }
+    for (const slotKey of EQUIP_SLOT_KEYS) {
+      const eqInst = getAllyEquippedItem(allyId, slotKey);
+      const resEq = resolveEquipment(eqInst);
+      if (!resEq) continue;
+      stats.physAtk += resEq.physAtk;
+      stats.specAtk += resEq.specAtk;
+      stats.physDef += resEq.physDef;
+      stats.specDef += resEq.specDef;
+      stats.speed += resEq.speed;
+      for (const cUid of resEq.socketedCardUids) {
+        uniqueCardUids.add(cUid);
+      }
+    }
+  }
+
+  const mults = { physAtk: 1, specAtk: 1, physDef: 1, specDef: 1 };
+  let speedBonus = 0;
+
+  for (const cUid of uniqueCardUids) {
+    const cInst = saveData?.ownedCards?.find(c => c.uid === cUid);
+    const rc = resolveCard(cInst);
+    if (!rc) continue;
+
+    for (const side of [rc.plus, rc.minus]) {
+      if (!side || typeof side !== "object") continue;
+      if (side.stat && typeof side.value === "number") {
+        if (side.stat === "speed") speedBonus += side.value;
+        else if (mults[side.stat] !== undefined) mults[side.stat] *= Math.abs(side.value);
+      } else {
+        for (const [k, v] of Object.entries(side)) {
+          if (typeof v !== "number") continue;
+          if (k === "speed") speedBonus += v;
+          else if (mults[k] !== undefined) mults[k] *= Math.abs(v);
+        }
+      }
+    }
+  }
+
+  return {
+    physAtk: Math.max(1, Math.round(stats.physAtk * mults.physAtk)),
+    specAtk: Math.max(1, Math.round(stats.specAtk * mults.specAtk)),
+    physDef: Math.max(1, Math.round(stats.physDef * mults.physDef)),
+    specDef: Math.max(1, Math.round(stats.specDef * mults.specDef)),
+    speed: Math.max(1, Math.round(stats.speed + speedBonus))
+  };
+}
+
+/**
+ * 出撃メンバーの4部位装備＆カード枠エディタ
+ */
+export function renderPartyGearEditor(container, partyAllies, onRefresh) {
+  const { saveData } = appState;
+  if (!container || !saveData) return;
 
   const maxSockets = getMaxSocketsPerEquipment();
-  containerEl.innerHTML = "";
+  container.innerHTML = "";
 
-  for (const ally of alliesList) {
-    const allyId = ally.allyId || ally.id;
-    if (!saveData.allyLoadouts) saveData.allyLoadouts = {};
+  for (const allyMaster of partyAllies) {
+    const allyId = allyMaster.id || allyMaster.allyId;
     if (!saveData.allyLoadouts[allyId]) {
       saveData.allyLoadouts[allyId] = {
         weapon: null,
         helmet: null,
         necklace: null,
         ring: null,
-        charCardUids: []
+        charCardUids: [],
+        selectedSkills: [...(allyMaster.defaultSkills || ["sk_slash"])]
       };
     }
-    const loadout = saveData.allyLoadouts[allyId];
 
-    const cardBox = document.createElement("div");
-    cardBox.className = "detail-chip";
-    cardBox.style.padding = "12px";
+    const preview = calculatePreviewAllyGearStats(allyMaster);
+    const block = document.createElement("div");
+    block.className = "detail-chip";
+    block.style.marginBottom = "8px";
 
-    const fourSlotsHtml = EQUIP_SLOT_KEYS.map(slotKey => {
-      const slotLabel = EQUIP_SLOT_LABELS[slotKey];
-      const eqInst = getAllyEquippedItem(allyId, slotKey);
-      const resEq = resolveEquipment(eqInst);
-
-      if (!resEq) {
-        return `
-          <div class="equip-slot-card">
-            <div class="equip-slot-header">
-              <strong>[${slotLabel}] 未装備</strong>
-              <button class="btn btn-small btn-primary btn-change-equip" data-ally="${allyId}" data-slot="${slotKey}">
-                装備する
-              </button>
-            </div>
-            <div class="sub-text" style="margin:0; font-size:0.74rem;">装備なし（スロット 0/${maxSockets}）</div>
-          </div>
-        `;
-      }
-
-      const socketedCardsHtml = resEq.socketedCardUids
-        .map(cUid => {
-          const cInst = saveData.ownedCards.find(c => c.uid === cUid);
-          const rc = resolveCard(cInst);
-          if (!rc) return "";
-          return `<span class="socket-pill">${getElementBadgeHtml(rc.element)} ${rc.name} (${rc.rarity})</span>`;
-        })
-        .join("");
-
-      return `
-        <div class="equip-slot-card">
-          <div class="equip-slot-header">
-            <span>
-              <strong>[${slotLabel}]</strong>
-              ${getElementBadgeHtml(resEq.element)}
-              <strong>${resEq.name}</strong> (${resEq.rarity})
-            </span>
-            <div style="display:flex; gap:4px;">
-              <button class="btn btn-small btn-secondary btn-change-equip" data-ally="${allyId}" data-slot="${slotKey}">変更</button>
-              <button class="btn btn-small btn-accent btn-edit-sockets" data-ally="${allyId}" data-slot="${slotKey}">
-                カード(${resEq.socketedCardUids.length}/${maxSockets})
-              </button>
-            </div>
-          </div>
-          <div class="sub-text" style="margin:2px 0 0 0; font-size:0.74rem;">${formatWeaponStats(resEq)}</div>
-          <div class="socket-chip-row">
-            ${socketedCardsHtml || `<span class="sub-text" style="margin:0; font-size:0.72rem;">挿入カードなし</span>`}
-          </div>
-        </div>
-      `;
-    }).join("");
-
-    const charCardBadges = (loadout.charCardUids || [])
-      .map(cUid => {
-        const cInst = saveData.ownedCards.find(c => c.uid === cUid);
-        const rc = resolveCard(cInst);
-        if (!rc) return "";
-        return `<span class="socket-pill">${getElementBadgeHtml(rc.element)} ${rc.name} (${rc.rarity})</span>`;
-      })
-      .join("");
-
-    cardBox.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+    block.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
         <div>
-          ${getElementBadgeHtml(ally.element)}
-          <strong style="font-size:0.98rem;">${ally.name}</strong>
-          ${getRoleBadgeHtml(ally.role)}
+          ${getElementBadgeHtml(allyMaster.element)}
+          <strong>${allyMaster.name}</strong>
         </div>
-        <button class="btn btn-small btn-secondary btn-edit-char-cards" data-ally="${allyId}">
-          キャラ枠カード編集 (${(loadout.charCardUids || []).length}/2)
-        </button>
+        <div class="sub-text" style="margin:0; font-size:0.74rem; color:#7dd3fc;">
+          実効値 ▶ 物攻:<strong>${preview.physAtk}</strong> / 特攻:<strong>${preview.specAtk}</strong> / 物防:<strong>${preview.physDef}</strong> / 特防:<strong>${preview.specDef}</strong> / 速度:<strong>${preview.speed}</strong>
+        </div>
       </div>
+      <div class="four-equip-grid">
+        ${EQUIP_SLOT_KEYS.map(slotKey => {
+          const eqInst = getAllyEquippedItem(allyId, slotKey);
+          const resEq = resolveEquipment(eqInst);
+          const socketCount = resEq ? resEq.socketedCardUids.length : 0;
 
-      <div class="four-equip-grid">${fourSlotsHtml}</div>
+          const socketChips = resEq
+            ? resEq.socketedCardUids
+                .map(cUid => {
+                  const rc = resolveCard(saveData.ownedCards.find(c => c.uid === cUid));
+                  return rc
+                    ? `<span class="socket-pill">${getElementBadgeHtml(rc.element)}${rc.name}</span>`
+                    : "";
+                })
+                .join("")
+            : "";
 
-      <div style="margin-top:6px; display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-size:0.76rem;">
-        <span style="color:#93c5fd; font-weight:bold;">キャラ枠カード:</span>
-        ${charCardBadges || `<span class="sub-text" style="margin:0;">なし</span>`}
+          return `
+            <div class="equip-slot-card">
+              <div class="equip-slot-header">
+                <strong>${EQUIP_SLOT_LABELS[slotKey]}</strong>
+                <button type="button" class="btn btn-small btn-secondary btn-change-equip"
+                        data-ally="${allyId}" data-slot="${slotKey}">
+                  装備変更
+                </button>
+              </div>
+              ${
+                resEq
+                  ? `
+                <div style="margin-top:4px; font-size:0.8rem;">
+                  ${getElementBadgeHtml(resEq.element)}<strong>${resEq.name}</strong>
+                  <span class="card-rarity">${resEq.rarity}</span>
+                </div>
+                <div class="sub-text" style="font-size:0.71rem;">${formatWeaponStats(resEq)}</div>
+                <div class="socket-chip-row">
+                  ${socketChips || `<span class="sub-text" style="font-size:0.7rem; margin:0;">カード未挿入</span>`}
+                </div>
+                <button type="button" class="btn btn-small btn-primary btn-edit-sockets"
+                        data-equip-uid="${resEq.uid}"
+                        style="width:100%; margin-top:6px;">
+                  🃏 カード挿入・検索 (${socketCount}/${maxSockets}枠)
+                </button>
+              `
+                  : `<div class="sub-text" style="font-size:0.74rem; margin-top:4px;">未装備</div>`
+              }
+            </div>
+          `;
+        }).join("")}
       </div>
     `;
 
-    cardBox.querySelectorAll(".btn-change-equip").forEach(btn => {
+    block.querySelectorAll(".btn-change-equip").forEach(btn => {
       btn.addEventListener("click", () => {
-        openEquipmentSelectModal(btn.dataset.ally, btn.dataset.slot, onUpdated);
+        openEquipSelectModal(btn.dataset.ally, btn.dataset.slot, onRefresh);
       });
     });
 
-    cardBox.querySelectorAll(".btn-edit-sockets").forEach(btn => {
+    block.querySelectorAll(".btn-edit-sockets").forEach(btn => {
       btn.addEventListener("click", () => {
-        openEquipmentSocketModal(btn.dataset.ally, btn.dataset.slot, onUpdated);
+        openEquipmentSocketModal(btn.dataset.equipUid, onRefresh);
       });
     });
 
-    cardBox.querySelectorAll(".btn-edit-char-cards").forEach(btn => {
-      btn.addEventListener("click", () => {
-        openCharCardSlotModal(btn.dataset.ally, onUpdated);
-      });
-    });
-
-    containerEl.appendChild(cardBox);
+    container.appendChild(block);
   }
 }
 
-function openEquipmentSelectModal(allyId, slotKey, onUpdated) {
+/**
+ * 装備部位の変更モーダル
+ */
+function openEquipSelectModal(allyId, slotKey, onRefresh) {
   const { saveData } = appState;
-  const slotLabel = EQUIP_SLOT_LABELS[slotKey] || "装備";
-  const loadout = saveData.allyLoadouts[allyId];
-  const currentEqUid = loadout?.[slotKey] || null;
-  const equippedElsewhere = getAllEquippedEquipmentUids();
+  const currentUid = saveData.allyLoadouts?.[allyId]?.[slotKey] || null;
 
-  const candidates = (saveData.ownedEquipments || []).filter(eq => {
-    const res = resolveEquipment(eq);
-    if (!res || res.slot !== slotKey) return false;
-    return eq.uid === currentEqUid || !equippedElsewhere.includes(eq.uid);
-  });
-
-  openModal(`${slotLabel}の変更`, bodyEl => {
-    if (currentEqUid) {
-      const unequipBtn = document.createElement("button");
-      unequipBtn.className = "btn btn-danger btn-small";
-      unequipBtn.textContent = `現在の${slotLabel}を外す`;
-      unequipBtn.addEventListener("click", () => {
-        loadout[slotKey] = null;
-        persistSaveData();
-        closeModal();
-        if (onUpdated) onUpdated();
-      });
-      bodyEl.appendChild(unequipBtn);
+  // 他キャラが装備している装備UIDを把握
+  const usedByOther = new Set();
+  for (const [aId, ld] of Object.entries(saveData.allyLoadouts || {})) {
+    if (aId === allyId) continue;
+    for (const sk of EQUIP_SLOT_KEYS) {
+      if (ld?.[sk]) usedByOther.add(ld[sk]);
     }
+  }
+
+  const candidates = (saveData.ownedEquipments || []).filter(
+    eq => eq.slot === slotKey && !usedByOther.has(eq.uid)
+  );
+
+  openModal(`${EQUIP_SLOT_LABELS[slotKey]} の選択`, (bodyEl, close) => {
+    const unequipBtn = document.createElement("button");
+    unequipBtn.className = "btn btn-small btn-danger";
+    unequipBtn.style.marginBottom = "10px";
+    unequipBtn.textContent = "装備を外す（未装備にする）";
+    unequipBtn.addEventListener("click", () => {
+      saveData.allyLoadouts[allyId][slotKey] = null;
+      persistSaveData();
+      close();
+      if (onRefresh) onRefresh();
+    });
+    bodyEl.appendChild(unequipBtn);
 
     if (candidates.length === 0) {
-      const emptyMsg = document.createElement("p");
-      emptyMsg.className = "sub-text";
-      emptyMsg.textContent = `装備可能な${slotLabel}が倉庫にありません。`;
-      bodyEl.appendChild(emptyMsg);
+      const p = document.createElement("p");
+      p.className = "sub-text";
+      p.textContent = `装備可能な「${EQUIP_SLOT_LABELS[slotKey]}」がありません。ステージクリアやショップで獲得できます。`;
+      bodyEl.appendChild(p);
       return;
     }
 
-    for (const eqInst of candidates) {
-      const res = resolveEquipment(eqInst);
-      const isCurrent = eqInst.uid === currentEqUid;
+    for (const eq of candidates) {
+      const resEq = resolveEquipment(eq);
+      const isCurrent = eq.uid === currentUid;
       const row = document.createElement("div");
       row.className = "detail-chip";
-      row.style.cssText = "display:flex; justify-content:space-between; align-items:center; gap:8px;";
+      row.style.cssText = `display:flex; justify-content:space-between; align-items:center; gap:8px; ${
+        isCurrent ? "border-color:#38bdf8;" : ""
+      }`;
       row.innerHTML = `
         <div>
-          ${getElementBadgeHtml(res.element)}
-          <strong>${res.name}</strong> (${res.rarity})
-          <div class="sub-text" style="margin:2px 0 0 0; font-size:0.76rem;">${formatWeaponStats(res)}</div>
+          ${getElementBadgeHtml(resEq.element)}
+          <strong>${resEq.name}</strong>
+          <span class="card-rarity">${resEq.rarity}</span>
+          <div class="sub-text" style="font-size:0.75rem;">${formatWeaponStats(resEq)}（カード枠: ${resEq.socketedCardUids.length}枚挿入中）</div>
         </div>
-        <button class="btn btn-small ${isCurrent ? "btn-secondary" : "btn-primary"}" ${isCurrent ? "disabled" : ""}>
-          ${isCurrent ? "装備中" : "これに装備変更"}
+        <button class="btn btn-small ${isCurrent ? "btn-secondary" : "btn-primary"}">
+          ${isCurrent ? "装備中" : "装備する"}
         </button>
       `;
       row.querySelector("button")?.addEventListener("click", () => {
-        loadout[slotKey] = eqInst.uid;
+        saveData.allyLoadouts[allyId][slotKey] = eq.uid;
         persistSaveData();
-        closeModal();
-        if (onUpdated) onUpdated();
+        close();
+        if (onRefresh) onRefresh();
       });
       bodyEl.appendChild(row);
     }
   });
 }
 
-function openEquipmentSocketModal(allyId, slotKey, onUpdated) {
+/**
+ * 武器・装備へのカード挿入モーダル（10枚ページング＋同一カード重ね表示＋レア度/属性/プラス/マイナス検索付き）
+ */
+export function openEquipmentSocketModal(equipUid, onRefresh) {
   const { saveData } = appState;
-  const eqInst = getAllyEquippedItem(allyId, slotKey);
-  const resEq = resolveEquipment(eqInst);
-  if (!eqInst || !resEq) return;
+  const eqInst = (saveData.ownedEquipments || []).find(e => e.uid === equipUid);
+  if (!eqInst) return;
+  if (!Array.isArray(eqInst.socketedCardUids)) {
+    eqInst.socketedCardUids = [];
+  }
 
   const maxSockets = getMaxSocketsPerEquipment();
-  const slotLabel = EQUIP_SLOT_LABELS[slotKey] || "装備";
-
-  openModal(`${slotLabel}『${resEq.name}』のカード枠編集（最大${maxSockets}枠）`, bodyEl => {
-    const curHeader = document.createElement("h4");
-    curHeader.textContent = `挿入中のカード (${eqInst.socketedCardUids.length} / ${maxSockets})`;
-    bodyEl.appendChild(curHeader);
-
-    if (eqInst.socketedCardUids.length === 0) {
-      const p = document.createElement("p");
-      p.className = "sub-text";
-      p.textContent = "挿入されているカードはありません。";
-      bodyEl.appendChild(p);
-    } else {
-      for (const cUid of [...eqInst.socketedCardUids]) {
-        const cInst = saveData.ownedCards.find(c => c.uid === cUid);
-        const rc = resolveCard(cInst);
-        if (!rc) continue;
-        const row = document.createElement("div");
-        row.className = "detail-chip";
-        row.style.cssText = "display:flex; justify-content:space-between; align-items:center; gap:8px;";
-        row.innerHTML = `
-          <div>
-            ${getElementBadgeHtml(rc.element)} <strong>${rc.name}</strong> (${rc.rarity})
-            <div style="font-size:0.74rem; color:var(--plus-color);">${formatPlusText(rc.plus)}</div>
-            <div style="font-size:0.74rem; color:#fda4af;">${formatMinusText(rc.minus)}</div>
-          </div>
-          <button class="btn btn-small btn-danger">取り外す</button>
-        `;
-        row.querySelector("button")?.addEventListener("click", () => {
-          eqInst.socketedCardUids = eqInst.socketedCardUids.filter(id => id !== cUid);
-          persistSaveData();
-          if (onUpdated) onUpdated();
-          openEquipmentSocketModal(allyId, slotKey, onUpdated);
-        });
-        bodyEl.appendChild(row);
-      }
-    }
-
-    const addHeader = document.createElement("h4");
-    addHeader.style.marginTop = "10px";
-    addHeader.textContent = "挿入可能なカード（装備専用・汎用）";
-    bodyEl.appendChild(addHeader);
-
-    const equippedCardUids = getAllEquippedCardUids();
-    const availableCards = saveData.ownedCards.filter(cInst => {
-      if (equippedCardUids.includes(cInst.uid)) return false;
-      const rc = resolveCard(cInst);
-      return rc && (rc.category === "weapon" || rc.category === "general");
-    });
-
-    if (availableCards.length === 0) {
-      const p = document.createElement("p");
-      p.className = "sub-text";
-      p.textContent = "挿入可能な未装備カードがありません。";
-      bodyEl.appendChild(p);
-      return;
-    }
-
-    const isFull = eqInst.socketedCardUids.length >= maxSockets;
-    for (const cInst of availableCards) {
-      const rc = resolveCard(cInst);
-      const row = document.createElement("div");
-      row.className = "detail-chip";
-      row.style.cssText = "display:flex; justify-content:space-between; align-items:center; gap:8px;";
-      row.innerHTML = `
-        <div>
-          ${getElementBadgeHtml(rc.element)} <strong>${rc.name}</strong> (${rc.rarity})
-          <div style="font-size:0.74rem; color:var(--plus-color);">${formatPlusText(rc.plus)}</div>
-          <div style="font-size:0.74rem; color:#fda4af;">${formatMinusText(rc.minus)}</div>
-        </div>
-        <button class="btn btn-small btn-primary" ${isFull ? "disabled" : ""}>
-          ${isFull ? "枠満杯" : "挿入する"}
-        </button>
-      `;
-      row.querySelector("button")?.addEventListener("click", () => {
-        if (eqInst.socketedCardUids.length >= maxSockets) return;
-        eqInst.socketedCardUids.push(cInst.uid);
-        persistSaveData();
-        if (onUpdated) onUpdated();
-        openEquipmentSocketModal(allyId, slotKey, onUpdated);
-      });
-      bodyEl.appendChild(row);
-    }
-  });
-}
-
-function openCharCardSlotModal(allyId, onUpdated) {
-  const { saveData } = appState;
-  const loadout = saveData.allyLoadouts[allyId];
-  if (!loadout) return;
-  if (!Array.isArray(loadout.charCardUids)) loadout.charCardUids = [];
-
-  const maxCharSlots = 2;
-
-  openModal(`キャラクター専用カード枠（最大${maxCharSlots}枠）`, bodyEl => {
-    const curHeader = document.createElement("h4");
-    curHeader.textContent = `セット中のカード (${loadout.charCardUids.length} / ${maxCharSlots})`;
-    bodyEl.appendChild(curHeader);
-
-    for (const cUid of [...loadout.charCardUids]) {
-      const cInst = saveData.ownedCards.find(c => c.uid === cUid);
-      const rc = resolveCard(cInst);
-      if (!rc) continue;
-      const row = document.createElement("div");
-      row.className = "detail-chip";
-      row.style.cssText = "display:flex; justify-content:space-between; align-items:center; gap:8px;";
-      row.innerHTML = `
-        <div>
-          ${getElementBadgeHtml(rc.element)} <strong>${rc.name}</strong> (${rc.rarity})
-          <div style="font-size:0.74rem; color:var(--plus-color);">${formatPlusText(rc.plus)}</div>
-        </div>
-        <button class="btn btn-small btn-danger">外す</button>
-      `;
-      row.querySelector("button")?.addEventListener("click", () => {
-        loadout.charCardUids = loadout.charCardUids.filter(id => id !== cUid);
-        persistSaveData();
-        if (onUpdated) onUpdated();
-        openCharCardSlotModal(allyId, onUpdated);
-      });
-      bodyEl.appendChild(row);
-    }
-
-    const addHeader = document.createElement("h4");
-    addHeader.style.marginTop = "10px";
-    addHeader.textContent = "セット可能なカード（キャラ専用・汎用）";
-    bodyEl.appendChild(addHeader);
-
-    const equippedCardUids = getAllEquippedCardUids();
-    const available = saveData.ownedCards.filter(cInst => {
-      if (equippedCardUids.includes(cInst.uid)) return false;
-      const rc = resolveCard(cInst);
-      return rc && (rc.category === "character" || rc.category === "general");
-    });
-
-    const isFull = loadout.charCardUids.length >= maxCharSlots;
-    for (const cInst of available) {
-      const rc = resolveCard(cInst);
-      const row = document.createElement("div");
-      row.className = "detail-chip";
-      row.style.cssText = "display:flex; justify-content:space-between; align-items:center; gap:8px;";
-      row.innerHTML = `
-        <div>
-          ${getElementBadgeHtml(rc.element)} <strong>${rc.name}</strong> (${rc.rarity})
-          <div style="font-size:0.74rem; color:var(--plus-color);">${formatPlusText(rc.plus)}</div>
-        </div>
-        <button class="btn btn-small btn-primary" ${isFull ? "disabled" : ""}>
-          ${isFull ? "枠満杯" : "セットする"}
-        </button>
-      `;
-      row.querySelector("button")?.addEventListener("click", () => {
-        if (loadout.charCardUids.length >= maxCharSlots) return;
-        loadout.charCardUids.push(cInst.uid);
-        persistSaveData();
-        if (onUpdated) onUpdated();
-        openCharCardSlotModal(allyId, onUpdated);
-      });
-      bodyEl.appendChild(row);
-    }
-  });
-}
-
-// ==========================================
-// 2. ステージクリア・リザルト＆持ち帰り選択画面（+10枚＆使用済カード対応）
-// ==========================================
-
-function evaluateRunResult(runState, isVictory) {
-  const totalTurns = runState.totalTurnsUsed || 1;
-  const waveCleared = runState.battleState?.waveNumber || 1;
-  const isEndless = Boolean(runState.isEndless);
-
-  if (!isVictory) {
-    return {
-      rank: isEndless && waveCleared >= 5 ? "B" : "D",
-      maxCarryover: (isEndless ? Math.min(5, Math.floor(waveCleared / 2)) : 1) + 10
-    };
-  }
-
-  if (isEndless) {
-    return {
-      rank: waveCleared >= 10 ? "S+" : waveCleared >= 6 ? "S" : "A",
-      maxCarryover: Math.min(6, 2 + Math.floor(waveCleared / 2)) + 10
-    };
-  }
-
-  if (totalTurns <= 8) return { rank: "S", maxCarryover: 14 };
-  if (totalTurns <= 12) return { rank: "A", maxCarryover: 13 };
-  if (totalTurns <= 18) return { rank: "B", maxCarryover: 12 };
-  return { rank: "C", maxCarryover: 11 };
-}
-
-export function openResultScreen({ isVictory = true, onReturnHome } = {}) {
-  const { saveData, runState } = appState;
-  if (!saveData || !runState) return;
-
-  ensureFlowStaticEvents();
-  if (typeof onReturnHome === "function") {
-    currentReturnHomeCallback = onReturnHome;
-  }
-
-  clearSuspendedBattleRun();
-
-  const { rank, maxCarryover } = evaluateRunResult(runState, isVictory);
-  runState.resultMeta = {
-    isVictory,
-    rank,
-    maxCarryover,
-    selectedCarryoverUids: []
+  const filterState = {
+    keyword: "",
+    rarity: "ALL",
+    element: "ALL",
+    plusStat: "ALL",
+    minusStat: "ALL",
+    page: 1
   };
 
-  if (isVictory && runState.stageId && !runState.isEndless) {
-    if (!Array.isArray(saveData.clearedStageIds)) {
-      saveData.clearedStageIds = [];
-    }
-    if (!saveData.clearedStageIds.includes(runState.stageId)) {
-      saveData.clearedStageIds.push(runState.stageId);
-    }
-  }
+  openModal(`🃏 ${eqInst.name} のカード挿入（最大 ${maxSockets} 枠）`, bodyEl => {
+    const renderSocketEditor = () => {
+      const resEq = resolveEquipment(eqInst);
+      const allEquippedSet = new Set(getAllEquippedCardUids());
+      const thisSocketSet = new Set(eqInst.socketedCardUids);
 
-  // バトル中に消費したカードも含めて候補リスト化
-  const candidateCards = runState.acquiredCardsThisRun || [];
-  runState.resultMeta.selectedCarryoverUids = candidateCards
-    .slice(0, maxCarryover)
-    .map(c => c.uid);
+      // この装備に装着中のカード＋未装備の所持カードを対象にする
+      const availableCards = (saveData.ownedCards || []).filter(
+        c => thisSocketSet.has(c.uid) || !allEquippedSet.has(c.uid)
+      );
 
-  persistSaveData();
-  switchScreen("screen-result", isVictory ? "STAGE CLEAR!" : "BATTLE RESULT");
-  renderResultScreen();
+      const allStacks = groupCardsIntoStacks(availableCards);
+      const filteredStacks = filterCardStacks(allStacks, filterState);
+      const paged = paginateItems(filteredStacks, filterState.page, 10);
+      filterState.page = paged.currentPage;
+
+      bodyEl.innerHTML = `
+        <div class="detail-chip" style="margin-bottom:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+            <div>
+              <strong>現在の装着状況：${eqInst.socketedCardUids.length} / ${maxSockets} 枠</strong>
+              <span class="sub-text" style="margin-left:8px;">${formatWeaponStats(resEq)}</span>
+            </div>
+            <button type="button" class="btn btn-small btn-danger" id="btn-socket-clear-all" ${
+              eqInst.socketedCardUids.length === 0 ? "disabled" : ""
+            }>
+              すべて外す
+            </button>
+          </div>
+          <div class="socket-chip-row" style="margin-top:6px;">
+            ${
+              eqInst.socketedCardUids
+                .map(cUid => {
+                  const rc = resolveCard(saveData.ownedCards.find(c => c.uid === cUid));
+                  return rc
+                    ? `<span class="socket-pill">${getElementBadgeHtml(rc.element)}${rc.name}</span>`
+                    : "";
+                })
+                .join("") || `<span class="sub-text" style="margin:0;">まだカードが挿入されていません</span>`
+            }
+          </div>
+        </div>
+
+        <!-- 検索・絞り込みバー -->
+        <div class="card-filter-toolbar">
+          <input type="text" id="sock-filter-kw" placeholder="🔍 カード名・効果検索..." value="${filterState.keyword}" style="flex:1; min-width:130px;">
+          <select id="sock-filter-rarity">
+            <option value="ALL">レア度: 全て</option>
+            ${["N", "R", "SR", "SSR", "UR"]
+              .map(r => `<option value="${r}" ${filterState.rarity === r ? "selected" : ""}>${r}</option>`)
+              .join("")}
+          </select>
+          <select id="sock-filter-elem">
+            <option value="ALL">属性: 全て</option>
+            <option value="fire" ${filterState.element === "fire" ? "selected" : ""}>火</option>
+            <option value="water" ${filterState.element === "water" ? "selected" : ""}>水</option>
+            <option value="wind" ${filterState.element === "wind" ? "selected" : ""}>風</option>
+            <option value="light" ${filterState.element === "light" ? "selected" : ""}>光</option>
+            <option value="dark" ${filterState.element === "dark" ? "selected" : ""}>闇</option>
+            <option value="none" ${filterState.element === "none" ? "selected" : ""}>無</option>
+          </select>
+          <select id="sock-filter-plus">
+            <option value="ALL">▲プラス効果: 全て</option>
+            <option value="physAtk" ${filterState.plusStat === "physAtk" ? "selected" : ""}>▲物攻UP</option>
+            <option value="specAtk" ${filterState.plusStat === "specAtk" ? "selected" : ""}>▲特攻UP</option>
+            <option value="physDef" ${filterState.plusStat === "physDef" ? "selected" : ""}>▲物防UP</option>
+            <option value="specDef" ${filterState.plusStat === "specDef" ? "selected" : ""}>▲特防UP</option>
+            <option value="speed" ${filterState.plusStat === "speed" ? "selected" : ""}>▲速度UP</option>
+          </select>
+          <select id="sock-filter-minus">
+            <option value="ALL">▼マイナス効果: 全て</option>
+            <option value="physAtk" ${filterState.minusStat === "physAtk" ? "selected" : ""}>▼物攻DOWN</option>
+            <option value="specAtk" ${filterState.minusStat === "specAtk" ? "selected" : ""}>▼特攻DOWN</option>
+            <option value="physDef" ${filterState.minusStat === "physDef" ? "selected" : ""}>▼物防DOWN</option>
+            <option value="specDef" ${filterState.minusStat === "specDef" ? "selected" : ""}>▼特防DOWN</option>
+            <option value="speed" ${filterState.minusStat === "speed" ? "selected" : ""}>▼速度DOWN</option>
+          </select>
+        </div>
+
+        <div class="cards-grid" id="socket-modal-cards-grid"></div>
+
+        <!-- 10枚ごとのページネーション -->
+        <div class="card-pagination-bar">
+          <button type="button" class="btn btn-small btn-secondary" id="btn-sock-prev" ${
+            paged.currentPage <= 1 ? "disabled" : ""
+          }>◀ 前の10枚</button>
+          <span class="card-page-indicator">${paged.currentPage} / ${paged.totalPages} ページ（全${paged.totalItems}種類）</span>
+          <button type="button" class="btn btn-small btn-secondary" id="btn-sock-next" ${
+            paged.currentPage >= paged.totalPages ? "disabled" : ""
+          }>次の10枚 ▶</button>
+        </div>
+      `;
+
+      const grid = bodyEl.querySelector("#socket-modal-cards-grid");
+      if (grid) {
+        if (paged.slice.length === 0) {
+          grid.innerHTML = `<p class="sub-text" style="grid-column:1/-1; text-align:center;">条件に一致するカードがありません。</p>`;
+        } else {
+          for (const stack of paged.slice) {
+            const totalInStack = stack.items.length;
+            const insertedItems = stack.items.filter(it => thisSocketSet.has(it.uid));
+            const uninsertedItems = stack.items.filter(it => !thisSocketSet.has(it.uid));
+            const insertedCount = insertedItems.length;
+
+            const cardEl = createCardElement(stack.representative, { stackCount: totalInStack });
+            if (insertedCount > 0) {
+              cardEl.classList.add("consume-checked");
+            }
+
+            // 何枚挿入するかを選ぶステッパー
+            const stepper = document.createElement("div");
+            stepper.className = "stack-stepper-bar";
+            stepper.innerHTML = `
+              <button type="button" class="stack-step-btn btn-dec" ${insertedCount <= 0 ? "disabled" : ""}>−</button>
+              <span class="stack-step-count">挿入: ${insertedCount} / ${totalInStack}枚</span>
+              <button type="button" class="stack-step-btn btn-inc" ${
+                uninsertedItems.length === 0 || eqInst.socketedCardUids.length >= maxSockets
+                  ? "disabled"
+                  : ""
+              }>＋</button>
+            `;
+
+            stepper.querySelector(".btn-dec")?.addEventListener("click", e => {
+              e.stopPropagation();
+              const target = insertedItems[insertedItems.length - 1];
+              if (!target) return;
+              eqInst.socketedCardUids = eqInst.socketedCardUids.filter(uid => uid !== target.uid);
+              persistSaveData();
+              if (onRefresh) onRefresh();
+              renderSocketEditor();
+            });
+
+            stepper.querySelector(".btn-inc")?.addEventListener("click", e => {
+              e.stopPropagation();
+              if (eqInst.socketedCardUids.length >= maxSockets) return;
+              const nextItem = uninsertedItems[0];
+              if (!nextItem) return;
+              eqInst.socketedCardUids.push(nextItem.uid);
+              persistSaveData();
+              if (onRefresh) onRefresh();
+              renderSocketEditor();
+            });
+
+            cardEl.appendChild(stepper);
+            grid.appendChild(cardEl);
+          }
+        }
+      }
+
+      bodyEl.querySelector("#btn-socket-clear-all")?.addEventListener("click", () => {
+        eqInst.socketedCardUids = [];
+        persistSaveData();
+        if (onRefresh) onRefresh();
+        renderSocketEditor();
+      });
+
+      bodyEl.querySelector("#sock-filter-kw")?.addEventListener("input", e => {
+        filterState.keyword = e.target.value;
+        filterState.page = 1;
+        renderSocketEditor();
+      });
+
+      bodyEl.querySelector("#sock-filter-rarity")?.addEventListener("change", e => {
+        filterState.rarity = e.target.value;
+        filterState.page = 1;
+        renderSocketEditor();
+      });
+
+      bodyEl.querySelector("#sock-filter-elem")?.addEventListener("change", e => {
+        filterState.element = e.target.value;
+        filterState.page = 1;
+        renderSocketEditor();
+      });
+
+      bodyEl.querySelector("#sock-filter-plus")?.addEventListener("change", e => {
+        filterState.plusStat = e.target.value;
+        filterState.page = 1;
+        renderSocketEditor();
+      });
+
+      bodyEl.querySelector("#sock-filter-minus")?.addEventListener("change", e => {
+        filterState.minusStat = e.target.value;
+        filterState.page = 1;
+        renderSocketEditor();
+      });
+
+      bodyEl.querySelector("#btn-sock-prev")?.addEventListener("click", () => {
+        if (filterState.page > 1) {
+          filterState.page -= 1;
+          renderSocketEditor();
+        }
+      });
+
+      bodyEl.querySelector("#btn-sock-next")?.addEventListener("click", () => {
+        if (filterState.page < paged.totalPages) {
+          filterState.page += 1;
+          renderSocketEditor();
+        }
+      });
+    };
+
+    renderSocketEditor();
+  });
 }
 
-export function renderResultScreen() {
+/**
+ * WAVE勝利時の報酬処理（カードパック開封＋防具/装備ドロップ＋次WAVE進行）
+ * ※ エンドレスモード時は獲得カードを「持ち帰り不可の一時カード」として登録
+ */
+export function handleWaveVictoryFlow({ onNextWaveStarted, onStageAllCleared } = {}) {
   const { saveData, runState } = appState;
-  if (!saveData || !runState || !runState.resultMeta) return;
+  if (!saveData || !runState || !runState.battleState) return;
 
-  const { isVictory, rank, maxCarryover, selectedCarryoverUids } = runState.resultMeta;
+  const bs = runState.battleState;
+  const isFinalWave = !runState.isEndless && bs.waveNumber >= bs.totalWaves;
+  const packCount = getCurrentPackDrawCount();
+  const luckLv = Number(saveData.upgrades?.luckLevel || 0);
 
-  const titleEl = document.getElementById("result-title");
-  if (titleEl) {
-    titleEl.textContent = isVictory
-      ? `${runState.battleState?.stageName || "ステージ"} CLEAR!`
-      : "DEFEAT / 撤退リザルト";
+  // パックカード生成（白紙カード防止済みの完全データ）
+  const drawnCards = [];
+  for (let i = 0; i < packCount; i++) {
+    drawnCards.push(
+      generateRandomCardInstance({
+        forceMinRarity: isFinalWave && i === 0 ? "SR" : null,
+        luckLevel: luckLv
+      })
+    );
+  }
+  saveData.ownedCards.push(...drawnCards);
+
+  // エンドレスモードの場合は探索終了時に自動回収される一時カードとして登録
+  if (runState.isEndless) {
+    registerEndlessTempCards(drawnCards);
   }
 
-  const rankEl = document.getElementById("result-rank");
-  if (rankEl) rankEl.textContent = rank;
-
-  const turnEl = document.getElementById("result-turn-detail");
-  if (turnEl) {
-    turnEl.textContent = `合計経過ターン: ${runState.totalTurnsUsed || 0}ターン（到達WAVE: ${runState.battleState?.waveNumber || 1}）`;
+  // 装備・防具ドロップ判定（最終WAVEクリア時は100%確定、通常WAVEも60%確率でドロップ）
+  const droppedEquips = [];
+  if (isFinalWave || Math.random() < 0.6) {
+    const dropEq = generateDropEquipment({
+      waveNumber: bs.waveNumber,
+      isStageClear: isFinalWave,
+      luckLevel: luckLv
+    });
+    saveData.ownedEquipments.push(dropEq);
+    runState.earnedEquipments.push(dropEq);
+    droppedEquips.push(dropEq);
   }
 
-  const goldEl = document.getElementById("result-gold");
-  if (goldEl) goldEl.textContent = runState.earnedGold || 0;
+  persistSaveData();
+  syncGlobalHeaderStats();
 
-  const maxEl = document.getElementById("carryover-max");
-  const countEl = document.getElementById("carryover-selected-count");
-  if (maxEl) maxEl.textContent = maxCarryover;
-  if (countEl) countEl.textContent = selectedCarryoverUids.length;
+  openModal(
+    isFinalWave
+      ? `🎉 ${bs.stageName} 制覇報酬！`
+      : `✨ WAVE ${bs.waveNumber} クリア報酬！`,
+    (bodyEl, close) => {
+      if (runState.isEndless) {
+        const warn = document.createElement("div");
+        warn.className = "detail-chip";
+        warn.style.cssText =
+          "border-color:#f43f5e; background:rgba(136,19,55,0.35); color:#fecdd3; font-size:0.8rem;";
+        warn.innerHTML = `⚠️ <strong>エンドレスモード制限：</strong>ここで獲得したカードは今回のエンドレス探索中のみ使用でき、終了時に倉庫へ持ち帰ることはできません。`;
+        bodyEl.appendChild(warn);
+      }
 
-  const listEl = document.getElementById("carryover-cards-list");
-  if (!listEl) return;
-  listEl.innerHTML = "";
+      if (droppedEquips.length > 0) {
+        const eqBox = document.createElement("div");
+        eqBox.className = "detail-chip";
+        eqBox.style.borderColor = "#facc15";
+        eqBox.innerHTML = `
+          <strong style="color:#fde047;">🛡️ 装備・防具ドロップ獲得！</strong>
+          ${droppedEquips
+            .map(eq => {
+              const r = resolveEquipment(eq);
+              return `<div style="margin-top:4px;">${getElementBadgeHtml(r.element)}<strong>[${EQUIP_SLOT_LABELS[r.slot]}] ${r.name}</strong> <span class="card-rarity">${r.rarity}</span> — <span class="sub-text">${formatWeaponStats(r)}</span></div>`;
+            })
+            .join("")}
+        `;
+        bodyEl.appendChild(eqBox);
+      }
 
-  // 使用済カードも含め、今回の探索で獲得・使用したカード全件を表示
-  const candidateCards = runState.acquiredCardsThisRun || [];
+      const grid = document.createElement("div");
+      grid.className = "cards-grid";
+      drawnCards.forEach((cInst, idx) => {
+        const wrap = document.createElement("div");
+        wrap.className = "pack-card-flip-wrapper is-dealing";
+        wrap.style.setProperty("--deal-idx", String(idx));
+        wrap.appendChild(createCardElement(cInst));
+        grid.appendChild(wrap);
+      });
+      bodyEl.appendChild(grid);
 
-  if (candidateCards.length === 0) {
-    listEl.innerHTML = `<p class="sub-text">今回の探索で獲得・使用した持ち帰り対象カードはありません。</p>`;
+      const nextBtn = document.createElement("button");
+      nextBtn.className = "btn btn-accent";
+      nextBtn.style.cssText = "width:100%; margin-top:10px; font-size:0.95rem;";
+      nextBtn.textContent = isFinalWave
+        ? "🏆 ステージクリア結果へ進む"
+        : `⚔️ WAVE ${bs.waveNumber + 1} へ進む`;
+
+      nextBtn.addEventListener("click", () => {
+        close();
+        if (isFinalWave) {
+          if (!saveData.clearedStageIds.includes(runState.stageId)) {
+            saveData.clearedStageIds.push(runState.stageId);
+          }
+          persistSaveData();
+          if (typeof onStageAllCleared === "function") onStageAllCleared();
+        } else {
+          bs.waveNumber += 1;
+          bs.turn = 1;
+          bs.status = "ongoing";
+          bs.enemies = generateWaveEnemies(bs.waveNumber, runState.isEndless, bs.maxTurns);
+          for (const a of bs.allies) {
+            if (a.currentHp > 0) {
+              a.currentHp = Math.min(a.maxHp, a.currentHp + Math.round(a.maxHp * 0.25));
+              runState.plannedActions[a.allyId].targetEnemyUid = bs.enemies[0]?.uid || null;
+              runState.plannedActions[a.allyId].tempCardUids = [];
+            }
+          }
+          bs.logs.push({
+            type: "flip",
+            text: `⚔️ WAVE ${bs.waveNumber} 開始！（味方HP25%回復）`
+          });
+          persistSaveData();
+          if (typeof onNextWaveStarted === "function") onNextWaveStarted();
+        }
+      });
+
+      bodyEl.appendChild(nextBtn);
+    }
+  );
+}
+
+/**
+ * 探索終了（クリア / 敗北 / リタイア）時の精算処理
+ * ※ エンドレスモード時は一時獲得カードをすべて回収し持ち帰らせない
+ */
+export function finalizeRunAndReturnHome({ isVictory = false, onReturnHome } = {}) {
+  const { saveData, runState } = appState;
+  if (!saveData || !runState) {
+    if (typeof onReturnHome === "function") onReturnHome();
     return;
   }
 
-  for (const acq of candidateCards) {
-    const liveInst = saveData.ownedCards.find(c => c.uid === acq.uid);
-    const displayInst = liveInst || acq;
-    const isConsumed = !liveInst || Boolean(acq.consumedInBattle);
-    const isSelected = selectedCarryoverUids.includes(displayInst.uid);
-
-    const cardEl = createCardElement(displayInst);
-    cardEl.style.cursor = "pointer";
-
-    if (isConsumed) {
-      const usedTag = document.createElement("div");
-      usedTag.className = "consumed-restore-badge";
-      usedTag.textContent = "🔥 バトル使用済（持ち帰り復元可）";
-      cardEl.appendChild(usedTag);
-    }
-
-    if (isSelected) {
-      cardEl.classList.add("consume-checked");
-      const badge = document.createElement("div");
-      badge.className = "consume-tag";
-      badge.textContent = isConsumed ? "✓ 復元して持ち帰り" : "✓ 持ち帰り選択中";
-      cardEl.appendChild(badge);
-    }
-
-    cardEl.addEventListener("click", () => {
-      const idx = selectedCarryoverUids.indexOf(displayInst.uid);
-      if (idx !== -1) {
-        selectedCarryoverUids.splice(idx, 1);
-      } else if (selectedCarryoverUids.length < maxCarryover) {
-        selectedCarryoverUids.push(displayInst.uid);
-      } else {
-        alert(`持ち帰り上限は ${maxCarryover} 枚までです。他のカードの選択を解除してください。`);
-        return;
+  let removedEndlessCount = 0;
+  if (runState.isEndless) {
+    removedEndlessCount = cleanupEndlessTempCards();
+  } else if (isVictory && Array.isArray(runState.consumedCards) && runState.consumedCards.length > 0) {
+    // 通常ステージクリア時は消費したカードを倉庫へ復元
+    for (const cObj of runState.consumedCards) {
+      if (!saveData.ownedCards.some(c => c.uid === cObj.uid)) {
+        saveData.ownedCards.push(cObj);
       }
-      renderResultScreen();
-    });
-
-    listEl.appendChild(cardEl);
+    }
   }
-}
 
-function finalizeCarryoverAndReturnHome() {
-  const { saveData, runState } = appState;
-  if (saveData && runState && runState.resultMeta) {
-    const keepSet = new Set(runState.resultMeta.selectedCarryoverUids || []);
-    const allRunCards = runState.acquiredCardsThisRun || [];
-
-    // 1. 持ち帰り選択されたカードのうち、バトル中に消費されたものは復元して手持ちへ戻す
-    for (const acq of allRunCards) {
-      if (keepSet.has(acq.uid)) {
-        const alreadyOwned = saveData.ownedCards.some(c => c.uid === acq.uid);
-        if (!alreadyOwned) {
-          const restored = JSON.parse(JSON.stringify(acq));
-          delete restored.consumedInBattle;
-          saveData.ownedCards.push(restored);
-        }
-      }
-    }
-
-    // 2. 持ち帰り選択されなかった探索入手カードは手持ち・装備から除外
-    const discardUids = new Set(
-      allRunCards
-        .map(c => c.uid)
-        .filter(uid => !keepSet.has(uid))
-    );
-
-    if (discardUids.size > 0) {
-      saveData.ownedCards = saveData.ownedCards.filter(c => !discardUids.has(c.uid));
-
-      for (const eq of saveData.ownedEquipments || []) {
-        if (Array.isArray(eq.socketedCardUids)) {
-          eq.socketedCardUids = eq.socketedCardUids.filter(uid => !discardUids.has(uid));
-        }
-      }
-
-      for (const loadout of Object.values(saveData.allyLoadouts || {})) {
-        if (Array.isArray(loadout.charCardUids)) {
-          loadout.charCardUids = loadout.charCardUids.filter(uid => !discardUids.has(uid));
-        }
-      }
-    }
-
-    persistSaveData();
-  }
+  saveData.suspendedRun = null;
+  const summaryGold = runState.earnedGold || 0;
+  const summaryEquips = [...(runState.earnedEquipments || [])];
+  const wasEndless = Boolean(runState.isEndless);
+  const reachedWave = runState.battleState?.waveNumber || 1;
 
   appState.runState = null;
+  persistSaveData();
+  syncGlobalHeaderStats();
 
-  if (typeof currentReturnHomeCallback === "function") {
-    currentReturnHomeCallback();
-  } else {
-    switchScreen("screen-home", "拠点・出撃準備");
-    window.dispatchEvent(new CustomEvent("return-home"));
-  }
+  openModal(
+    isVictory ? "🏆 ステージクリア精算" : "💀 探索終了リザルト",
+    (bodyEl, close) => {
+      bodyEl.innerHTML = `
+        <div class="detail-chip">
+          <div>到達WAVE：<strong>WAVE ${reachedWave}</strong></div>
+          <div>獲得ゴールド：<strong>+${summaryGold} G</strong></div>
+          <div>獲得装備・防具：<strong>${summaryEquips.length} 個</strong></div>
+          ${
+            wasEndless
+              ? `<div style="color:#fda4af; margin-top:6px;">♾️ エンドレスモード規約により、探索中に排出されたカード（${removedEndlessCount}枚）は回収され持ち帰り不可となりました。</div>`
+              : isVictory
+              ? `<div style="color:#6ee7b7; margin-top:6px;">✓ ステージクリア特典により、バトル中に消費した手札カードが復元されました！</div>`
+              : ""
+          }
+        </div>
+      `;
+
+      const okBtn = document.createElement("button");
+      okBtn.className = "btn btn-primary";
+      okBtn.style.cssText = "width:100%; margin-top:8px;";
+      okBtn.textContent = "🏠 拠点へ戻る";
+      okBtn.addEventListener("click", () => {
+        close();
+        if (typeof onReturnHome === "function") onReturnHome();
+      });
+      bodyEl.appendChild(okBtn);
+    }
+  );
 }
