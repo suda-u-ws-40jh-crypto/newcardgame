@@ -1,5 +1,5 @@
 /* ==========================================
-   style.css : 左パネル＋中央上下（敵味方HP＆行動決定 / 円弧状手札）・TCGカード・戦闘エフェクト
+   style.css : 拠点3カラムUI・戦闘左パネル＆中央上下円弧手札・TCGカード・演出
    ========================================== */
 
 :root {
@@ -68,9 +68,9 @@ header,
 
 main,
 .app-container {
-  max-width: 1480px;
+  max-width: 1580px;
   margin: 0 auto;
-  padding: 12px 16px;
+  padding: 12px 14px;
 }
 
 .screen {
@@ -91,7 +91,7 @@ h1, h2, h3, h4 {
 
 .sub-text {
   color: var(--text-sub);
-  font-size: 0.82rem;
+  font-size: 0.81rem;
   margin: 3px 0;
 }
 
@@ -102,7 +102,7 @@ h1, h2, h3, h4 {
   background: linear-gradient(165deg, rgba(24, 35, 62, 0.94), rgba(15, 22, 40, 0.97));
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
-  padding: 12px 14px;
+  padding: 11px 13px;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
   margin-bottom: 10px;
 }
@@ -124,7 +124,7 @@ h1, h2, h3, h4 {
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 8px;
   padding: 8px 14px;
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   font-weight: 700;
   color: #fff;
   cursor: pointer;
@@ -143,8 +143,8 @@ h1, h2, h3, h4 {
 }
 
 .btn-small {
-  padding: 5px 10px;
-  font-size: 0.78rem;
+  padding: 4px 9px;
+  font-size: 0.76rem;
   border-radius: 6px;
 }
 
@@ -202,7 +202,7 @@ h1, h2, h3, h4 {
 /* 装備4部位グリッド */
 .four-equip-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
   gap: 8px;
   margin-top: 8px;
 }
@@ -235,10 +235,81 @@ h1, h2, h3, h4 {
   gap: 3px;
   padding: 2px 7px;
   border-radius: 6px;
-  font-size: 0.72rem;
+  font-size: 0.71rem;
   background: rgba(99, 102, 241, 0.22);
   border: 1px solid rgba(129, 140, 248, 0.42);
   color: #e0e7ff;
+}
+
+/* ==========================================
+   拠点画面専用3カラムレイアウト
+   左：ステージ一覧 ／ 中央上：パーティー編成 ／ 中央下：ショップ ／ 右：キャラ解放・倉庫・合成
+   ========================================== */
+.home-workspace {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr) 390px;
+  gap: 12px;
+  align-items: start;
+}
+
+@media (max-width: 1220px) {
+  .home-workspace {
+    grid-template-columns: 280px minmax(0, 1fr);
+  }
+  .home-right-col {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 820px) {
+  .home-workspace {
+    grid-template-columns: 1fr;
+  }
+}
+
+.home-left-col,
+.home-center-col,
+.home-right-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.home-stage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.home-shop-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
+}
+
+.warehouse-scroll-box {
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.warehouse-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  gap: 8px;
+}
+
+.fusion-mini-grid {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px;
+  background: rgba(10, 15, 29, 0.85);
+  border: 1px solid rgba(129, 140, 248, 0.35);
+  border-radius: 10px;
+  padding: 10px;
+  margin: 8px 0;
 }
 
 /* ==========================================
@@ -248,8 +319,8 @@ h1, h2, h3, h4 {
 #pack-cards-container,
 #carryover-cards-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  gap: 10px;
   margin: 10px 0;
 }
 
@@ -258,23 +329,25 @@ h1, h2, h3, h4 {
 .tcg-card,
 .game-card,
 .cards-grid > div:not(.pack-card-flip-wrapper):not(.shop-card-wrap),
+.warehouse-cards-grid > div > div,
 #carryover-cards-list > div,
 .pack-card-flip-wrapper > div,
-.arc-card-slot > div {
+.arc-card-slot > div,
+.fusion-slot-card > div {
   position: relative;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  min-height: 196px;
-  border-radius: 12px;
-  padding: 10px;
+  min-height: 184px;
+  border-radius: 11px;
+  padding: 9px;
   background:
     radial-gradient(circle at 50% 0%, rgba(99, 102, 241, 0.24), transparent 60%),
     linear-gradient(175deg, #1e2b4d 0%, #121a30 55%, #0c1222 100%);
   border: 2px solid #475569;
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.1),
-    0 6px 16px rgba(0, 0, 0, 0.6);
+    0 5px 14px rgba(0, 0, 0, 0.55);
   transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
   overflow: hidden;
 }
@@ -283,13 +356,15 @@ h1, h2, h3, h4 {
 .card-card::before,
 .tcg-card::before,
 .cards-grid > div:not(.pack-card-flip-wrapper):not(.shop-card-wrap)::before,
+.warehouse-cards-grid > div > div::before,
 #carryover-cards-list > div::before,
 .pack-card-flip-wrapper > div::before,
-.arc-card-slot > div::before {
+.arc-card-slot > div::before,
+.fusion-slot-card > div::before {
   content: "";
   position: absolute;
   inset: 4px;
-  border-radius: 8px;
+  border-radius: 7px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   pointer-events: none;
 }
@@ -298,19 +373,19 @@ h1, h2, h3, h4 {
 .rarity-N, [data-rarity="N"] { border-color: #64748b !important; }
 .rarity-R, [data-rarity="R"] {
   border-color: #38bdf8 !important;
-  box-shadow: inset 0 0 12px rgba(56, 189, 248, 0.16), 0 6px 16px rgba(0, 0, 0, 0.6) !important;
+  box-shadow: inset 0 0 12px rgba(56, 189, 248, 0.16), 0 5px 14px rgba(0, 0, 0, 0.55) !important;
 }
 .rarity-SR, [data-rarity="SR"] {
   border-color: #c084fc !important;
-  box-shadow: inset 0 0 14px rgba(192, 132, 252, 0.22), 0 6px 18px rgba(168, 85, 247, 0.3) !important;
+  box-shadow: inset 0 0 14px rgba(192, 132, 252, 0.22), 0 5px 16px rgba(168, 85, 247, 0.3) !important;
 }
 .rarity-SSR, [data-rarity="SSR"] {
   border-color: #facc15 !important;
-  box-shadow: inset 0 0 16px rgba(250, 204, 21, 0.25), 0 6px 20px rgba(245, 158, 11, 0.38) !important;
+  box-shadow: inset 0 0 16px rgba(250, 204, 21, 0.25), 0 5px 18px rgba(245, 158, 11, 0.38) !important;
 }
 .rarity-UR, [data-rarity="UR"] {
   border-color: #fb7185 !important;
-  box-shadow: inset 0 0 18px rgba(251, 113, 133, 0.28), 0 6px 22px rgba(244, 63, 94, 0.42) !important;
+  box-shadow: inset 0 0 18px rgba(251, 113, 133, 0.28), 0 5px 20px rgba(244, 63, 94, 0.42) !important;
 }
 
 .card-header,
@@ -324,14 +399,14 @@ h1, h2, h3, h4 {
   margin-bottom: 5px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
   font-weight: 800;
-  font-size: 0.84rem;
+  font-size: 0.82rem;
 }
 
 .card-rarity,
 .card-rarity-badge {
   padding: 1px 6px;
   border-radius: 4px;
-  font-size: 0.7rem;
+  font-size: 0.68rem;
   font-weight: 900;
   background: rgba(15, 23, 42, 0.85);
   border: 1px solid rgba(255, 255, 255, 0.25);
@@ -346,7 +421,7 @@ h1, h2, h3, h4 {
   border-radius: 6px;
   padding: 4px 6px;
   margin: 3px 0;
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   font-weight: 700;
   color: var(--plus-color);
 }
@@ -359,7 +434,7 @@ h1, h2, h3, h4 {
   border-radius: 6px;
   padding: 4px 6px;
   margin: 3px 0;
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   font-weight: 700;
   color: var(--minus-color);
 }
@@ -437,7 +512,6 @@ h1, h2, h3, h4 {
   }
 }
 
-/* 左端パネル */
 .battle-left-sidebar {
   display: flex;
   flex-direction: column;
@@ -511,7 +585,6 @@ h1, h2, h3, h4 {
   padding: 8px 10px;
 }
 
-/* 中央メインエリア（上下分割） */
 .battle-center-stage {
   display: flex;
   flex-direction: column;
@@ -519,7 +592,6 @@ h1, h2, h3, h4 {
   min-width: 0;
 }
 
-/* 中央上：敵と味方の名前・HP・行動決定ボタンエリア */
 .battle-center-top-arena {
   background:
     radial-gradient(circle at 50% 50%, rgba(99, 102, 241, 0.12), transparent 65%),
@@ -555,7 +627,6 @@ h1, h2, h3, h4 {
   gap: 10px;
 }
 
-/* 中央上の中央帯：行動決定ボタンバー */
 .center-action-decision-strip {
   display: flex;
   justify-content: space-between;
@@ -588,7 +659,6 @@ h1, h2, h3, h4 {
   filter: brightness(1.1);
 }
 
-/* 敵・味方ユニットカード（中央上） */
 .unit-card {
   position: relative;
   background: linear-gradient(165deg, #1a2645 0%, #10172b 100%);
@@ -667,9 +737,7 @@ h1, h2, h3, h4 {
   color: #7dd3fc;
 }
 
-/* ==========================================
-   中央下エリア：円弧状（ファン状）手札ステージ
-   ========================================== */
+/* 円弧状（ファン状）手札ステージ */
 .battle-center-bottom-hand {
   background:
     radial-gradient(ellipse at 50% 100%, rgba(56, 189, 248, 0.14), transparent 70%),
@@ -690,7 +758,6 @@ h1, h2, h3, h4 {
   user-select: none;
 }
 
-/* 円弧のガイドライン装飾 */
 .arc-hand-stage::before {
   content: "";
   position: absolute;
