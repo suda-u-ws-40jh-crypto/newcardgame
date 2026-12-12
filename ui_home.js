@@ -1,5 +1,5 @@
 // ==========================================
-// ui_home.js : 拠点画面（ステージ選択・エンドレス難易度・パーティー編成・6技選択・4部位装備・強化）
+// ui_home.js : 拠点画面（上部：ステージ＆エンドレス出撃 ／ 下部：パーティー編成・装備＆カード選択・拠点強化）
 // ==========================================
 
 import {
@@ -85,19 +85,19 @@ export function renderHomeScreen(callbacks = {}) {
         : ""
     }
 
-    <!-- ステージ選択＆エンドレス出撃 -->
+    <!-- 上部：ステージ選択＆エンドレス出撃 -->
     <div class="panel">
       <div class="section-header">
         <div>
           <h2>🗺️ ステージ出撃・エンドレス深淵</h2>
-          <p class="sub-text">各ステージの行動可能ターン数に注意して出撃してください。</p>
+          <p class="sub-text">各ステージの行動可能ターン数を確認して出撃してください。</p>
         </div>
         <button class="btn btn-accent" id="btn-home-endless">
           ♾️ エンドレスモード出撃（ノーマル3T / ハード1T）
         </button>
       </div>
 
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(265px, 1fr)); gap:10px;">
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px;">
         ${stages
           .map(st => {
             const isCleared = (saveData.clearedStageIds || []).includes(st.id);
@@ -108,7 +108,7 @@ export function renderHomeScreen(callbacks = {}) {
               }">
                 <div>
                   <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
-                    <strong style="font-size:0.96rem;">${st.name}</strong>
+                    <strong style="font-size:0.95rem;">${st.name}</strong>
                     ${isCleared ? `<span class="socket-pill" style="background:rgba(16,185,129,0.25); color:#6ee7b7; border-color:#10b981;">✓ CLEAR</span>` : ""}
                   </div>
                   <div style="margin:6px 0; display:flex; gap:6px; flex-wrap:wrap;">
@@ -133,7 +133,47 @@ export function renderHomeScreen(callbacks = {}) {
       </div>
     </div>
 
-    <!-- 出撃パーティー編成＆仲間一覧 -->
+    <!-- 中部：拠点アップグレード -->
+    <div class="panel">
+      <div class="section-header">
+        <div>
+          <h2>⚙️ 拠点研究アップグレード</h2>
+          <p class="sub-text">ゴールドを消費して探索能力を恒久強化します。</p>
+        </div>
+      </div>
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(225px, 1fr)); gap:10px;">
+        <div class="detail-chip" style="margin:0;">
+          <strong>1ターン手札消費上限</strong>
+          <div class="sub-text">現在：1人あたり <strong>${consumeLimit}枚</strong> まで</div>
+          <button class="btn btn-small btn-primary btn-upgrade" data-upg="consumeLimitLevel">
+            強化する（${150 * ((saveData.upgrades?.consumeLimitLevel || 0) + 1)} G）
+          </button>
+        </div>
+        <div class="detail-chip" style="margin:0;">
+          <strong>WAVE報酬パック枚数</strong>
+          <div class="sub-text">現在：1回 <strong>${packCount}枚</strong> 開封</div>
+          <button class="btn btn-small btn-primary btn-upgrade" data-upg="packCountLevel">
+            強化する（${180 * ((saveData.upgrades?.packCountLevel || 0) + 1)} G）
+          </button>
+        </div>
+        <div class="detail-chip" style="margin:0;">
+          <strong>装備カードスロット上限</strong>
+          <div class="sub-text">現在：1装備 <strong>${socketMax}枠</strong></div>
+          <button class="btn btn-small btn-primary btn-upgrade" data-upg="socketLevel">
+            強化する（${220 * ((saveData.upgrades?.socketLevel || 0) + 1)} G）
+          </button>
+        </div>
+        <div class="detail-chip" style="margin:0;">
+          <strong>レアカード排出幸運度</strong>
+          <div class="sub-text">現在：Lv.<strong>${luckLv}</strong></div>
+          <button class="btn btn-small btn-primary btn-upgrade" data-upg="luckLevel">
+            強化する（${160 * (luckLv + 1)} G）
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 下部：パーティー編成＆仲間一覧 -->
     <div class="panel">
       <div class="section-header">
         <div>
@@ -143,7 +183,7 @@ export function renderHomeScreen(callbacks = {}) {
         <span class="socket-pill">編成中：${partyAllies.length} / 3 名</span>
       </div>
 
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px;">
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(255px, 1fr)); gap:10px;">
         ${roster
           .map(char => {
             const allyId = char.id || char.allyId;
@@ -198,65 +238,23 @@ export function renderHomeScreen(callbacks = {}) {
       </div>
     </div>
 
-    <!-- 装備＆カード装着 -->
+    <!-- 最下部：出撃メンバーの4部位装備＆カード枠選択 -->
     <div class="panel">
       <div class="section-header">
         <div>
-          <h2>🛡️ 出撃メンバーの4部位装備＆カード枠編集</h2>
+          <h2>🛡️ 出撃メンバーの4部位装備＆カード選択</h2>
           <p class="sub-text">所持カード総数：${(saveData.ownedCards || []).length} 枚 ／ 所持装備数：${(saveData.ownedEquipments || []).length} 個</p>
         </div>
       </div>
       <div id="home-party-gear-editor"></div>
     </div>
-
-    <!-- 拠点アップグレード -->
-    <div class="panel">
-      <div class="section-header">
-        <div>
-          <h2>⚙️ 拠点研究アップグレード</h2>
-          <p class="sub-text">ゴールドを消費して探索能力を恒久強化します。</p>
-        </div>
-      </div>
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:10px;">
-        <div class="detail-chip" style="margin:0;">
-          <strong>1ターン手札消費上限</strong>
-          <div class="sub-text">現在：1人あたり <strong>${consumeLimit}枚</strong> まで</div>
-          <button class="btn btn-small btn-primary btn-upgrade" data-upg="consumeLimitLevel">
-            強化する（${150 * ((saveData.upgrades?.consumeLimitLevel || 0) + 1)} G）
-          </button>
-        </div>
-        <div class="detail-chip" style="margin:0;">
-          <strong>WAVE報酬パック枚数</strong>
-          <div class="sub-text">現在：1回 <strong>${packCount}枚</strong> 開封</div>
-          <button class="btn btn-small btn-primary btn-upgrade" data-upg="packCountLevel">
-            強化する（${180 * ((saveData.upgrades?.packCountLevel || 0) + 1)} G）
-          </button>
-        </div>
-        <div class="detail-chip" style="margin:0;">
-          <strong>装備カードスロット上限</strong>
-          <div class="sub-text">現在：1装備 <strong>${socketMax}枠</strong></div>
-          <button class="btn btn-small btn-primary btn-upgrade" data-upg="socketLevel">
-            強化する（${220 * ((saveData.upgrades?.socketLevel || 0) + 1)} G）
-          </button>
-        </div>
-        <div class="detail-chip" style="margin:0;">
-          <strong>レアカード排出幸運度</strong>
-          <div class="sub-text">現在：Lv.<strong>${luckLv}</strong></div>
-          <button class="btn btn-small btn-primary btn-upgrade" data-upg="luckLevel">
-            強化する（${160 * (luckLv + 1)} G）
-          </button>
-        </div>
-      </div>
-    </div>
   `;
 
-  // 4部位装備エディタ描画
   const gearContainer = root.querySelector("#home-party-gear-editor");
   if (gearContainer) {
     renderPartyGearEditor(gearContainer, partyAllies, () => renderHomeScreen());
   }
 
-  // イベントバインド
   root.querySelector("#btn-home-resume")?.addEventListener("click", () => {
     latestHomeCallbacks.onResumeSuspended?.();
   });
@@ -358,9 +356,6 @@ export function renderHomeScreen(callbacks = {}) {
   });
 }
 
-/**
- * モーダル：キャラクターの技4枠カスタマイズ（6個の習得技から4つ選択）
- */
 function openSkillSelectModal(charMaster, onUpdated) {
   const { saveData } = appState;
   const allyId = charMaster.id || charMaster.allyId;
