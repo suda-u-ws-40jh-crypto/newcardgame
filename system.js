@@ -1,5 +1,5 @@
 // ==========================================
-// system.js : ゲーム全体のエントリーポイント・進行制御・ウェーブ遷移・中断再開
+// system.js : ゲーム全体のエントリーポイント・進行制御・難易度選択・カード履歴追跡
 // ==========================================
 
 import * as StateMod from "./state.js";
@@ -32,7 +32,9 @@ import {
   syncGlobalHeaderStats,
   switchScreen,
   openWavePackScreen,
-  openResultScreen
+  openResultScreen,
+  openModal,
+  closeModal
 } from "./ui_flow.js";
 
 import {
@@ -40,43 +42,57 @@ import {
 } from "./ui_home.js";
 
 /**
- * ステージマスター定義（行動可能ターン数: maxTurns = 3）
+ * ステージマスター定義（1ターン制限ステージを含む）
  */
 export const STAGE_LIST = [
   {
     id: "stage_1",
     name: "第1章：境界の廃墟",
-    description: "負乗算反転の基本を学ぶ全3ウェーブの入門ステージ。",
+    description: "負乗算反転の基本を学ぶ全3ウェーブの入門ステージ（行動可能：3ターン）。",
     totalWaves: 3,
     maxTurns: 3,
     levelScale: 1.0,
+    goldMultiplier: 1.0,
     unlockCost: 0
   },
   {
     id: "stage_2",
     name: "第2章：紅蓮と蒼流の峡谷",
-    description: "属性相性と役割分担（後衛保護・防御役）が鍵となる全4ウェーブ。",
+    description: "属性相性と役割分担（後衛保護・防御役）が鍵となる全4ウェーブ（行動可能：3ターン）。",
     totalWaves: 4,
     maxTurns: 3,
     levelScale: 1.35,
+    goldMultiplier: 1.15,
     unlockCost: 0
   },
   {
     id: "stage_3",
     name: "第3章：反転魔導の尖塔",
-    description: "2ウェーブ突破ごとに中間ショップが開く全4ウェーブの難関。",
+    description: "2ウェーブ突破ごとに中間ショップが開く全4ウェーブの難関（行動可能：3ターン）。",
     totalWaves: 4,
     maxTurns: 3,
     levelScale: 1.75,
+    goldMultiplier: 1.3,
     unlockCost: 0
   },
   {
     id: "stage_4",
     name: "第4章：虚無と星辰の回廊",
-    description: "高火力ボスが待ち受ける全6ウェーブ。中間ショップ2回経由。",
+    description: "高火力ボスが待ち受ける全6ウェーブ。中間ショップ2回経由（行動可能：3ターン）。",
     totalWaves: 6,
     maxTurns: 3,
     levelScale: 2.25,
+    goldMultiplier: 1.5,
+    unlockCost: 0
+  },
+  {
+    id: "stage_5",
+    name: "第5章：極限の一閃【1ターン制限】",
+    description: "行動可能ターンはわずか1ターン！負乗算反転と高倍率スキルで1ターン殲滅を狙う特殊決戦。",
+    totalWaves: 4,
+    maxTurns: 1,
+    levelScale: 1.3,
+    goldMultiplier: 1.65,
     unlockCost: 0
   }
 ];
@@ -130,6 +146,47 @@ export function findCharacterMaster(allyId) {
 }
 
 /**
+ * 探索中に獲得したカードをスナップショット保存（使用済でも持ち帰り選択可能にする）
+ */
+export function recordRunAcquiredCard(cardInst) {
+  const { runState } = appState;
+  if (!runState || !cardInst || !cardInst.uid) return;
+  if (!Array.isArray(runState.acquiredCardsThisRun)) {
+    runState.acquiredCardsThisRun = [];
+  }
+  const existingIdx = runState.acquiredCardsThisRun.findIndex(c => c.uid === cardInst.uid);
+  const snapshot = {
+    ...JSON.parse(JSON.stringify(cardInst)),
+    consumedInBattle: false
+  };
+  if (existingIdx !== -1) {
+    runState.acquiredCardsThisRun[existingIdx] = snapshot;
+  } else {
+    runState.acquiredCardsThisRun.push(snapshot);
+  }
+}
+
+/**
+ * バトル中にカードが消費された際、持ち帰り候補としてマークする
+ */
+export function markRunCardConsumed(cardUid, fallbackCardInst = null) {
+  const { runState } = appState;
+  if (!runState || !cardUid) return;
+  if (!Array.isArray(runState.acquiredCardsThisRun)) {
+    runState.acquiredCardsThisRun = [];
+  }
+  const found = runState.acquiredCardsThisRun.find(c => c.uid === cardUid);
+  if (found) {
+    found.consumedInBattle = true;
+  } else if (fallbackCardInst) {
+    runState.acquiredCardsThisRun.push({
+      ...JSON.parse(JSON.stringify(fallbackCardInst)),
+      consumedInBattle: true
+    });
+  }
+}
+
+/**
  * セーブデータの初期読み込みと欠損・不整合フィールドの安全な補完
  */
 function ensureInitializedSaveData() {
@@ -152,7 +209,6 @@ function ensureInitializedSaveData() {
   const roster = getAllCharacterMasters();
   const validIds = new Set(roster.map(c => c.id || c.allyId).filter(Boolean));
 
-  // 現在の character.js に存在しない旧キャラIDを除外
   if (Array.isArray(sd.unlockedAllyIds)) {
     sd.unlockedAllyIds = sd.unlockedAllyIds.filter(id => validIds.has(id));
   } else {
@@ -227,13 +283,65 @@ export function goToHomeScreen() {
   switchScreen("screen-home", "拠点・出撃準備");
   renderHomeScreen({
     stages: STAGE_LIST,
-    onStartStage: stageId => startStageRun(stageId, false),
-    onStartEndless: () => startStageRun("stage_endless", true),
+    onStartStage: stageId => startStageRun(stageId, false, "normal"),
+    onStartEndless: () => openEndlessDifficultyModal(),
     onResumeSuspended: () => resumeSuspendedRun()
   });
 }
 
-function generateWaveEnemies(waveNumber, totalWaves, levelScale) {
+/**
+ * エンドレスモード出撃時の難易度選択モーダル（ノーマル:3ターン / ハード:1ターン）
+ */
+export function openEndlessDifficultyModal() {
+  openModal("エンドレス深淵モード：難易度選択", bodyEl => {
+    const desc = document.createElement("p");
+    desc.className = "sub-text";
+    desc.textContent = "出撃する難易度を選択してください。ハードは行動可能ターンが1回になりますが、獲得ゴールドとレア排出率が大幅に上昇します。";
+    bodyEl.appendChild(desc);
+
+    const normalBox = document.createElement("div");
+    normalBox.className = "detail-chip";
+    normalBox.style.cssText = "border-color: rgba(56, 189, 248, 0.5); margin-top: 10px;";
+    normalBox.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+        <div>
+          <strong style="font-size:1rem; color:#7dd3fc;">🛡️ ノーマル（NORMAL）</strong>
+          <div class="sub-text" style="margin:4px 0 0 0;">
+            行動可能ターン数：<strong>3回</strong> ／ 標準報酬・標準スケール
+          </div>
+        </div>
+        <button class="btn btn-primary" id="btn-endless-normal">ノーマルで出撃</button>
+      </div>
+    `;
+    normalBox.querySelector("#btn-endless-normal")?.addEventListener("click", () => {
+      closeModal();
+      startStageRun("stage_endless", true, "normal");
+    });
+    bodyEl.appendChild(normalBox);
+
+    const hardBox = document.createElement("div");
+    hardBox.className = "detail-chip";
+    hardBox.style.cssText = "border-color: rgba(244, 63, 94, 0.65); background: linear-gradient(160deg, rgba(45, 20, 38, 0.94), rgba(18, 22, 42, 0.96));";
+    hardBox.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+        <div>
+          <strong style="font-size:1rem; color:#fda4af;">🔥 ハード（HARD）</strong>
+          <div class="sub-text" style="margin:4px 0 0 0; color:#fecdd3;">
+            行動可能ターン数：<strong>1回</strong> ／ 獲得ゴールド <strong>1.6倍</strong>・パック幸運度ボーナスUP！
+          </div>
+        </div>
+        <button class="btn btn-danger" id="btn-endless-hard">ハード（1ターン）で出撃</button>
+      </div>
+    `;
+    hardBox.querySelector("#btn-endless-hard")?.addEventListener("click", () => {
+      closeModal();
+      startStageRun("stage_endless", true, "hard");
+    });
+    bodyEl.appendChild(hardBox);
+  });
+}
+
+function generateWaveEnemies(waveNumber, totalWaves, levelScale, goldMultiplier = 1.0) {
   const isBossWave =
     (totalWaves !== Infinity && waveNumber === totalWaves) ||
     waveNumber % 3 === 0;
@@ -257,6 +365,7 @@ function generateWaveEnemies(waveNumber, totalWaves, levelScale) {
       element: tpl.element,
       maxHp,
       currentHp: maxHp,
+      isBoss: Boolean(useBoss),
       stats: {
         physAtk: Math.round(tpl.physAtk * scale),
         specAtk: Math.round(tpl.specAtk * scale),
@@ -264,7 +373,7 @@ function generateWaveEnemies(waveNumber, totalWaves, levelScale) {
         specDef: Math.round(tpl.specDef * scale),
         speed: Math.round(tpl.speed * (1 + (waveNumber - 1) * 0.05))
       },
-      goldReward: Math.round(tpl.gold * scale),
+      goldReward: Math.round(tpl.gold * scale * goldMultiplier),
       tempModifiers: { physAtk: 1, specAtk: 1, physDef: 1, specDef: 1, speed: 0 },
       latestHitInfo: null
     });
@@ -273,7 +382,10 @@ function generateWaveEnemies(waveNumber, totalWaves, levelScale) {
   return enemies;
 }
 
-export function startStageRun(stageId, isEndless = false) {
+/**
+ * 新規ステージまたはエンドレスモードに出撃開始
+ */
+export function startStageRun(stageId, isEndless = false, difficulty = "normal") {
   const { saveData } = appState;
   if (!saveData) return;
 
@@ -284,13 +396,16 @@ export function startStageRun(stageId, isEndless = false) {
 
   clearSuspendedBattleRun();
 
+  const isHard = difficulty === "hard";
   const stageMeta = isEndless
     ? {
         id: "stage_endless",
-        name: "エンドレス深淵モード",
+        name: isHard ? "エンドレス深淵【HARD・1ターン】" : "エンドレス深淵【NORMAL・3ターン】",
         totalWaves: Infinity,
-        maxTurns: 3,
-        levelScale: 1.2
+        maxTurns: isHard ? 1 : 3,
+        levelScale: isHard ? 1.32 : 1.15,
+        goldMultiplier: isHard ? 1.6 : 1.0,
+        difficulty
       }
     : STAGE_LIST.find(s => s.id === stageId) || STAGE_LIST[0];
 
@@ -336,6 +451,7 @@ export function startStageRun(stageId, isEndless = false) {
     stageId: stageMeta.id,
     stageMeta,
     isEndless,
+    difficulty: isEndless ? difficulty : stageMeta.maxTurns === 1 ? "hard" : "normal",
     totalTurnsUsed: 0,
     earnedGold: 0,
     acquiredCardsThisRun: [],
@@ -403,7 +519,8 @@ function setupWaveBattle(waveNumber) {
     name: bs.stageName,
     totalWaves: bs.totalWaves,
     maxTurns: 3,
-    levelScale: 1.0
+    levelScale: 1.0,
+    goldMultiplier: 1.0
   };
 
   bs.waveNumber = waveNumber;
@@ -411,11 +528,16 @@ function setupWaveBattle(waveNumber) {
   bs.maxTurns = meta.maxTurns || 3;
   bs.status = "ongoing";
   bs.consumeCardLimitPerAlly = getCurrentTurnConsumeLimit();
-  bs.enemies = generateWaveEnemies(waveNumber, meta.totalWaves, meta.levelScale || 1.0);
+  bs.enemies = generateWaveEnemies(
+    waveNumber,
+    meta.totalWaves,
+    meta.levelScale || 1.0,
+    meta.goldMultiplier || 1.0
+  );
   bs.lastTurnActions = [];
   bs.logs.push({
     type: "flip",
-    text: `--- ${bs.stageName} WAVE ${waveNumber} 開始！ ---`
+    text: `--- ${bs.stageName} WAVE ${waveNumber} 開始！（行動制限：${bs.maxTurns}ターン） ---`
   });
 
   for (const ally of bs.allies) {
