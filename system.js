@@ -4,6 +4,8 @@
 
 import * as StateMod from "./state.js";
 import * as CharMod from "./character.js";
+import * as CardMod from "./card.js";
+import * as WeaponMod from "./weapon.js";
 
 import {
   appState,
@@ -92,14 +94,31 @@ const ENEMY_TEMPLATES = [
 ];
 
 /**
- * キャラクターマスター一覧を取得（character.js のエクスポート形式を柔軟に吸収）
+ * キャラクターマスター一覧を取得（character.js の ALLIES / ALLY_ROSTER 等をすべて吸収）
  */
 export function getAllCharacterMasters() {
-  if (Array.isArray(CharMod.ALLY_ROSTER)) return CharMod.ALLY_ROSTER;
-  if (Array.isArray(CharMod.ALLY_MASTER)) return CharMod.ALLY_MASTER;
-  if (CharMod.ALLY_MASTER && typeof CharMod.ALLY_MASTER === "object") {
-    return Object.values(CharMod.ALLY_MASTER);
+  const candidates = [
+    CharMod.ALLIES,
+    CharMod.ALLY_ROSTER,
+    CharMod.ALLY_MASTER,
+    CharMod.CHARACTERS
+  ];
+
+  for (const src of candidates) {
+    if (Array.isArray(src) && src.length > 0) return src;
+    if (src && typeof src === "object") {
+      const vals = Object.values(src);
+      if (vals.length > 0) return vals;
+    }
   }
+
+  // 万一別名でエクスポートされている場合も自動検出
+  for (const val of Object.values(CharMod)) {
+    if (Array.isArray(val) && val.length > 0 && val[0]?.baseStats) {
+      return val;
+    }
+  }
+
   return [];
 }
 
@@ -115,31 +134,12 @@ export function findCharacterMaster(allyId) {
  * セーブデータの初期読み込みと欠損フィールドの安全な補完
  */
 function ensureInitializedSaveData() {
+  const hadRawSave = Boolean(localStorage.getItem(StateMod.SAVE_STORAGE_KEY || "neg_rpg_save_v1"));
+
   if (typeof StateMod.loadSaveData === "function") {
     StateMod.loadSaveData();
   } else if (!appState.saveData) {
-    const raw = localStorage.getItem("neg_rpg_save_v1");
-    if (raw) {
-      try {
-        appState.saveData = JSON.parse(raw);
-      } catch {
-        appState.saveData = null;
-      }
-    }
-  }
-
-  if (!appState.saveData) {
-    appState.saveData = {
-      gold: 300,
-      ownedCards: [],
-      ownedEquipments: [],
-      unlockedAllyIds: [],
-      partyAllyIds: [],
-      allyLoadouts: {},
-      clearedStageIds: [],
-      upgrades: createDefaultUpgrades(),
-      suspendedRun: null
-    };
+    appState.saveData = StateMod.createInitialSaveData();
   }
 
   const sd = appState.saveData;
@@ -167,13 +167,14 @@ function ensureInitializedSaveData() {
   for (const allyId of sd.unlockedAllyIds) {
     if (!sd.allyLoadouts[allyId]) {
       const m = findCharacterMaster(allyId);
+      const initSkills = m?.defaultSkills || m?.learnableSkills?.slice(0, 4) || ["sk_slash"];
       sd.allyLoadouts[allyId] = {
         weapon: null,
         helmet: null,
         necklace: null,
         ring: null,
         charCardUids: [],
-        selectedSkills: m?.defaultSkills ? [...m.defaultSkills] : ["sk_slash"]
+        selectedSkills: [...initSkills]
       };
     } else {
       for (const slotKey of EQUIP_SLOT_KEYS) {
@@ -184,6 +185,22 @@ function ensureInitializedSaveData() {
       if (!Array.isArray(sd.allyLoadouts[allyId].charCardUids)) {
         sd.allyLoadouts[allyId].charCardUids = [];
       }
+    }
+  }
+
+  // 初回起動時（またはカード・装備が完全空の初期状態）にスターター装備と手札6枚を配布
+  if (!hadRawSave && sd.ownedCards.length === 0 && sd.ownedEquipments.length === 0) {
+    if (typeof WeaponMod.createEquipmentInstance === "function") {
+      const starterSword = WeaponMod.createEquipmentInstance("eq_wp_iron_sword", "N");
+      sd.ownedEquipments.push(starterSword);
+      const leaderId = sd.partyAllyIds[0];
+      if (leaderId && sd.allyLoadouts[leaderId]) {
+        sd.allyLoadouts[leaderId].weapon = starterSword.uid;
+      }
+    }
+    if (typeof CardMod.generatePackCards === "function") {
+      const starterCards = CardMod.generatePackCards(6, 0);
+      sd.ownedCards.push(...starterCards);
     }
   }
 
@@ -281,6 +298,8 @@ export function startStageRun(stageId, isEndless = false) {
           ? [...loadout.selectedSkills]
           : m.defaultSkills
           ? [...m.defaultSkills]
+          : m.learnableSkills
+          ? m.learnableSkills.slice(0, 4)
           : ["sk_slash"];
 
       const baseStats = {
@@ -356,6 +375,12 @@ export function resumeSuspendedRun() {
   }
 
   appState.runState = JSON.parse(JSON.stringify(suspended.runState));
+  if (appState.runState.stageMeta?.totalWaves === null) {
+    appState.runState.stageMeta.totalWaves = Infinity;
+  }
+  if (appState.runState.battleState?.totalWaves === null) {
+    appState.runState.battleState.totalWaves = Infinity;
+  }
   if (!appState.runState.handFilter) {
     appState.runState.handFilter = createDefaultCardFilter();
   }
@@ -496,6 +521,7 @@ function bindGlobalSystemEvents() {
       localStorage.removeItem("neg_rpg_save_v1");
       appState.saveData = null;
     }
+    localStorage.removeItem("neg_rpg_save_v1");
     appState.runState = null;
     ensureInitializedSaveData();
     goToHomeScreen();
