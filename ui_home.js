@@ -1,10 +1,11 @@
 // ==========================================
 // ui_home.js : 拠点出撃準備画面
-// 左端：ステージ一覧 ／ 中央上：パーティー編成 ／ 中央下：ショップ(全アップグレード修正) ／ 右側：キャラ解放・合成・10枚ページング倉庫
+// 左端：ステージ一覧 ／ 中央上：パーティー編成 ／ 中央下：ショップ ／ 右側：キャラ解放・合成・10枚ページング倉庫
 // ==========================================
 
 import {
   appState,
+  loadSaveData,
   ensureSaveDataDefaults,
   persistSaveData,
   getAllEquippedCardUids,
@@ -32,6 +33,7 @@ import {
 } from "./weapon.js";
 
 import {
+  STAGES,
   getAllCharacterMasters,
   findCharacterMaster
 } from "./system.js";
@@ -56,7 +58,9 @@ const RARITY_ORDER = ["N", "R", "SR", "SSR", "UR"];
 
 export function renderHomeScreen(callbacks = {}) {
   latestHomeCallbacks = { ...latestHomeCallbacks, ...callbacks };
-  if (!appState.saveData) return;
+  if (!appState.saveData) {
+    loadSaveData();
+  }
 
   appState.saveData = ensureSaveDataDefaults(appState.saveData);
   const { saveData } = appState;
@@ -65,6 +69,7 @@ export function renderHomeScreen(callbacks = {}) {
 
   const screenHome = document.getElementById("screen-home");
   if (!screenHome) return;
+  screenHome.classList.add("active");
 
   let root = document.getElementById("home-dynamic-root");
   if (!root) {
@@ -74,7 +79,11 @@ export function renderHomeScreen(callbacks = {}) {
     screenHome.appendChild(root);
   }
 
-  const stages = latestHomeCallbacks.stages || [];
+  const stages =
+    Array.isArray(latestHomeCallbacks.stages) && latestHomeCallbacks.stages.length > 0
+      ? latestHomeCallbacks.stages
+      : STAGES;
+
   const roster = getAllCharacterMasters();
   const hasSuspended = Boolean(saveData.suspendedRun && saveData.suspendedRun.runState);
 
@@ -292,7 +301,6 @@ export function renderHomeScreen(callbacks = {}) {
           </div>
         </div>
 
-        <!-- 中央下：ショップ＆アップグレード -->
         <div class="panel home-center-bottom">
           <div class="section-header">
             <div>
@@ -488,13 +496,11 @@ export function renderHomeScreen(callbacks = {}) {
     </div>
   `;
 
-  // 中央上：4部位装備エディタ描画
   const gearContainer = root.querySelector("#home-party-gear-editor");
   if (gearContainer) {
     renderPartyGearEditor(gearContainer, partyAllies, () => renderHomeScreen());
   }
 
-  // 右側：カード合成プレビュー描画
   const fusionPreviewArea = root.querySelector("#home-fusion-preview-area");
   if (fusionPreviewArea) {
     if (!baseCardInst) {
@@ -530,7 +536,6 @@ export function renderHomeScreen(callbacks = {}) {
     }
   }
 
-  // 右側：カード倉庫グリッド（同一カード重ね＋10枚ページング）
   const whGrid = root.querySelector("#home-warehouse-cards-grid");
   const whPagination = root.querySelector("#home-wh-pagination");
   if (whGrid) {
@@ -664,9 +669,6 @@ export function renderHomeScreen(callbacks = {}) {
     }
   }
 
-  // ==========================================
-  // イベントバインド
-  // ==========================================
   root.querySelector("#btn-home-resume")?.addEventListener("click", () => {
     latestHomeCallbacks.onResumeSuspended?.();
   });
@@ -719,7 +721,6 @@ export function renderHomeScreen(callbacks = {}) {
     });
   });
 
-  // ショップ：パック購入（白紙カードが絶対に出ない generateRandomCardInstance を使用）
   root.querySelectorAll(".btn-shop-buy-pack").forEach(btn => {
     btn.addEventListener("click", () => {
       const cost = Number(btn.dataset.cost || 120);
@@ -765,7 +766,6 @@ export function renderHomeScreen(callbacks = {}) {
     });
   });
 
-  // ショップ：装備ボックス購入
   root.querySelectorAll(".btn-shop-buy-gear").forEach(btn => {
     btn.addEventListener("click", () => {
       const cost = Number(btn.dataset.cost || 200);
@@ -787,7 +787,6 @@ export function renderHomeScreen(callbacks = {}) {
     });
   });
 
-  // ショップ：全4種のアップグレード実行（バグ完全修正済み）
   root.querySelectorAll(".btn-shop-upgrade").forEach(btn => {
     btn.addEventListener("click", e => {
       const targetBtn = e.currentTarget;
@@ -810,7 +809,6 @@ export function renderHomeScreen(callbacks = {}) {
     });
   });
 
-  // キャラクター解放
   root.querySelectorAll(".btn-unlock-ally").forEach(btn => {
     btn.addEventListener("click", () => {
       const id = btn.dataset.ally;
@@ -837,7 +835,6 @@ export function renderHomeScreen(callbacks = {}) {
     });
   });
 
-  // カード合成
   root.querySelector("#select-fusion-base")?.addEventListener("change", e => {
     homeLocalState.fusionBaseUid = e.target.value || null;
     renderHomeScreen();
@@ -872,7 +869,6 @@ export function renderHomeScreen(callbacks = {}) {
     renderHomeScreen();
   });
 
-  // 倉庫フィルター
   root.querySelectorAll(".btn-wh-rarity").forEach(btn => {
     btn.addEventListener("click", () => {
       homeLocalState.warehouseRarityFilter = btn.dataset.rarity || "ALL";
