@@ -1,8 +1,8 @@
 // ==========================================
-// state.js : グローバル状態・セーブデータ永続化・アップグレード全項目正規化
+// js/core/state.js : グローバル状態・セーブデータ永続化・中断保存・アップグレード管理
 // ==========================================
 
-import { generateRandomCardInstance } from "./card.js";
+import { generateRandomCardInstance, ALLIES } from "./masters.js";
 
 const STORAGE_KEY = "tcg_roguelike_rpg_save_v3";
 
@@ -22,11 +22,11 @@ export const appState = {
 
 export function createInitialSaveData() {
   const starterCards = [
-    generateRandomCardInstance({ forceMinRarity: "N" }),
-    generateRandomCardInstance({ forceMinRarity: "N" }),
-    generateRandomCardInstance({ forceMinRarity: "R" }),
-    generateRandomCardInstance({ forceMinRarity: "R" }),
-    generateRandomCardInstance({ forceMinRarity: "SR" })
+    generateRandomCardInstance({ forceMinRarity: "N", forceMinusType: "mult" }),
+    generateRandomCardInstance({ forceMinRarity: "N", forceMinusType: "mult" }),
+    generateRandomCardInstance({ forceMinRarity: "R", forceMinusType: "percent" }),
+    generateRandomCardInstance({ forceMinRarity: "R", forceMinusType: "mult" }),
+    generateRandomCardInstance({ forceMinRarity: "SR", forceMinusType: "mult" })
   ];
 
   const starterEquips = [
@@ -60,31 +60,27 @@ export function createInitialSaveData() {
     }
   ];
 
+  const defaultUnlocked = ALLIES.filter(a => a.unlockedByDefault).map(a => a.id);
+  const initialLoadouts = {};
+  for (const ally of ALLIES) {
+    initialLoadouts[ally.id] = {
+      weapon: ally.id === "ally_leon" ? "eq_init_weapon_1" : null,
+      helmet: ally.id === "ally_leon" ? "eq_init_helm_1" : null,
+      necklace: null,
+      ring: null,
+      charCardUids: [],
+      selectedSkills: [...(ally.defaultSkills || ["sk_slash"])]
+    };
+  }
+
   return {
     gold: 400,
-    unlockedAllyIds: ["ally_leon", "ally_aria"],
-    partyAllyIds: ["ally_leon", "ally_aria"],
+    unlockedAllyIds: [...defaultUnlocked],
+    partyAllyIds: defaultUnlocked.slice(0, 3),
     clearedStageIds: [],
     ownedCards: starterCards,
     ownedEquipments: starterEquips,
-    allyLoadouts: {
-      ally_leon: {
-        weapon: "eq_init_weapon_1",
-        helmet: "eq_init_helm_1",
-        necklace: null,
-        ring: null,
-        charCardUids: [],
-        selectedSkills: ["sk_slash", "sk_heavy_blow", "sk_power_charge", "sk_aqua_guard"]
-      },
-      ally_aria: {
-        weapon: null,
-        helmet: null,
-        necklace: null,
-        ring: null,
-        charCardUids: [],
-        selectedSkills: ["sk_heal_light", "sk_wind_cheer", "sk_slash", "sk_aqua_guard"]
-      }
-    },
+    allyLoadouts: initialLoadouts,
     upgrades: {
       consumeLimitLevel: 0,
       packCountLevel: 0,
@@ -103,11 +99,12 @@ export function ensureSaveDataDefaults(data) {
   };
 
   merged.gold = Number(merged.gold ?? 400);
+
   if (!Array.isArray(merged.unlockedAllyIds) || merged.unlockedAllyIds.length === 0) {
     merged.unlockedAllyIds = [...base.unlockedAllyIds];
   }
   if (!Array.isArray(merged.partyAllyIds) || merged.partyAllyIds.length === 0) {
-    merged.partyAllyIds = [merged.unlockedAllyIds[0]];
+    merged.partyAllyIds = merged.unlockedAllyIds.slice(0, 3);
   }
   if (!Array.isArray(merged.clearedStageIds)) {
     merged.clearedStageIds = [];
@@ -118,9 +115,26 @@ export function ensureSaveDataDefaults(data) {
   if (!Array.isArray(merged.ownedEquipments)) {
     merged.ownedEquipments = [...base.ownedEquipments];
   }
-  if (!merged.allyLoadouts || typeof merged.allyLoadouts === "object") {
-    merged.allyLoadouts = { ...base.allyLoadouts };
+
+  // 既存の装備・技ロードアウトを消さずに不足分だけ補完する
+  const savedLoadouts =
+    merged.allyLoadouts && typeof merged.allyLoadouts === "object" ? merged.allyLoadouts : {};
+  const normalizedLoadouts = { ...base.allyLoadouts };
+
+  for (const [allyId, ld] of Object.entries(savedLoadouts)) {
+    if (!ld || typeof ld !== "object") continue;
+    normalizedLoadouts[allyId] = {
+      weapon: ld.weapon ?? null,
+      helmet: ld.helmet ?? null,
+      necklace: ld.necklace ?? null,
+      ring: ld.ring ?? null,
+      charCardUids: Array.isArray(ld.charCardUids) ? ld.charCardUids : [],
+      selectedSkills: Array.isArray(ld.selectedSkills)
+        ? ld.selectedSkills
+        : normalizedLoadouts[allyId]?.selectedSkills || ["sk_slash"]
+    };
   }
+  merged.allyLoadouts = normalizedLoadouts;
 
   const rawUpg = merged.upgrades && typeof merged.upgrades === "object" ? merged.upgrades : {};
   merged.upgrades = {
