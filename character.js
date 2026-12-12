@@ -357,3 +357,5 @@ export function getElementMultiplier(atkElem, defElem) {
   }
   return 1.0;
 }
+export const ALLY_ROSTER = ALLIES;
+export const ALLY_MASTER = ALLIES;
