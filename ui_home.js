@@ -1,366 +1,363 @@
 // ==========================================
-// ui_home.js : 拠点画面UI
-// ・中断セーブデータの再開・破棄バナー
-// ・ステージ選択 ＆ 現在の強化上限サマリー
-// ・出撃パーティー編成（最大3人）＆ 4部位装備＆カード挿入＆技カスタマイズ
-// ・無限倉庫（4軸検索フィルター ＋ ページ送り）
-// ・同種カード3枚合成進化（N → R → SR → SSR → UR → LR → MYTHIC）
+// ui_home.js : 拠点画面（ステージ選択・エンドレス難易度・パーティー編成・6技選択・4部位装備・強化）
 // ==========================================
 
 import {
-  RARITY_ORDER,
-  filterCardInstances,
-  createCardElement,
-  resolveCard
-} from "./card.js";
+  appState,
+  persistSaveData,
+  getCurrentTurnConsumeLimit,
+  getCurrentPackDrawCount,
+  getMaxSocketsPerEquipment
+} from "./state.js";
 
 import {
   getSkillMaster,
   getElementBadgeHtml,
-  getRoleBadgeHtml,
-  getRoleMaster
+  getRoleBadgeHtml
 } from "./character.js";
-
-import {
-  appState,
-  WAREHOUSE_PAGE_SIZE,
-  createDefaultCardFilter,
-  createDefaultUpgrades,
-  getMaxSocketsPerEquipment,
-  getCurrentPackDrawCount,
-  getCurrentTurnConsumeLimit,
-  persistSaveData,
-  clearSuspendedBattleRun,
-  getAllEquippedCardUids
-} from "./state.js";
-
-import {
-  syncGlobalHeaderStats,
-  openModal,
-  closeModal,
-  renderPartyGearEditor
-} from "./ui_flow.js";
 
 import {
   getAllCharacterMasters,
   findCharacterMaster
 } from "./system.js";
 
-let isHomeStaticEventsBound = false;
-let homeCallbacks = {};
+import {
+  openModal,
+  renderPartyGearEditor,
+  syncGlobalHeaderStats
+} from "./ui_flow.js";
 
-const homeUiState = {
-  activeTab: "tab-allies",
-  warehouseFilter: createDefaultCardFilter(),
-  warehousePage: 0
-};
+let latestHomeCallbacks = {};
 
 /**
- * 拠点画面全体の描画エントリーポイント
+ * 拠点画面の描画エントリーポイント
  */
 export function renderHomeScreen(callbacks = {}) {
-  homeCallbacks = { ...homeCallbacks, ...callbacks };
+  latestHomeCallbacks = { ...latestHomeCallbacks, ...callbacks };
   const { saveData } = appState;
   if (!saveData) return;
 
-  if (!saveData.upgrades) {
-    saveData.upgrades = createDefaultUpgrades();
-  }
-
-  bindHomeStaticEvents();
   syncGlobalHeaderStats();
 
-  renderSuspendedBanner();
-  renderStageList();
-  renderHomeUpgradesSummary();
-  renderPartySlotsSection();
-  renderAllyRosterTab();
-  renderWarehouseTab();
-  renderSynthesisTab();
-}
+  const screenHome = document.getElementById("screen-home");
+  if (!screenHome) return;
 
-/**
- * 拠点画面の静的イベントバインド
- */
-function bindHomeStaticEvents() {
-  if (isHomeStaticEventsBound) return;
-
-  // エンドレス出撃ボタン
-  document.getElementById("btn-start-endless")?.addEventListener("click", () => {
-    if (typeof homeCallbacks.onStartEndless === "function") {
-      homeCallbacks.onStartEndless();
-    }
-  });
-
-  // 右パネルのタブ切替（仲間解放・無限倉庫・同種カード合成）
-  document.querySelectorAll("#screen-home .tab-btn").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const targetTab = btn.dataset.tab;
-      if (!targetTab) return;
-      homeUiState.activeTab = targetTab;
-
-      document.querySelectorAll("#screen-home .tab-btn").forEach(b => {
-        b.classList.toggle("active", b.dataset.tab === targetTab);
-      });
-      document.querySelectorAll("#screen-home .tab-content").forEach(pane => {
-        pane.classList.toggle("active", pane.id === targetTab);
-      });
-
-      if (targetTab === "tab-warehouse") renderWarehouseTab();
-      if (targetTab === "tab-synthesis") renderSynthesisTab();
-    });
-  });
-
-  // 倉庫検索フィルターイベント
-  const syncWarehouseFilter = () => {
-    homeUiState.warehouseFilter = {
-      keyword: document.getElementById("filter-card-keyword")?.value || "",
-      rarity: document.getElementById("filter-card-rarity")?.value || "all",
-      element: document.getElementById("filter-card-element")?.value || "all",
-      plusType: document.getElementById("filter-card-plus")?.value || "all",
-      minusType: document.getElementById("filter-card-minus")?.value || "all",
-      category: document.getElementById("filter-card-category")?.value || "all"
-    };
-    homeUiState.warehousePage = 0;
-    renderWarehouseTab();
-  };
-
-  document
-    .getElementById("filter-card-keyword")
-    ?.addEventListener("input", syncWarehouseFilter);
-
-  [
-    "filter-card-rarity",
-    "filter-card-element",
-    "filter-card-plus",
-    "filter-card-minus",
-    "filter-card-category"
-  ].forEach(id => {
-    document.getElementById(id)?.addEventListener("change", syncWarehouseFilter);
-  });
-
-  document
-    .getElementById("btn-reset-warehouse-filter")
-    ?.addEventListener("click", () => {
-      homeUiState.warehouseFilter = createDefaultCardFilter();
-      homeUiState.warehousePage = 0;
-
-      const kw = document.getElementById("filter-card-keyword");
-      if (kw) kw.value = "";
-      [
-        "filter-card-rarity",
-        "filter-card-element",
-        "filter-card-plus",
-        "filter-card-minus",
-        "filter-card-category"
-      ].forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.value = "all";
-      });
-
-      renderWarehouseTab();
-    });
-
-  // 倉庫ページ送りボタン
-  document
-    .getElementById("btn-warehouse-prev-page")
-    ?.addEventListener("click", () => {
-      if (homeUiState.warehousePage > 0) {
-        homeUiState.warehousePage -= 1;
-        renderWarehouseTab();
-      }
-    });
-
-  document
-    .getElementById("btn-warehouse-next-page")
-    ?.addEventListener("click", () => {
-      homeUiState.warehousePage += 1;
-      renderWarehouseTab();
-    });
-
-  isHomeStaticEventsBound = true;
-}
-
-/**
- * ① 中断セーブデータの再開・破棄バナー
- */
-function renderSuspendedBanner() {
-  const banner = document.getElementById("suspended-run-banner");
-  if (!banner) return;
-
-  const suspended = appState.saveData?.suspendedRun;
-  if (!suspended || !suspended.runState?.battleState) {
-    banner.classList.add("hidden");
-    banner.innerHTML = "";
-    return;
+  let root = document.getElementById("home-dynamic-root");
+  if (!root) {
+    root = document.createElement("div");
+    root.id = "home-dynamic-root";
+    screenHome.innerHTML = "";
+    screenHome.appendChild(root);
   }
 
-  const bs = suspended.runState.battleState;
-  const savedDate = suspended.savedAt
-    ? new Date(suspended.savedAt).toLocaleString("ja-JP")
-    : "保存済み";
+  const stages = latestHomeCallbacks.stages || [];
+  const roster = getAllCharacterMasters();
+  const hasSuspended = Boolean(saveData.suspendedRun && saveData.suspendedRun.runState);
 
-  banner.classList.remove("hidden");
-  banner.innerHTML = `
-    <div>
-      <strong style="color:#fde047; font-size:0.95rem;">⏸ 中断中のバトルデータがあります</strong>
-      <div class="sub-text" style="margin:2px 0 0 0;">
-        ステージ: <strong>${bs.stageName}</strong> ／ WAVE <strong>${bs.waveNumber}</strong> ／ ターン <strong>${bs.turn}</strong>（保存日時: ${savedDate}）
-      </div>
-    </div>
-    <div style="display:flex; gap:8px;">
-      <button id="btn-resume-suspended-run" class="btn btn-accent">▶ 戦闘を再開する</button>
-      <button id="btn-discard-suspended-run" class="btn btn-small btn-danger">破棄する</button>
-    </div>
-  `;
-
-  banner
-    .querySelector("#btn-resume-suspended-run")
-    ?.addEventListener("click", () => {
-      if (typeof homeCallbacks.onResumeSuspended === "function") {
-        homeCallbacks.onResumeSuspended();
-      }
-    });
-
-  banner
-    .querySelector("#btn-discard-suspended-run")
-    ?.addEventListener("click", () => {
-      if (!confirm("中断セーブデータを破棄しますか？")) return;
-      clearSuspendedBattleRun();
-      renderSuspendedBanner();
-    });
-}
-
-/**
- * ② ステージ一覧＆現在の永久強化上限サマリー
- */
-function renderStageList() {
-  const container = document.getElementById("stage-list");
-  if (!container) return;
-
-  const stages = homeCallbacks.stages || [];
-  const clearedIds = appState.saveData?.clearedStageIds || [];
-  container.innerHTML = "";
-
-  for (const st of stages) {
-    const isCleared = clearedIds.includes(st.id);
-    const card = document.createElement("div");
-    card.className = "detail-chip";
-    card.style.cssText =
-      "display:flex; flex-direction:column; gap:6px; padding:10px;";
-
-    card.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-        <strong>${st.name}</strong>
-        ${
-          isCleared
-            ? `<span class="badge" style="background:rgba(16,185,129,0.2); border-color:#34d399; color:#6ee7b7;">CLEAR済</span>`
-            : `<span class="badge">全${st.totalWaves}WAVE</span>`
-        }
-      </div>
-      <div class="sub-text" style="margin:0; font-size:0.78rem;">${st.description}</div>
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-top:2px;">
-        <span style="font-size:0.75rem; color:#94a3b8;">制限: ${st.maxTurns}ターン / WAVE</span>
-        <button class="btn btn-small btn-primary">出撃する</button>
-      </div>
-    `;
-
-    card.querySelector("button")?.addEventListener("click", () => {
-      if (typeof homeCallbacks.onStartStage === "function") {
-        homeCallbacks.onStartStage(st.id);
-      }
-    });
-
-    container.appendChild(card);
-  }
-}
-
-function renderHomeUpgradesSummary() {
-  const box = document.getElementById("home-upgrades-summary");
-  if (!box) return;
-
-  const upg = appState.saveData?.upgrades || createDefaultUpgrades();
-  const consumeLimit = getCurrentTurnConsumeLimit();
-  const consumeText = consumeLimit === Infinity ? "無限 (∞)" : `${consumeLimit} 枚`;
-
-  box.innerHTML = `
-    <div style="font-weight:bold; color:#93c5fd; margin-bottom:4px;">✨ 現在の強化上限ステータス（中間ショップで解放）</div>
-    <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px; font-size:0.78rem;">
-      <div>🍀 パック運気: <strong>Lv.${upg.luckLevel || 0}</strong></div>
-      <div>📦 パック排出枚数: <strong>${getCurrentPackDrawCount()} 枚</strong></div>
-      <div>💎 装備カード枠: <strong>${getMaxSocketsPerEquipment()} 枠</strong></div>
-      <div>🔥 1ターン消費上限: <strong>${consumeText}</strong></div>
-    </div>
-  `;
-}
-
-/**
- * ③ 中央：出撃パーティー編成（最大3人）＆ 4部位装備カスタマイズ
- */
-function renderPartySlotsSection() {
-  const container = document.getElementById("party-slots");
-  const { saveData } = appState;
-  if (!container || !saveData) return;
-
-  const partyIds = saveData.partyAllyIds || [];
-  container.innerHTML = "";
-
-  if (partyIds.length === 0) {
-    container.innerHTML = `<p class="sub-text">出撃パーティーが空です。右の「仲間解放・控え」から編成してください。</p>`;
-    return;
-  }
-
-  const partyMasters = partyIds
+  const partyAllies = (saveData.partyAllyIds || [])
     .map(id => findCharacterMaster(id))
     .filter(Boolean);
 
-  // 4部位装備＆カードソケットエディタを描画
-  const gearContainer = document.createElement("div");
-  gearContainer.className = "stack-list";
-  renderPartyGearEditor(gearContainer, partyMasters, () => renderHomeScreen());
-  container.appendChild(gearContainer);
+  const consumeLimit = getCurrentTurnConsumeLimit();
+  const packCount = getCurrentPackDrawCount();
+  const socketMax = getMaxSocketsPerEquipment();
+  const luckLv = saveData.upgrades?.luckLevel || 0;
 
-  // 各キャラの技変更・パーティー外し操作バー
-  for (const m of partyMasters) {
-    const allyId = m.id || m.allyId;
-    const loadout = saveData.allyLoadouts[allyId] || {};
-    const skills = loadout.selectedSkills || m.defaultSkills || [];
-    const skillNames = skills
-      .map(sId => getSkillMaster(sId)?.name || sId)
-      .join(" / ");
-
-    const bar = document.createElement("div");
-    bar.className = "detail-chip";
-    bar.style.cssText =
-      "display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; background:#0f1523;";
-    bar.innerHTML = `
-      <div style="font-size:0.76rem;">
-        <strong>${m.name}</strong> のセット技: <span style="color:#93c5fd;">${skillNames}</span>
+  root.innerHTML = `
+    ${
+      hasSuspended
+        ? `
+      <div class="panel" style="border-color:#f59e0b; background:linear-gradient(135deg, rgba(45, 32, 16, 0.94), rgba(20, 26, 48, 0.96));">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div>
+            <strong style="color:#fde047;">⏸ 中断中の探索データがあります</strong>
+            <div class="sub-text" style="margin:2px 0 0 0;">
+              ${saveData.suspendedRun.runState.battleState?.stageName || "探索"}（WAVE ${saveData.suspendedRun.runState.battleState?.waveNumber || 1}）
+            </div>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button class="btn btn-accent" id="btn-home-resume">続きから再開する</button>
+            <button class="btn btn-danger btn-small" id="btn-home-discard-suspend">破棄</button>
+          </div>
+        </div>
       </div>
-      <div style="display:flex; gap:6px;">
-        <button class="btn btn-small btn-secondary btn-edit-skills">技変更</button>
-        <button class="btn btn-small btn-danger btn-remove-party" ${partyIds.length <= 1 ? "disabled" : ""}>控えへ戻す</button>
-      </div>
-    `;
+    `
+        : ""
+    }
 
-    bar.querySelector(".btn-edit-skills")?.addEventListener("click", () => {
-      openSkillSelectModal(m, () => renderHomeScreen());
+    <!-- ステージ選択＆エンドレス出撃 -->
+    <div class="panel">
+      <div class="section-header">
+        <div>
+          <h2>🗺️ ステージ出撃・エンドレス深淵</h2>
+          <p class="sub-text">各ステージの行動可能ターン数に注意して出撃してください。</p>
+        </div>
+        <button class="btn btn-accent" id="btn-home-endless">
+          ♾️ エンドレスモード出撃（ノーマル3T / ハード1T）
+        </button>
+      </div>
+
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(265px, 1fr)); gap:10px;">
+        ${stages
+          .map(st => {
+            const isCleared = (saveData.clearedStageIds || []).includes(st.id);
+            const isOneTurn = st.maxTurns === 1;
+            return `
+              <div class="detail-chip" style="margin:0; display:flex; flex-direction:column; justify-content:space-between; ${
+                isOneTurn ? "border-color: rgba(244, 63, 94, 0.65); background: linear-gradient(160deg, rgba(45, 19, 36, 0.92), rgba(16, 24, 44, 0.96));" : ""
+              }">
+                <div>
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <strong style="font-size:0.96rem;">${st.name}</strong>
+                    ${isCleared ? `<span class="socket-pill" style="background:rgba(16,185,129,0.25); color:#6ee7b7; border-color:#10b981;">✓ CLEAR</span>` : ""}
+                  </div>
+                  <div style="margin:6px 0; display:flex; gap:6px; flex-wrap:wrap;">
+                    <span class="socket-pill">全${st.totalWaves}WAVE</span>
+                    <span class="socket-pill" style="${
+                      isOneTurn
+                        ? "background:rgba(244,63,94,0.28); color:#fda4af; border-color:#f43f5e;"
+                        : "background:rgba(56,189,248,0.22); color:#7dd3fc;"
+                    }">
+                      ⏳ 行動可能：${st.maxTurns}ターン
+                    </span>
+                  </div>
+                  <p class="sub-text" style="font-size:0.78rem;">${st.description}</p>
+                </div>
+                <button class="btn ${isOneTurn ? "btn-danger" : "btn-primary"} btn-small btn-launch-stage" data-stage-id="${st.id}" style="margin-top:8px; width:100%;">
+                  ⚔️ このステージに出撃する
+                </button>
+              </div>
+            `;
+          })
+          .join("")}
+      </div>
+    </div>
+
+    <!-- 出撃パーティー編成＆仲間一覧 -->
+    <div class="panel">
+      <div class="section-header">
+        <div>
+          <h2>👥 出撃パーティー編成（最大3名）＆技カスタマイズ</h2>
+          <p class="sub-text">各キャラクター6種の習得技から4つを選んで編成できます。</p>
+        </div>
+        <span class="socket-pill">編成中：${partyAllies.length} / 3 名</span>
+      </div>
+
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px;">
+        ${roster
+          .map(char => {
+            const allyId = char.id || char.allyId;
+            const isUnlocked = (saveData.unlockedAllyIds || []).includes(allyId);
+            const inParty = (saveData.partyAllyIds || []).includes(allyId);
+            const loadout = saveData.allyLoadouts?.[allyId] || {};
+            const selectedSkills = loadout.selectedSkills || char.defaultSkills || [];
+            const skillNames = selectedSkills
+              .map(sId => getSkillMaster(sId)?.name || sId)
+              .join(" / ");
+
+            return `
+              <div class="detail-chip" style="margin:0; ${inParty ? "border-color:#38bdf8;" : ""}">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                  <div>
+                    ${getElementBadgeHtml(char.element)}
+                    <strong>${char.name}</strong>
+                    ${getRoleBadgeHtml(char.role)}
+                  </div>
+                  ${inParty ? `<span class="socket-pill" style="background:rgba(56,189,248,0.25); color:#7dd3fc;">出撃中</span>` : ""}
+                </div>
+                <div class="sub-text" style="font-size:0.74rem; margin-top:6px;">
+                  HP:${char.baseStats?.maxHp} / 物攻:${char.baseStats?.physAtk} / 特攻:${char.baseStats?.specAtk} / 物防:${char.baseStats?.physDef} / 特防:${char.baseStats?.specDef} / 速度:${char.baseStats?.speed}
+                </div>
+                ${
+                  isUnlocked
+                    ? `
+                  <div class="sub-text" style="font-size:0.74rem; color:#cbd5e1; margin-top:4px;">
+                    <strong>セット技:</strong> ${skillNames}
+                  </div>
+                  <div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap;">
+                    <button class="btn btn-small ${inParty ? "btn-danger" : "btn-primary"} btn-toggle-party" data-ally="${allyId}">
+                      ${inParty ? "パーティーから外す" : "パーティーに入れる"}
+                    </button>
+                    <button class="btn btn-small btn-secondary btn-edit-skills" data-ally="${allyId}">
+                      技変更 (6種から4つ)
+                    </button>
+                  </div>
+                `
+                    : `
+                  <div style="margin-top:8px;">
+                    <button class="btn btn-small btn-accent btn-unlock-ally" data-ally="${allyId}" data-cost="${char.unlockCost || 200}">
+                      🔓 仲間に加える（${char.unlockCost || 200} G）
+                    </button>
+                  </div>
+                `
+                }
+              </div>
+            `;
+          })
+          .join("")}
+      </div>
+    </div>
+
+    <!-- 装備＆カード装着 -->
+    <div class="panel">
+      <div class="section-header">
+        <div>
+          <h2>🛡️ 出撃メンバーの4部位装備＆カード枠編集</h2>
+          <p class="sub-text">所持カード総数：${(saveData.ownedCards || []).length} 枚 ／ 所持装備数：${(saveData.ownedEquipments || []).length} 個</p>
+        </div>
+      </div>
+      <div id="home-party-gear-editor"></div>
+    </div>
+
+    <!-- 拠点アップグレード -->
+    <div class="panel">
+      <div class="section-header">
+        <div>
+          <h2>⚙️ 拠点研究アップグレード</h2>
+          <p class="sub-text">ゴールドを消費して探索能力を恒久強化します。</p>
+        </div>
+      </div>
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:10px;">
+        <div class="detail-chip" style="margin:0;">
+          <strong>1ターン手札消費上限</strong>
+          <div class="sub-text">現在：1人あたり <strong>${consumeLimit}枚</strong> まで</div>
+          <button class="btn btn-small btn-primary btn-upgrade" data-upg="consumeLimitLevel">
+            強化する（${150 * ((saveData.upgrades?.consumeLimitLevel || 0) + 1)} G）
+          </button>
+        </div>
+        <div class="detail-chip" style="margin:0;">
+          <strong>WAVE報酬パック枚数</strong>
+          <div class="sub-text">現在：1回 <strong>${packCount}枚</strong> 開封</div>
+          <button class="btn btn-small btn-primary btn-upgrade" data-upg="packCountLevel">
+            強化する（${180 * ((saveData.upgrades?.packCountLevel || 0) + 1)} G）
+          </button>
+        </div>
+        <div class="detail-chip" style="margin:0;">
+          <strong>装備カードスロット上限</strong>
+          <div class="sub-text">現在：1装備 <strong>${socketMax}枠</strong></div>
+          <button class="btn btn-small btn-primary btn-upgrade" data-upg="socketLevel">
+            強化する（${220 * ((saveData.upgrades?.socketLevel || 0) + 1)} G）
+          </button>
+        </div>
+        <div class="detail-chip" style="margin:0;">
+          <strong>レアカード排出幸運度</strong>
+          <div class="sub-text">現在：Lv.<strong>${luckLv}</strong></div>
+          <button class="btn btn-small btn-primary btn-upgrade" data-upg="luckLevel">
+            強化する（${160 * (luckLv + 1)} G）
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  // 4部位装備エディタ描画
+  const gearContainer = root.querySelector("#home-party-gear-editor");
+  if (gearContainer) {
+    renderPartyGearEditor(gearContainer, partyAllies, () => renderHomeScreen());
+  }
+
+  // イベントバインド
+  root.querySelector("#btn-home-resume")?.addEventListener("click", () => {
+    latestHomeCallbacks.onResumeSuspended?.();
+  });
+
+  root.querySelector("#btn-home-discard-suspend")?.addEventListener("click", () => {
+    if (!confirm("中断中の探索データを破棄しますか？")) return;
+    saveData.suspendedRun = null;
+    persistSaveData();
+    renderHomeScreen();
+  });
+
+  root.querySelector("#btn-home-endless")?.addEventListener("click", () => {
+    latestHomeCallbacks.onStartEndless?.();
+  });
+
+  root.querySelectorAll(".btn-launch-stage").forEach(btn => {
+    btn.addEventListener("click", () => {
+      latestHomeCallbacks.onStartStage?.(btn.dataset.stageId);
     });
+  });
 
-    bar.querySelector(".btn-remove-party")?.addEventListener("click", () => {
-      if (saveData.partyAllyIds.length <= 1) return;
-      saveData.partyAllyIds = saveData.partyAllyIds.filter(id => id !== allyId);
+  root.querySelectorAll(".btn-toggle-party").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.ally;
+      const idx = saveData.partyAllyIds.indexOf(id);
+      if (idx !== -1) {
+        if (saveData.partyAllyIds.length <= 1) {
+          alert("出撃パーティーには最低1名必要です。");
+          return;
+        }
+        saveData.partyAllyIds.splice(idx, 1);
+      } else {
+        if (saveData.partyAllyIds.length >= 3) {
+          alert("出撃パーティーは最大3名までです。");
+          return;
+        }
+        saveData.partyAllyIds.push(id);
+      }
       persistSaveData();
       renderHomeScreen();
     });
+  });
 
-    container.appendChild(bar);
-  }
+  root.querySelectorAll(".btn-unlock-ally").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.ally;
+      const cost = Number(btn.dataset.cost || 200);
+      if ((saveData.gold || 0) < cost) {
+        alert("ゴールドが足りません。");
+        return;
+      }
+      saveData.gold -= cost;
+      if (!saveData.unlockedAllyIds.includes(id)) {
+        saveData.unlockedAllyIds.push(id);
+      }
+      const m = findCharacterMaster(id);
+      saveData.allyLoadouts[id] = {
+        weapon: null,
+        helmet: null,
+        necklace: null,
+        ring: null,
+        charCardUids: [],
+        selectedSkills: [...(m?.defaultSkills || ["sk_slash"])]
+      };
+      persistSaveData();
+      renderHomeScreen();
+    });
+  });
+
+  root.querySelectorAll(".btn-edit-skills").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const charMaster = findCharacterMaster(btn.dataset.ally);
+      if (charMaster) {
+        openSkillSelectModal(charMaster, () => renderHomeScreen());
+      }
+    });
+  });
+
+  root.querySelectorAll(".btn-upgrade").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.upg;
+      const curLv = saveData.upgrades?.[key] || 0;
+      const basePrices = {
+        consumeLimitLevel: 150,
+        packCountLevel: 180,
+        socketLevel: 220,
+        luckLevel: 160
+      };
+      const cost = (basePrices[key] || 150) * (curLv + 1);
+      if ((saveData.gold || 0) < cost) {
+        alert("ゴールドが足りません。");
+        return;
+      }
+      saveData.gold -= cost;
+      saveData.upgrades[key] = curLv + 1;
+      persistSaveData();
+      renderHomeScreen();
+    });
+  });
 }
 
-/**
- * モーダル：キャラクターの技4枠カスタマイズ
- */
 /**
  * モーダル：キャラクターの技4枠カスタマイズ（6個の習得技から4つ選択）
  */
@@ -372,9 +369,15 @@ function openSkillSelectModal(charMaster, onUpdated) {
     loadout.selectedSkills = [...(charMaster.defaultSkills || [])];
   }
 
-  // 習得技が6個未満の場合は汎用技を補完して6個表示
   const baseLearnable = [...(charMaster.learnableSkills || charMaster.defaultSkills || [])];
-  const fallbackSkills = ["sk_slash", "sk_heavy_blow", "sk_heal_light", "sk_power_charge", "sk_aqua_guard", "sk_wind_cheer"];
+  const fallbackSkills = [
+    "sk_slash",
+    "sk_heavy_blow",
+    "sk_heal_light",
+    "sk_power_charge",
+    "sk_aqua_guard",
+    "sk_wind_cheer"
+  ];
   for (const sId of fallbackSkills) {
     if (baseLearnable.length >= 6) break;
     if (!baseLearnable.includes(sId)) {
@@ -394,6 +397,7 @@ function openSkillSelectModal(charMaster, onUpdated) {
         "display:flex; justify-content:space-between; align-items:center; gap:8px;";
       row.innerHTML = `
         <div>
+          ${getElementBadgeHtml(sk.element)}
           <strong>${sk.name}</strong>
           <div class="sub-text" style="margin:2px 0 0 0; font-size:0.76rem;">${sk.description || ""}</div>
         </div>
@@ -424,219 +428,4 @@ function openSkillSelectModal(charMaster, onUpdated) {
       bodyEl.appendChild(row);
     }
   });
-}
-
-/**
- * ④ 右タブ1：仲間解放・控えメンバー一覧
- */
-function renderAllyRosterTab() {
-  const container = document.getElementById("ally-roster-list");
-  const { saveData } = appState;
-  if (!container || !saveData) return;
-
-  const roster = getAllCharacterMasters();
-  const unlockedIds = saveData.unlockedAllyIds || [];
-  const partyIds = saveData.partyAllyIds || [];
-  container.innerHTML = "";
-
-  for (const m of roster) {
-    const allyId = m.id || m.allyId;
-    const isUnlocked = unlockedIds.includes(allyId);
-    const inParty = partyIds.includes(allyId);
-    const unlockCost = m.unlockCost || 200;
-    const roleInfo = getRoleMaster(m.role);
-
-    const card = document.createElement("div");
-    card.className = "detail-chip";
-    card.style.cssText = "display:flex; flex-direction:column; gap:6px; padding:10px;";
-
-    let actionBtnHtml = "";
-    if (!isUnlocked) {
-      actionBtnHtml = `<button class="btn btn-small btn-accent btn-unlock-ally" ${saveData.gold < unlockCost ? "disabled" : ""}>解放する (${unlockCost}G)</button>`;
-    } else if (inParty) {
-      actionBtnHtml = `<span class="badge" style="color:#6ee7b7; border-color:#34d399;">出撃メンバー中</span>`;
-    } else {
-      actionBtnHtml = `<button class="btn btn-small btn-primary btn-join-party" ${partyIds.length >= 3 ? "disabled" : ""}>${partyIds.length >= 3 ? "編成満員(3人)" : "パーティーへ編成"}</button>`;
-    }
-
-    card.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-        <div>
-          ${getElementBadgeHtml(m.element)}
-          <strong>${m.name}</strong>
-          ${getRoleBadgeHtml(m.role)}
-        </div>
-        ${actionBtnHtml}
-      </div>
-      <div class="sub-text" style="margin:0; font-size:0.76rem;">
-        ${roleInfo?.description || ""} ／ HP:${m.baseStats?.maxHp || 300} 物攻:${m.baseStats?.physAtk || 30} 特攻:${m.baseStats?.specAtk || 30} 速度:${m.baseStats?.speed || 30}
-      </div>
-    `;
-
-    card.querySelector(".btn-unlock-ally")?.addEventListener("click", () => {
-      if (saveData.gold < unlockCost) return;
-      saveData.gold -= unlockCost;
-      saveData.unlockedAllyIds.push(allyId);
-      if (!saveData.allyLoadouts[allyId]) {
-        saveData.allyLoadouts[allyId] = {
-          weapon: null,
-          helmet: null,
-          necklace: null,
-          ring: null,
-          charCardUids: [],
-          selectedSkills: m.defaultSkills ? [...m.defaultSkills] : ["sk_slash"]
-        };
-      }
-      persistSaveData();
-      renderHomeScreen();
-    });
-
-    card.querySelector(".btn-join-party")?.addEventListener("click", () => {
-      if (saveData.partyAllyIds.length >= 3) return;
-      saveData.partyAllyIds.push(allyId);
-      persistSaveData();
-      renderHomeScreen();
-    });
-
-    container.appendChild(card);
-  }
-}
-
-/**
- * ⑤ 右タブ2：無限倉庫（4軸検索フィルター ＋ ページ送り）
- */
-function renderWarehouseTab() {
-  const listEl = document.getElementById("owned-cards-list");
-  const { saveData } = appState;
-  if (!listEl || !saveData) return;
-
-  const equippedSet = new Set(getAllEquippedCardUids());
-  const filtered = filterCardInstances(
-    saveData.ownedCards || [],
-    homeUiState.warehouseFilter
-  );
-
-  const totalCount = filtered.length;
-  const totalPages = Math.max(1, Math.ceil(totalCount / WAREHOUSE_PAGE_SIZE));
-  if (homeUiState.warehousePage >= totalPages) {
-    homeUiState.warehousePage = totalPages - 1;
-  }
-  if (homeUiState.warehousePage < 0) {
-    homeUiState.warehousePage = 0;
-  }
-
-  const indicator = document.getElementById("warehouse-page-indicator");
-  if (indicator) {
-    indicator.textContent = `${homeUiState.warehousePage + 1} / ${totalPages} ページ (全${totalCount}枚)`;
-  }
-
-  const prevBtn = document.getElementById("btn-warehouse-prev-page");
-  const nextBtn = document.getElementById("btn-warehouse-next-page");
-  if (prevBtn) prevBtn.disabled = homeUiState.warehousePage <= 0;
-  if (nextBtn) nextBtn.disabled = homeUiState.warehousePage >= totalPages - 1;
-
-  const start = homeUiState.warehousePage * WAREHOUSE_PAGE_SIZE;
-  const slice = filtered.slice(start, start + WAREHOUSE_PAGE_SIZE);
-
-  listEl.innerHTML = "";
-  if (slice.length === 0) {
-    listEl.innerHTML = `<p class="sub-text">条件に一致するカードが倉庫にありません。</p>`;
-    return;
-  }
-
-  for (const cInst of slice) {
-    const cardEl = createCardElement(cInst);
-    if (equippedSet.has(cInst.uid)) {
-      const tag = document.createElement("div");
-      tag.className = "consume-tag";
-      tag.style.background = "#38bdf8";
-      tag.textContent = "装備中";
-      cardEl.appendChild(tag);
-    }
-    listEl.appendChild(cardEl);
-  }
-}
-
-/**
- * ⑥ 右タブ3：同種カード3枚合成進化（N → R → SR → SSR → UR → LR → MYTHIC）
- */
-function renderSynthesisTab() {
-  const container = document.getElementById("synthesis-candidates-list");
-  const { saveData } = appState;
-  if (!container || !saveData) return;
-
-  const equippedSet = new Set(getAllEquippedCardUids());
-  const groups = new Map();
-
-  for (const cInst of saveData.ownedCards || []) {
-    if (equippedSet.has(cInst.uid)) continue; // 装備中のカードは誤合成防止のため除外
-    const resolved = resolveCard(cInst);
-    if (!resolved) continue;
-
-    const rIdx = RARITY_ORDER.indexOf(resolved.rarity);
-    if (rIdx === -1 || rIdx >= RARITY_ORDER.length - 1) continue; // MYTHICは最高位
-
-    const key = `${resolved.masterId}__${resolved.rarity}`;
-    if (!groups.has(key)) {
-      groups.set(key, {
-        masterId: resolved.masterId,
-        name: resolved.name,
-        element: resolved.element,
-        rarity: resolved.rarity,
-        nextRarity: RARITY_ORDER[rIdx + 1],
-        instances: []
-      });
-    }
-    groups.get(key).instances.push(cInst);
-  }
-
-  const candidateList = Array.from(groups.values()).sort(
-    (a, b) => b.instances.length - a.instances.length
-  );
-
-  container.innerHTML = "";
-  if (candidateList.length === 0) {
-    container.innerHTML = `<p class="sub-text">合成可能な未装備カード（同種・同レアリティ3枚以上）がありません。</p>`;
-    return;
-  }
-
-  for (const grp of candidateList) {
-    const canSynthesize = grp.instances.length >= 3;
-    const row = document.createElement("div");
-    row.className = "detail-chip";
-    row.style.cssText =
-      "display:flex; justify-content:space-between; align-items:center; gap:8px; padding:10px;";
-
-    row.innerHTML = `
-      <div>
-        ${getElementBadgeHtml(grp.element)}
-        <strong>${grp.name}</strong>
-        <div style="font-size:0.78rem; margin-top:2px;">
-          <span style="color:#94a3b8;">${grp.rarity}</span> ➔ <strong style="color:#fde047;">${grp.nextRarity}</strong>
-          （未装備所持: <strong>${grp.instances.length}</strong> / 3枚）
-        </div>
-      </div>
-      <button class="btn btn-small ${canSynthesize ? "btn-accent" : "btn-secondary"}" ${canSynthesize ? "" : "disabled"}>
-        ${canSynthesize ? "3枚合成して進化!" : "枚数不足"}
-      </button>
-    `;
-
-    row.querySelector("button")?.addEventListener("click", () => {
-      if (grp.instances.length < 3) return;
-      const toConsume = grp.instances.slice(0, 3).map(c => c.uid);
-      const consumeSet = new Set(toConsume);
-
-      saveData.ownedCards = saveData.ownedCards.filter(c => !consumeSet.has(c.uid));
-      saveData.ownedCards.push({
-        uid: `card_syn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        masterId: grp.masterId,
-        rarity: grp.nextRarity
-      });
-
-      persistSaveData();
-      renderHomeScreen();
-    });
-
-    container.appendChild(row);
-  }
 }
