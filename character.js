@@ -213,7 +213,7 @@ export const ALLIES = [
   {
     id: "ally_leon",
     allyId: "ally_leon",
-    name: "レオン・紅蓮の剣士",
+    name: "アレス",
     element: "fire",
     role: "attack",
     unlockedByDefault: true,
@@ -232,7 +232,7 @@ export const ALLIES = [
   {
     id: "ally_mira",
     allyId: "ally_mira",
-    name: "ミラ・蒼氷の守護騎士",
+    name: "ミラ",
     element: "water",
     role: "defense",
     unlockedByDefault: true,
@@ -251,7 +251,7 @@ export const ALLIES = [
   {
     id: "ally_sylph",
     allyId: "ally_sylph",
-    name: "シルフィ・翠風の祈祷師",
+    name: "シルフィ･ハイエンド",
     element: "wind",
     role: "support",
     unlockedByDefault: true,
@@ -270,7 +270,7 @@ export const ALLIES = [
   {
     id: "ally_lumina",
     allyId: "ally_lumina",
-    name: "ルミナ・聖光の魔導姫",
+    name: "ルミナ･ルミナス",
     element: "light",
     role: "support",
     unlockedByDefault: false,
@@ -289,7 +289,7 @@ export const ALLIES = [
   {
     id: "ally_noctis",
     allyId: "ally_noctis",
-    name: "ノクティス・深淵の双刃",
+    name: "ヴェルヴェット･ダーカー",
     element: "dark",
     role: "attack",
     unlockedByDefault: false,
