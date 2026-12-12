@@ -130,7 +130,7 @@ export function findCharacterMaster(allyId) {
 }
 
 /**
- * セーブデータの初期読み込みと欠損フィールドの安全な補完
+ * セーブデータの初期読み込みと欠損・不整合フィールドの安全な補完
  */
 function ensureInitializedSaveData() {
   const hadRawSave = Boolean(localStorage.getItem(StateMod.SAVE_STORAGE_KEY || "neg_rpg_save_v1"));
@@ -150,7 +150,16 @@ function ensureInitializedSaveData() {
   if (!sd.allyLoadouts) sd.allyLoadouts = {};
 
   const roster = getAllCharacterMasters();
-  if (!Array.isArray(sd.unlockedAllyIds) || sd.unlockedAllyIds.length === 0) {
+  const validIds = new Set(roster.map(c => c.id || c.allyId).filter(Boolean));
+
+  // 現在の character.js に存在しない旧キャラIDを除外
+  if (Array.isArray(sd.unlockedAllyIds)) {
+    sd.unlockedAllyIds = sd.unlockedAllyIds.filter(id => validIds.has(id));
+  } else {
+    sd.unlockedAllyIds = [];
+  }
+
+  if (sd.unlockedAllyIds.length === 0) {
     sd.unlockedAllyIds = roster
       .filter(c => c.unlockedByDefault || !c.unlockCost)
       .map(c => c.id || c.allyId);
@@ -159,7 +168,15 @@ function ensureInitializedSaveData() {
     }
   }
 
-  if (!Array.isArray(sd.partyAllyIds) || sd.partyAllyIds.length === 0) {
+  if (Array.isArray(sd.partyAllyIds)) {
+    sd.partyAllyIds = sd.partyAllyIds.filter(
+      id => validIds.has(id) && sd.unlockedAllyIds.includes(id)
+    );
+  } else {
+    sd.partyAllyIds = [];
+  }
+
+  if (sd.partyAllyIds.length === 0) {
     sd.partyAllyIds = sd.unlockedAllyIds.slice(0, 3);
   }
 
