@@ -1,12 +1,62 @@
 // ==========================================
-// system.js : キャラクターマスター・探索進行・エンドレスカード持ち帰り禁止制御
+// system.js : アプリ起動・画面遷移・ステージ定義・キャラクターマスター・探索進行制御
 // ==========================================
 
 import {
   appState,
+  loadSaveData,
   persistSaveData,
+  resetSaveData,
   getCurrentTurnConsumeLimit
 } from "./state.js";
+
+import {
+  renderHomeScreen
+} from "./ui_home.js";
+
+import {
+  renderBattleScreen
+} from "./ui_battle.js";
+
+import {
+  openModal,
+  syncGlobalHeaderStats
+} from "./ui_flow.js";
+
+// ==========================================
+// 1. ステージ定義・キャラクターマスター
+// ==========================================
+
+export const STAGES = [
+  {
+    id: "stage_1",
+    name: "第1層：試練の森林",
+    totalWaves: 3,
+    maxTurns: 4,
+    description: "基本の探索ステージ。クリアで防具・装備が確定ドロップします。"
+  },
+  {
+    id: "stage_2",
+    name: "第2層：蒼炎の遺跡",
+    totalWaves: 4,
+    maxTurns: 3,
+    description: "属性相性とカード消費のタイミングが重要になる中級ステージ。"
+  },
+  {
+    id: "stage_3",
+    name: "第3層：星屑の聖域",
+    totalWaves: 5,
+    maxTurns: 3,
+    description: "高レア装備が狙える5WAVE構成の難関ステージ。"
+  },
+  {
+    id: "stage_4",
+    name: "極限試練：一閃の回廊（1T制限）",
+    totalWaves: 3,
+    maxTurns: 1,
+    description: "全WAVEを1ターン以内で殲滅する高火力チャレンジステージ。"
+  }
+];
 
 export const CHARACTER_MASTER_LIST = [
   {
@@ -69,15 +119,19 @@ export function findCharacterMaster(allyId) {
   return CHARACTER_MASTER_LIST.find(c => c.id === allyId || c.allyId === allyId) || null;
 }
 
-/**
- * 探索中に消費されたカードを記録（通常ステージ終了後の復元候補用）
- */
+// ==========================================
+// 2. 探索・バトル進行＆エンドレス持ち帰り制限ロジック
+// ==========================================
+
 export function markRunCardConsumed(cardUid, cardObj) {
   const { runState } = appState;
   if (!runState) return;
 
-  // エンドレスモード中の一時カードは復元対象にも入れない
-  if (runState.isEndless && Array.isArray(runState.endlessTempCardUids) && runState.endlessTempCardUids.includes(cardUid)) {
+  if (
+    runState.isEndless &&
+    Array.isArray(runState.endlessTempCardUids) &&
+    runState.endlessTempCardUids.includes(cardUid)
+  ) {
     return;
   }
 
@@ -89,9 +143,6 @@ export function markRunCardConsumed(cardUid, cardObj) {
   }
 }
 
-/**
- * エンドレスモード中に獲得したカードUIDを記録（持ち帰り不可として終了時に削除するため）
- */
 export function registerEndlessTempCards(cardInstances = []) {
   const { runState } = appState;
   if (!runState || !runState.isEndless) return;
@@ -105,9 +156,6 @@ export function registerEndlessTempCards(cardInstances = []) {
   }
 }
 
-/**
- * エンドレスモード終了時に、エンドレス内で排出・獲得されたカードを倉庫＆装備枠から完全に破棄する
- */
 export function cleanupEndlessTempCards() {
   const { saveData, runState } = appState;
   if (!saveData || !runState || !runState.isEndless) return 0;
@@ -118,7 +166,6 @@ export function cleanupEndlessTempCards() {
   const beforeLen = (saveData.ownedCards || []).length;
   saveData.ownedCards = (saveData.ownedCards || []).filter(c => !tempSet.has(c.uid));
 
-  // 万が一エンドレス中に装備ソケットへ装着していた場合も解除
   for (const eq of saveData.ownedEquipments || []) {
     if (Array.isArray(eq.socketedCardUids)) {
       eq.socketedCardUids = eq.socketedCardUids.filter(uid => !tempSet.has(uid));
@@ -135,9 +182,6 @@ export function cleanupEndlessTempCards() {
   return Math.max(0, beforeLen - saveData.ownedCards.length);
 }
 
-/**
- * 敵WAVE生成
- */
 export function generateWaveEnemies(waveNumber = 1, isEndless = false, maxTurns = 3) {
   const count = Math.min(3, 1 + Math.floor((waveNumber + 1) / 2));
   const elements = ["fire", "water", "wind", "light", "dark"];
@@ -170,9 +214,6 @@ export function generateWaveEnemies(waveNumber = 1, isEndless = false, maxTurns 
   return enemies;
 }
 
-/**
- * 探索（ステージ / エンドレス）開始時のバトルステート構築
- */
 export function buildInitialBattleRun({
   stageId,
   stageName,
@@ -247,4 +288,152 @@ export function buildInitialBattleRun({
   };
 
   return appState.runState;
+}
+
+// ==========================================
+// 3. 画面切り替え・出撃・アプリ初期化エントリーポイント
+// ==========================================
+
+function switchScreen(screenName) {
+  const allScreens = document.querySelectorAll(".screen");
+  allScreens.forEach(el => el.classList.remove("active"));
+
+  const homeEl = document.getElementById("screen-home");
+  const battleEl = document.getElementById("screen-battle");
+  const badgeEl = document.getElementById("mode-badge");
+
+  if (screenName === "battle") {
+    battleEl?.classList.add("active");
+    if (badgeEl) {
+      badgeEl.textContent = appState.runState?.isEndless
+        ? "♾️ エンドレス探索中"
+        : "⚔️ ステージ攻略中";
+    }
+  } else {
+    homeEl?.classList.add("active");
+    if (badgeEl) {
+      badgeEl.textContent = "🏠 拠点・出撃準備";
+    }
+  }
+}
+
+export function goToHomeScreen() {
+  switchScreen("home");
+  syncGlobalHeaderStats();
+  renderHomeScreen({
+    stages: STAGES,
+    onStartStage: stageId => startStageById(stageId),
+    onStartEndless: () => openEndlessDifficultyModal(),
+    onResumeSuspended: () => resumeSuspendedBattle()
+  });
+}
+
+function goToBattleScreen() {
+  switchScreen("battle");
+  syncGlobalHeaderStats();
+  renderBattleScreen({
+    onBattleSuspended: () => goToHomeScreen(),
+    onReturnHome: () => goToHomeScreen()
+  });
+}
+
+function startStageById(stageId) {
+  const stage = STAGES.find(s => s.id === stageId) || STAGES[0];
+  if (!stage) return;
+
+  buildInitialBattleRun({
+    stageId: stage.id,
+    stageName: stage.name,
+    totalWaves: stage.totalWaves,
+    maxTurns: stage.maxTurns,
+    isEndless: false
+  });
+  persistSaveData();
+  goToBattleScreen();
+}
+
+function openEndlessDifficultyModal() {
+  openModal("♾️ エンドレス深淵 — 難易度選択", (bodyEl, close) => {
+    bodyEl.innerHTML = `
+      <div class="detail-chip" style="border-color:#f43f5e; background:rgba(136,19,55,0.28);">
+        <strong style="color:#fecdd3;">⚠️ エンドレスモードの特別ルール</strong>
+        <p class="sub-text" style="color:#fda4af; margin-top:4px;">
+          エンドレス探索中にパックや報酬で排出されたカードは、その探索中のみ使用でき、終了時にすべて回収されます（倉庫への持ち帰り不可）。
+        </p>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px;">
+        <div class="detail-chip" style="margin:0; border-color:#38bdf8;">
+          <strong>🛡️ ノーマル深淵（3ターン制限）</strong>
+          <p class="sub-text">各WAVEを3ターン以内に突破して深層を目指します。</p>
+          <button type="button" class="btn btn-primary" id="btn-launch-endless-normal" style="width:100%; margin-top:6px;">
+            ノーマルで出撃（3T）
+          </button>
+        </div>
+        <div class="detail-chip" style="margin:0; border-color:#f43f5e;">
+          <strong>🔥 ハード深淵（1ターン制限）</strong>
+          <p class="sub-text">全WAVEを1ターンで撃破し続ける超上級者向けモードです。</p>
+          <button type="button" class="btn btn-danger" id="btn-launch-endless-hard" style="width:100%; margin-top:6px;">
+            ハードで出撃（1T）
+          </button>
+        </div>
+      </div>
+    `;
+
+    bodyEl.querySelector("#btn-launch-endless-normal")?.addEventListener("click", () => {
+      close();
+      buildInitialBattleRun({
+        stageId: "endless_normal",
+        stageName: "エンドレス深淵（ノーマル）",
+        totalWaves: Infinity,
+        maxTurns: 3,
+        isEndless: true
+      });
+      persistSaveData();
+      goToBattleScreen();
+    });
+
+    bodyEl.querySelector("#btn-launch-endless-hard")?.addEventListener("click", () => {
+      close();
+      buildInitialBattleRun({
+        stageId: "endless_hard",
+        stageName: "エンドレス深淵（ハード1T）",
+        totalWaves: Infinity,
+        maxTurns: 1,
+        isEndless: true
+      });
+      persistSaveData();
+      goToBattleScreen();
+    });
+  });
+}
+
+function resumeSuspendedBattle() {
+  const suspended = appState.saveData?.suspendedRun;
+  if (!suspended || !suspended.runState) {
+    alert("再開できる中断データがありません。");
+    return;
+  }
+  appState.runState = JSON.parse(JSON.stringify(suspended.runState));
+  goToBattleScreen();
+}
+
+function initApp() {
+  loadSaveData();
+
+  const resetBtn = document.getElementById("btn-reset-save");
+  if (resetBtn) {
+    resetBtn.addEventListener("click", () => {
+      if (!confirm("セーブデータを初期化して最初からやり直しますか？")) return;
+      resetSaveData();
+      goToHomeScreen();
+    });
+  }
+
+  goToHomeScreen();
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initApp);
+} else {
+  initApp();
 }
