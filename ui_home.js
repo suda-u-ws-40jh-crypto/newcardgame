@@ -361,6 +361,9 @@ function renderPartySlotsSection() {
 /**
  * モーダル：キャラクターの技4枠カスタマイズ
  */
+/**
+ * モーダル：キャラクターの技4枠カスタマイズ（6個の習得技から4つ選択）
+ */
 function openSkillSelectModal(charMaster, onUpdated) {
   const { saveData } = appState;
   const allyId = charMaster.id || charMaster.allyId;
@@ -369,10 +372,18 @@ function openSkillSelectModal(charMaster, onUpdated) {
     loadout.selectedSkills = [...(charMaster.defaultSkills || [])];
   }
 
-  const learnable = charMaster.learnableSkills || charMaster.defaultSkills || [];
+  // 習得技が6個未満の場合は汎用技を補完して6個表示
+  const baseLearnable = [...(charMaster.learnableSkills || charMaster.defaultSkills || [])];
+  const fallbackSkills = ["sk_slash", "sk_heavy_blow", "sk_heal_light", "sk_power_charge", "sk_aqua_guard", "sk_wind_cheer"];
+  for (const sId of fallbackSkills) {
+    if (baseLearnable.length >= 6) break;
+    if (!baseLearnable.includes(sId)) {
+      baseLearnable.push(sId);
+    }
+  }
 
-  openModal(`${charMaster.name} の技セット編集（最大4つ）`, bodyEl => {
-    for (const sId of learnable) {
+  openModal(`${charMaster.name} の技セット編集（${baseLearnable.length}種から最大4つ選択）`, bodyEl => {
+    for (const sId of baseLearnable) {
       const sk = getSkillMaster(sId);
       if (!sk) continue;
       const isSelected = loadout.selectedSkills.includes(sId);
