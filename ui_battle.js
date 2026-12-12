@@ -14,10 +14,8 @@ import {
 
 import {
   getSkillMaster,
-  getRoleMaster,
   getElementBadgeHtml,
-  getRoleBadgeHtml,
-  getElementMultiplier
+  getRoleBadgeHtml
 } from "./character.js";
 
 import {
@@ -52,9 +50,43 @@ const ELEMENT_FX_COLORS = {
   none: "#e2e8f0"
 };
 
+function resolveSkillSafe(skillId) {
+  const sk = typeof getSkillMaster === "function" ? getSkillMaster(skillId) : null;
+  if (sk) return sk;
+  return {
+    id: skillId || "sk_slash",
+    name: "戦技アタック",
+    element: "none",
+    category: "physical",
+    target: "enemy",
+    power: 1.15,
+    description: "敵単体に物理攻撃を行う。"
+  };
+}
+
+function calcElementMultiplierLocal(atkElem, defElem) {
+  if (!atkElem || !defElem || atkElem === "none" || defElem === "none") return 1.0;
+  if (
+    (atkElem === "fire" && defElem === "wind") ||
+    (atkElem === "wind" && defElem === "water") ||
+    (atkElem === "water" && defElem === "fire") ||
+    (atkElem === "light" && defElem === "dark") ||
+    (atkElem === "dark" && defElem === "light")
+  ) {
+    return 1.35;
+  }
+  if (
+    (atkElem === "fire" && defElem === "water") ||
+    (atkElem === "water" && defElem === "wind") ||
+    (atkElem === "wind" && defElem === "fire")
+  ) {
+    return 0.8;
+  }
+  return 1.0;
+}
+
 let latestBattleCallbacks = {};
 
-// 戦闘中の手札検索＆ページ状態（10枚ごとにページ分割）
 const battleHandFilter = {
   keyword: "",
   rarity: "ALL",
@@ -97,10 +129,9 @@ export function renderBattleScreen(callbacks = {}) {
   }
 
   const activePlan = selectedAlly ? runState.plannedActions[selectedAlly.allyId] : null;
-  const activeSkill = activePlan ? getSkillMaster(activePlan.skillId) : null;
+  const activeSkill = activePlan ? resolveSkillSafe(activePlan.skillId) : null;
   const equippedCardSet = new Set(getAllEquippedCardUids());
 
-  // どのカードUIDがどの味方キャラに消費予約されているかの逆引きマップ
   const cardOwnerMap = new Map();
   for (const ally of bs.allies) {
     const p = runState.plannedActions[ally.allyId];
@@ -111,7 +142,6 @@ export function renderBattleScreen(callbacks = {}) {
     }
   }
 
-  // 未装備の手札カードを「同一種類のカード束（スタック）」にまとめる
   const rawHandCards = (saveData.ownedCards || []).filter(c => !equippedCardSet.has(c.uid));
   const allHandStacks = groupCardsIntoStacks(rawHandCards);
   const filteredStacks = filterCardStacks(allHandStacks, battleHandFilter);
@@ -120,7 +150,6 @@ export function renderBattleScreen(callbacks = {}) {
 
   const isOneTurnMode = bs.maxTurns === 1;
 
-  // 選択中キャラクターの武器＆装備
   const weaponInst = selectedAlly ? getAllyEquippedItem(selectedAlly.allyId, "weapon") : null;
   const resWeapon = resolveEquipment(weaponInst);
   const otherGearHtml = selectedAlly
@@ -147,7 +176,7 @@ export function renderBattleScreen(callbacks = {}) {
     .filter(a => a.currentHp > 0)
     .map(a => {
       const p = runState.plannedActions[a.allyId] || {};
-      const sk = getSkillMaster(p.skillId);
+      const sk = resolveSkillSafe(p.skillId);
       const cnt = (p.tempCardUids || []).length;
       return `<span class="socket-pill">${a.name.split("・")[0]}：${sk?.name || "-"} (${cnt}/${bs.consumeCardLimitPerAlly}枚)</span>`;
     })
@@ -155,9 +184,6 @@ export function renderBattleScreen(callbacks = {}) {
 
   dynamicRoot.innerHTML = `
     <div class="battle-workspace">
-      <!-- ==========================================
-           左端：パーティーキャラ・武器・技・対象選択パネル
-           ========================================== -->
       <aside class="battle-left-sidebar">
         <div class="left-section-box">
           <div class="left-section-title">
@@ -169,7 +195,7 @@ export function renderBattleScreen(callbacks = {}) {
               const isDead = ally.currentHp <= 0;
               const isActive = selectedAlly?.allyId === ally.allyId;
               const p = runState.plannedActions[ally.allyId] || {};
-              const sk = getSkillMaster(p.skillId);
+              const sk = resolveSkillSafe(p.skillId);
               const cardCount = (p.tempCardUids || []).length;
               return `
                 <button type="button"
@@ -225,8 +251,7 @@ export function renderBattleScreen(callbacks = {}) {
             selectedAlly && selectedAlly.currentHp > 0
               ? (selectedAlly.selectedSkills || [])
                   .map(sId => {
-                    const sk = getSkillMaster(sId);
-                    if (!sk) return "";
+                    const sk = resolveSkillSafe(sId);
                     const isChosen = activePlan?.skillId === sId;
                     return `
                       <button type="button"
@@ -267,9 +292,6 @@ export function renderBattleScreen(callbacks = {}) {
         </div>
       </aside>
 
-      <!-- ==========================================
-           中央エリア：上（敵味方の名前・HP・行動決定ボタン）＋ 下（10枚ページング円弧手札＋検索）
-           ========================================== -->
       <section class="battle-center-stage">
         <div class="battle-center-top-arena">
           <div class="center-top-meta-bar">
@@ -359,7 +381,7 @@ export function renderBattleScreen(callbacks = {}) {
                 const isDead = ally.currentHp <= 0;
                 const isSelected = selectedAlly?.allyId === ally.allyId;
                 const plan = runState.plannedActions[ally.allyId] || {};
-                const plannedSkill = getSkillMaster(plan.skillId);
+                const plannedSkill = resolveSkillSafe(plan.skillId);
                 const hpPct = Math.max(0, Math.min(100, Math.round((ally.currentHp / ally.maxHp) * 100)));
                 const effStats = computeAllyEffectiveStats(ally, plan.tempCardUids || []);
 
@@ -400,7 +422,6 @@ export function renderBattleScreen(callbacks = {}) {
           </div>
         </div>
 
-        <!-- 中央下：検索フィルター ＋ 10枚ページング円弧手札 ＋ 同一カード使用枚数選択 -->
         <div class="battle-center-bottom-hand">
           <div class="section-header" style="margin-bottom:6px;">
             <div>
@@ -412,7 +433,6 @@ export function renderBattleScreen(callbacks = {}) {
             <span class="socket-pill">全${rawHandCards.length}枚（${allHandStacks.length}種類）</span>
           </div>
 
-          <!-- 戦闘中カード検索＆絞り込みバー -->
           <div class="card-filter-toolbar">
             <input type="text" id="btl-filter-kw" placeholder="🔍 カード名・効果検索..." value="${battleHandFilter.keyword}" style="flex:1; min-width:130px;">
             <select id="btl-filter-rarity">
@@ -451,7 +471,6 @@ export function renderBattleScreen(callbacks = {}) {
 
           <div class="arc-hand-stage" id="battle-arc-hand-stage"></div>
 
-          <!-- 10枚ごとのページ切り替えバー -->
           <div class="card-pagination-bar">
             <button type="button" class="btn btn-small btn-secondary" id="btn-btl-page-prev" ${
               pagedHand.currentPage <= 1 ? "disabled" : ""
@@ -466,9 +485,6 @@ export function renderBattleScreen(callbacks = {}) {
     </div>
   `;
 
-  // ==========================================
-  // 中央下：10枚ページング円弧手札＆スタック枚数選択の配置
-  // ==========================================
   const arcStage = dynamicRoot.querySelector("#battle-arc-hand-stage");
   if (arcStage) {
     const pageStacks = pagedHand.slice;
@@ -524,7 +540,6 @@ export function renderBattleScreen(callbacks = {}) {
           cardEl.appendChild(otherTag);
         }
 
-        // 何枚使うかを選ぶステッパー（− / 使用数 / ＋）
         const stepper = document.createElement("div");
         stepper.className = "stack-stepper-bar";
         const myLimitReached = (activePlan?.tempCardUids?.length || 0) >= bs.consumeCardLimitPerAlly;
@@ -571,7 +586,6 @@ export function renderBattleScreen(callbacks = {}) {
         cardEl.appendChild(stepper);
         slot.appendChild(cardEl);
 
-        // カード本体クリックでも「1枚増やす（上限または最大なら0枚に戻す）」トグル操作が可能
         slot.addEventListener("click", () => {
           if (freeItems.length > 0 && !myLimitReached) {
             incrementUse();
@@ -588,9 +602,6 @@ export function renderBattleScreen(callbacks = {}) {
     }
   }
 
-  // ==========================================
-  // イベントバインド
-  // ==========================================
   dynamicRoot.querySelector("#btn-center-execute-turn")?.addEventListener("click", () => {
     handleExecuteTurn({
       onWaveVictory: () =>
@@ -625,7 +636,6 @@ export function renderBattleScreen(callbacks = {}) {
     });
   });
 
-  // 検索フィルター・ページングイベント
   dynamicRoot.querySelector("#btl-filter-kw")?.addEventListener("input", e => {
     battleHandFilter.keyword = e.target.value;
     battleHandFilter.page = 1;
@@ -680,7 +690,6 @@ export function renderBattleScreen(callbacks = {}) {
     }
   });
 
-  // 左パネル＆中央上ユニット選択
   dynamicRoot.querySelectorAll(".btn-left-select-ally").forEach(btn => {
     btn.addEventListener("click", () => {
       runState.selectedBattleAllyId = btn.dataset.allyId;
@@ -805,9 +814,6 @@ export function renderBattleSidebar() {
   if (logPanel) logPanel.style.display = "block";
 }
 
-/**
- * 味方の実効ステータス計算（装備基礎値＋カード効果の重複加算バグを完全に解消）
- */
 function computeAllyEffectiveStats(ally, tempCardUids = []) {
   const { saveData } = appState;
   const stats = {
@@ -826,7 +832,6 @@ function computeAllyEffectiveStats(ally, tempCardUids = []) {
   };
   let speedBonus = Number(ally.tempModifiers?.speed || 0);
 
-  // Setを使ってカードUIDの重複計上を完全に防ぐ
   const uniqueCardUids = new Set(tempCardUids);
   const loadout = saveData?.allyLoadouts?.[ally.allyId];
 
@@ -960,7 +965,7 @@ export function handleExecuteTurn({ onWaveVictory, onBattleFailed } = {}) {
     if (entry.side === "ally") {
       const ally = entry.actor;
       const plan = runState.plannedActions[ally.allyId] || {};
-      const skill = getSkillMaster(plan.skillId || ally.selectedSkills?.[0]);
+      const skill = resolveSkillSafe(plan.skillId || ally.selectedSkills?.[0]);
       const eff = allyEffMap[ally.allyId];
 
       if (skill.category === "heal") {
@@ -1027,7 +1032,7 @@ export function handleExecuteTurn({ onWaveVictory, onBattleFailed } = {}) {
 
         for (const enemy of targets) {
           const defVal = isPhys ? enemy.stats.physDef : enemy.stats.specDef;
-          const elemMult = getElementMultiplier(atkElem, enemy.element);
+          const elemMult = calcElementMultiplierLocal(atkElem, enemy.element);
           const rawDmg = Math.max(8, (atkVal * (skill.power || 1.2) - defVal * 0.45) * elemMult);
           const finalDmg = Math.max(5, Math.round(rawDmg));
           enemy.currentHp = Math.max(0, enemy.currentHp - finalDmg);
@@ -1055,14 +1060,14 @@ export function handleExecuteTurn({ onWaveVictory, onBattleFailed } = {}) {
       const aliveAllies = bs.allies.filter(a => a.currentHp > 0);
       if (aliveAllies.length === 0) break;
 
-      const frontliners = aliveAllies.filter(a => !getRoleMaster(a.role).isBacklineProtected);
+      const frontliners = aliveAllies.filter(a => a.role !== "support");
       const pool = frontliners.length > 0 ? frontliners : aliveAllies;
       const targetAlly = pool[Math.floor(Math.random() * pool.length)];
 
       const useSpec = enemy.stats.specAtk > enemy.stats.physAtk;
       const eAtk = useSpec ? enemy.stats.specAtk : enemy.stats.physAtk;
       const aDef = useSpec ? targetAlly.baseStats.specDef : targetAlly.baseStats.physDef;
-      const elemMult = getElementMultiplier(enemy.element, targetAlly.element);
+      const elemMult = calcElementMultiplierLocal(enemy.element, targetAlly.element);
       const dmg = Math.max(4, Math.round((eAtk * 1.05 - aDef * 0.42) * elemMult));
 
       targetAlly.currentHp = Math.max(0, targetAlly.currentHp - dmg);
