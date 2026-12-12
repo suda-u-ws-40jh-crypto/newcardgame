@@ -212,6 +212,7 @@ export const SKILLS = {
 export const ALLIES = [
   {
     id: "ally_leon",
+    allyId: "ally_leon",
     name: "レオン・紅蓮の剣士",
     element: "fire",
     role: "attack",
@@ -230,6 +231,7 @@ export const ALLIES = [
   },
   {
     id: "ally_mira",
+    allyId: "ally_mira",
     name: "ミラ・蒼氷の守護騎士",
     element: "water",
     role: "defense",
@@ -248,6 +250,7 @@ export const ALLIES = [
   },
   {
     id: "ally_sylph",
+    allyId: "ally_sylph",
     name: "シルフィ・翠風の祈祷師",
     element: "wind",
     role: "support",
@@ -266,6 +269,7 @@ export const ALLIES = [
   },
   {
     id: "ally_lumina",
+    allyId: "ally_lumina",
     name: "ルミナ・聖光の魔導姫",
     element: "light",
     role: "support",
@@ -284,6 +288,7 @@ export const ALLIES = [
   },
   {
     id: "ally_noctis",
+    allyId: "ally_noctis",
     name: "ノクティス・深淵の双刃",
     element: "dark",
     role: "attack",
@@ -302,6 +307,9 @@ export const ALLIES = [
   }
 ];
 
+export const ALLY_ROSTER = ALLIES;
+export const ALLY_MASTER = ALLIES;
+
 export const ENEMIES = {
   enm_flame_ogre: { id: "enm_flame_ogre", name: "紅蓮オーガ", element: "fire" },
   enm_storm_griffin: { id: "enm_storm_griffin", name: "疾風グリフォン", element: "wind" },
@@ -319,7 +327,7 @@ export function getRoleMaster(roleId) {
 }
 
 export function getAllyMaster(allyId) {
-  return ALLIES.find(a => a.id === allyId) || null;
+  return ALLIES.find(a => a.id === allyId || a.allyId === allyId) || null;
 }
 
 export function getElementBadgeHtml(element) {
@@ -357,5 +365,3 @@ export function getElementMultiplier(atkElem, defElem) {
   }
   return 1.0;
 }
-export const ALLY_ROSTER = ALLIES;
-export const ALLY_MASTER = ALLIES;
