@@ -1,319 +1,309 @@
 // ==========================================
-// card.js : カード定義・7段階レアリティ・運気連動排出・4軸検索・同種カード合成
+// card.js : カードマスター・白紙カード防止解決・同一カード重ね(スタック)・10枚ページング・検索フィルター
 // ==========================================
 
-export const RARITY_ORDER = ["N", "R", "SR", "SSR", "UR", "LR", "MYTHIC"];
+import { getElementBadgeHtml } from "./character.js";
 
-export const RARITY_LABELS = {
-  N: "N",
-  R: "R",
-  SR: "SR",
-  SSR: "SSR",
-  UR: "UR（超希少）",
-  LR: "LR（伝説）",
-  MYTHIC: "MYTHIC（神話）"
-};
-
-/**
- * レアリティごとの効果倍率
- */
-export const RARITY_STAT_SCALE = {
-  N: 1.0,
-  R: 1.25,
-  SR: 1.55,
-  SSR: 1.95,
-  UR: 2.5,
-  LR: 3.2,
-  MYTHIC: 4.2
-};
-
-/**
- * 運気レベルごとの各レアリティ排出重み
- * ※ UR・LR・MYTHIC は運気Lv.0 では重み 0（絶対に排出されない）
- */
-export function getRarityWeightsByLuck(luckLevel = 0) {
-  const lv = Math.max(0, Math.min(10, luckLevel));
-  return {
-    N: Math.max(8, 55 - lv * 5),
-    R: Math.max(12, 30 - lv * 1.5),
-    SR: 11 + lv * 2.2,
-    SSR: 4 + lv * 2.4,
-    UR: lv >= 1 ? 1.5 + (lv - 1) * 1.8 : 0,      // Lv.1以上で解禁
-    LR: lv >= 3 ? 0.6 + (lv - 3) * 1.1 : 0,      // Lv.3以上で解禁
-    MYTHIC: lv >= 5 ? 0.25 + (lv - 5) * 0.65 : 0 // Lv.5以上で解禁
-  };
-}
-
-/**
- * 現在の運気レベルでの各レアリティ排出率（%）をUI表示用に計算
- */
-export function getRarityDropRatesPercent(luckLevel = 0) {
-  const weights = getRarityWeightsByLuck(luckLevel);
-  const total = Object.values(weights).reduce((a, b) => a + b, 0);
-  const rates = {};
-  for (const r of RARITY_ORDER) {
-    rates[r] = total > 0 ? Math.round((weights[r] / total) * 1000) / 10 : 0;
-  }
-  return rates;
-}
-
-export const ELEMENT_LABELS = {
-  fire: "火",
-  water: "水",
-  wind: "風",
-  light: "光",
-  dark: "闇",
-  none: "無"
-};
-
-export const CATEGORY_LABELS = {
-  weapon: "装備専用",
-  character: "キャラ専用",
-  general: "汎用"
-};
+export const CARD_RARITIES = ["N", "R", "SR", "SSR", "UR"];
 
 export const STAT_LABELS = {
   physAtk: "物攻",
   specAtk: "特攻",
   physDef: "物防",
   specDef: "特防",
-  speed: "速度",
-  hp: "HP"
-};
-
-export const MULTIPLY_STAT_LABELS = {
-  physAtk: "物攻",
-  specAtk: "特攻",
-  finalDamage: "最終攻撃",
   speed: "速度"
 };
 
-/**
- * カードマスターデータ（ベース性能は N 基準。レアリティに応じて自動スケーリング）
- */
-export const CARD_MASTERS = [
+export const CARD_MASTER_LIST = [
   {
-    id: "c_phys_brand_fire",
-    name: "物攻反転の烙印・火",
+    cardId: "c_fire_blade",
+    name: "紅蓮の刃印",
+    rarity: "N",
     element: "fire",
-    category: "general",
-    plus: { type: "statFlat", stat: "physAtk", value: 24 },
-    minus: { type: "multiply", stat: "physAtk", value: -1.5 }
+    plus: { physAtk: 1.18 },
+    minus: { physDef: 0.92 }
   },
   {
-    id: "c_phys_brand_wind",
-    name: "疾風反転の刻印・風",
-    element: "wind",
-    category: "general",
-    plus: { type: "statFlat", stat: "speed", value: 18 },
-    minus: { type: "multiply", stat: "physAtk", value: -1.45 }
-  },
-  {
-    id: "c_spec_brand_water",
-    name: "魔導反転の紋章・水",
+    cardId: "c_aqua_mind",
+    name: "蒼水の魔導符",
+    rarity: "N",
     element: "water",
-    category: "general",
-    plus: { type: "statFlat", stat: "specAtk", value: 26 },
-    minus: { type: "multiply", stat: "specAtk", value: -1.55 }
+    plus: { specAtk: 1.18 },
+    minus: { specDef: 0.92 }
   },
   {
-    id: "c_spec_brand_light",
-    name: "聖光反転の祈り・光",
-    element: "light",
-    category: "character",
-    plus: { type: "healTurn", value: 0.1 },
-    minus: { type: "multiply", stat: "specAtk", value: -1.5 }
+    cardId: "c_wind_step",
+    name: "疾風の脚印",
+    rarity: "N",
+    element: "wind",
+    plus: { speed: 10 },
+    minus: { physAtk: 0.94 }
   },
   {
-    id: "c_final_brand_dark",
-    name: "深淵反転の契約・闇",
-    element: "dark",
-    category: "weapon",
-    plus: { type: "damageBonus", value: 1.2 },
-    minus: { type: "multiply", stat: "finalDamage", value: -1.6 }
-  },
-  {
-    id: "c_final_brand_none",
-    name: "虚無反転の歯車・無",
+    cardId: "c_iron_shell",
+    name: "鋼鉄の守護符",
+    rarity: "N",
     element: "none",
-    category: "general",
-    plus: { type: "statMult", stat: "physAtk", value: 1.18 },
-    minus: { type: "multiply", stat: "finalDamage", value: -1.55 }
+    plus: { physDef: 1.2 },
+    minus: { speed: -5 }
   },
   {
-    id: "c_speed_brand_wind",
-    name: "神速反転の羽根・風",
-    element: "wind",
-    category: "general",
-    plus: { type: "statFlat", stat: "speed", value: 24 },
-    minus: { type: "multiply", stat: "speed", value: -1.5 }
-  },
-  {
-    id: "c_speed_brand_light",
-    name: "閃光反転の輪・光",
+    cardId: "c_mystic_barrier",
+    name: "結界の護符",
+    rarity: "N",
     element: "light",
-    category: "weapon",
-    plus: { type: "statMult", stat: "specAtk", value: 1.2 },
-    minus: { type: "multiply", stat: "speed", value: -1.45 }
+    plus: { specDef: 1.2 },
+    minus: { physAtk: 0.93 }
   },
   {
-    id: "c_berserk_fire",
-    name: "紅蓮の狂戦士",
+    cardId: "c_blaze_roar",
+    name: "業火の咆哮",
+    rarity: "R",
     element: "fire",
-    category: "weapon",
-    plus: { type: "statMult", stat: "physAtk", value: 1.32 },
-    minus: { type: "percent", stat: "physDef", value: -25 }
+    plus: { physAtk: 1.28 },
+    minus: { specDef: 0.88 }
   },
   {
-    id: "c_vampire_dark",
-    name: "吸血の黒薔薇",
-    element: "dark",
-    category: "weapon",
-    plus: { type: "lifesteal", value: 0.22 },
-    minus: { type: "percent", stat: "hp", value: -12 }
-  },
-  {
-    id: "c_aegis_water",
-    name: "蒼海の守護結界",
+    cardId: "c_tidal_wave",
+    name: "深淵の潮流",
+    rarity: "R",
     element: "water",
-    category: "character",
-    plus: { type: "statMult", stat: "physDef", value: 1.35 },
-    minus: { type: "percent", stat: "speed", value: -15 }
+    plus: { specAtk: 1.28 },
+    minus: { physDef: 0.88 }
   },
   {
-    id: "c_regen_light",
-    name: "福音のリジェネレーション",
+    cardId: "c_gale_wings",
+    name: "烈風の翼印",
+    rarity: "R",
+    element: "wind",
+    plus: { speed: 16 },
+    minus: { physDef: 0.9 }
+  },
+  {
+    cardId: "c_holy_aegis",
+    name: "聖光のイージス",
+    rarity: "R",
     element: "light",
-    category: "character",
-    plus: { type: "healTurn", value: 0.14 },
-    minus: { type: "percent", stat: "physAtk", value: -15 }
+    plus: { physDef: 1.3 },
+    minus: { speed: -7 }
+  },
+  {
+    cardId: "c_shadow_pact",
+    name: "影の代償契約",
+    rarity: "SR",
+    element: "dark",
+    plus: { physAtk: 1.38 },
+    minus: { physDef: 0.82 }
+  },
+  {
+    cardId: "c_astral_prism",
+    name: "星屑の魔導陣",
+    rarity: "SR",
+    element: "light",
+    plus: { specAtk: 1.38 },
+    minus: { specDef: 0.82 }
+  },
+  {
+    cardId: "c_tempest_core",
+    name: "暴風核の加速",
+    rarity: "SR",
+    element: "wind",
+    plus: { speed: 24 },
+    minus: { specDef: 0.85 }
+  },
+  {
+    cardId: "c_dragon_heart",
+    name: "竜王の覇気",
+    rarity: "SSR",
+    element: "fire",
+    plus: { physAtk: 1.48 },
+    minus: { speed: -10 }
+  },
+  {
+    cardId: "c_abyssal_crown",
+    name: "深海神の王冠",
+    rarity: "SSR",
+    element: "water",
+    plus: { specAtk: 1.48 },
+    minus: { physAtk: 0.8 }
+  },
+  {
+    cardId: "c_omega_rainbow",
+    name: "創世の虹印・極",
+    rarity: "UR",
+    element: "light",
+    plus: { physAtk: 1.58, specAtk: 1.58 },
+    minus: { physDef: 0.78 }
+  },
+  {
+    cardId: "c_void_sovereign",
+    name: "虚無の覇王印・極",
+    rarity: "UR",
+    element: "dark",
+    plus: { specAtk: 1.6, speed: 28 },
+    minus: { specDef: 0.75 }
   }
 ];
 
-const CARD_MASTER_MAP = new Map(CARD_MASTERS.map(c => [c.id, c]));
+const CARD_MASTER_MAP = new Map(CARD_MASTER_LIST.map(c => [c.cardId, c]));
 
 /**
- * カードインスタンスからレアリティ補正済みの完全データを解決する
+ * カードインスタンスまたはIDを解決し、絶対に空欄（白紙）にならない完全なカードオブジェクトを返す
  */
-export function resolveCard(cardInst) {
-  if (!cardInst) return null;
-  const master = CARD_MASTER_MAP.get(cardInst.masterId);
-  if (!master) return null;
+export function resolveCard(cardOrId) {
+  if (!cardOrId) return null;
 
-  const rarity = RARITY_ORDER.includes(cardInst.rarity) ? cardInst.rarity : "N";
-  const scale = RARITY_STAT_SCALE[rarity] || 1.0;
-
-  const plus = { ...master.plus };
-  if (plus.type === "statFlat") {
-    plus.value = Math.round(master.plus.value * scale);
-  } else if (plus.type === "statMult" || plus.type === "damageBonus") {
-    plus.value = Math.round((1 + (master.plus.value - 1) * scale) * 100) / 100;
-  } else if (plus.type === "healTurn" || plus.type === "lifesteal") {
-    plus.value = Math.min(0.85, Math.round(master.plus.value * scale * 1000) / 1000);
+  if (typeof cardOrId === "string") {
+    const m = CARD_MASTER_MAP.get(cardOrId);
+    if (!m) return null;
+    return {
+      ...m,
+      plusText: formatCardEffectText(m.plus, true),
+      minusText: formatCardEffectText(m.minus, false)
+    };
   }
 
-  const minus = { ...master.minus };
-  if (minus.type === "multiply") {
-    // 上位レアリティほど負乗算の絶対値も強化される
-    const bonusMul = 1 + (scale - 1) * 0.25;
-    minus.value = -Math.round(Math.abs(master.minus.value) * bonusMul * 100) / 100;
+  const master = CARD_MASTER_MAP.get(cardOrId.cardId || cardOrId.id) || null;
+  const rarity = CARD_RARITIES.includes(cardOrId.rarity)
+    ? cardOrId.rarity
+    : master?.rarity || "N";
+  const element = cardOrId.element || master?.element || "none";
+  const name = (cardOrId.name && String(cardOrId.name).trim()) || master?.name || `${rarity}戦術カード`;
+
+  let plus = cardOrId.plus && Object.keys(cardOrId.plus).length > 0 ? cardOrId.plus : master?.plus;
+  let minus =
+    cardOrId.minus && Object.keys(cardOrId.minus).length > 0 ? cardOrId.minus : master?.minus;
+
+  // 万が一どちらの効果も空オブジェクトだった場合の安全フォールバック
+  if (!plus || Object.keys(plus).length === 0) {
+    plus = { physAtk: 1.15 };
+  }
+  if (!minus || Object.keys(minus).length === 0) {
+    minus = { speed: -3 };
   }
 
   return {
     ...master,
-    uid: cardInst.uid,
+    ...cardOrId,
+    name,
     rarity,
+    element,
     plus,
-    minus
+    minus,
+    plusText: formatCardEffectText(plus, true),
+    minusText: formatCardEffectText(minus, false)
   };
 }
 
 /**
- * 運気レベルに応じたレアリティを1つ抽選
+ * 効果オブジェクトを日本語テキストへ整形
  */
-export function rollCardRarity(luckLevel = 0) {
-  const weights = getRarityWeightsByLuck(luckLevel);
-  const total = Object.values(weights).reduce((a, b) => a + b, 0);
-  let r = Math.random() * total;
-  for (const rarity of RARITY_ORDER) {
-    r -= weights[rarity];
-    if (r <= 0) return rarity;
+export function formatCardEffectText(modObj, isPlus = true) {
+  if (!modObj || typeof modObj !== "object") {
+    return isPlus ? "全能力微増" : "反動なし";
   }
-  return "N";
+
+  // { stat, value, isMultiplier } 形式への対応
+  if (modObj.stat && typeof modObj.value === "number") {
+    const label = STAT_LABELS[modObj.stat] || modObj.stat;
+    if (modObj.stat === "speed") {
+      return `${label} ${modObj.value >= 0 ? `+${modObj.value}` : modObj.value}`;
+    }
+    const pct = Math.round((modObj.value - 1) * 100);
+    return `${label} ${pct >= 0 ? `+${pct}%` : `${pct}%`} (×${modObj.value})`;
+  }
+
+  const parts = [];
+  for (const [stat, val] of Object.entries(modObj)) {
+    if (typeof val !== "number") continue;
+    const label = STAT_LABELS[stat] || stat;
+    if (stat === "speed") {
+      parts.push(`${label}${val >= 0 ? `+${val}` : val}`);
+    } else {
+      const pct = Math.round((val - 1) * 100);
+      parts.push(`${label}${pct >= 0 ? `+${pct}%` : `${pct}%`}`);
+    }
+  }
+  return parts.length > 0 ? parts.join(" / ") : isPlus ? "攻撃強化" : "防御低下";
 }
 
 /**
- * 新しいカードインスタンスを生成
+ * 同一種類のカード判定用キーを生成
  */
-export function createCardInstance(masterId, rarity = "N") {
+export function getCardGroupKey(cardInst) {
+  const rc = resolveCard(cardInst);
+  if (!rc) return "unknown";
+  return `${rc.name}|${rc.rarity}|${rc.element}|${JSON.stringify(rc.plus)}|${JSON.stringify(rc.minus)}`;
+}
+
+/**
+ * カード配列を「同一種類のカード束（スタック）」へまとめる
+ */
+export function groupCardsIntoStacks(cardList = []) {
+  const map = new Map();
+  for (const cInst of cardList) {
+    const rc = resolveCard(cInst);
+    if (!rc) continue;
+    const key = getCardGroupKey(cInst);
+    if (!map.has(key)) {
+      map.set(key, {
+        groupKey: key,
+        representative: cInst,
+        resolved: rc,
+        items: []
+      });
+    }
+    map.get(key).items.push(cInst);
+  }
+  return Array.from(map.values());
+}
+
+/**
+ * 10枚ごとのページネーションヘルパー
+ */
+export function paginateItems(items = [], requestedPage = 1, pageSize = 10) {
+  const totalItems = items.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const currentPage = Math.min(Math.max(1, requestedPage), totalPages);
+  const startIdx = (currentPage - 1) * pageSize;
+  const slice = items.slice(startIdx, startIdx + pageSize);
   return {
-    uid: `card_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-    masterId,
-    rarity
+    slice,
+    currentPage,
+    totalPages,
+    totalItems
   };
 }
 
 /**
- * パック用のランダムカードを指定枚数生成（運気レベル反映）
+ * レア度・属性・プラス効果・マイナス効果・キーワードによるカード絞り込み
  */
-export function generatePackCards(count = 6, luckLevel = 0) {
-  const result = [];
-  for (let i = 0; i < count; i++) {
-    const master = CARD_MASTERS[Math.floor(Math.random() * CARD_MASTERS.length)];
-    const rarity = rollCardRarity(luckLevel);
-    result.push(createCardInstance(master.id, rarity));
-  }
-  return result;
-}
+export function filterCardStacks(
+  stacks,
+  { keyword = "", rarity = "ALL", element = "ALL", plusStat = "ALL", minusStat = "ALL" } = {}
+) {
+  const kw = keyword.trim().toLowerCase();
+  return stacks.filter(st => {
+    const rc = st.resolved;
+    if (!rc) return false;
+    if (rarity !== "ALL" && rc.rarity !== rarity) return false;
+    if (element !== "ALL" && rc.element !== element) return false;
 
-/**
- * 4軸検索フィルター（レアリティ・属性・プラス効果・マイナス効果・キーワード）
- */
-export function filterCardInstances(cardInstances, filter) {
-  if (!filter) return cardInstances;
-  const kw = (filter.keyword || "").trim().toLowerCase();
-
-  return cardInstances.filter(inst => {
-    const card = resolveCard(inst);
-    if (!card) return false;
-
-    if (filter.rarity && filter.rarity !== "all" && card.rarity !== filter.rarity) {
-      return false;
-    }
-    if (filter.element && filter.element !== "all" && card.element !== filter.element) {
-      return false;
-    }
-    if (filter.category && filter.category !== "all" && card.category !== filter.category) {
-      return false;
+    if (plusStat !== "ALL") {
+      const hasPlus =
+        rc.plus && (rc.plus.stat === plusStat || typeof rc.plus[plusStat] === "number");
+      if (!hasPlus) return false;
     }
 
-    // プラス効果別フィルター
-    if (filter.plusType && filter.plusType !== "all") {
-      const pKey =
-        card.plus.type === "statFlat" || card.plus.type === "statMult"
-          ? card.plus.stat
-          : card.plus.type;
-      if (pKey !== filter.plusType) return false;
+    if (minusStat !== "ALL") {
+      const hasMinus =
+        rc.minus && (rc.minus.stat === minusStat || typeof rc.minus[minusStat] === "number");
+      if (!hasMinus) return false;
     }
 
-    // マイナス効果別フィルター
-    if (filter.minusType && filter.minusType !== "all") {
-      if (filter.minusType.startsWith("mul_")) {
-        const targetStat = filter.minusType.replace("mul_", "");
-        if (card.minus.type !== "multiply" || card.minus.stat !== targetStat) {
-          return false;
-        }
-      } else if (filter.minusType === "percent_hp") {
-        if (card.minus.type !== "percent" || card.minus.stat !== "hp") return false;
-      } else if (filter.minusType === "percent_stat") {
-        if (card.minus.type !== "percent" || card.minus.stat === "hp") return false;
-      }
-    }
-
-    // フリーワード検索
     if (kw) {
-      const haystack = `${card.name} ${formatPlusText(card.plus)} ${formatMinusText(card.minus)}`.toLowerCase();
-      if (!haystack.includes(kw)) return false;
+      const hay = `${rc.name} ${rc.plusText} ${rc.minusText}`.toLowerCase();
+      if (!hay.includes(kw)) return false;
     }
 
     return true;
@@ -321,125 +311,73 @@ export function filterCardInstances(cardInstances, filter) {
 }
 
 /**
- * 同種・同レアリティのカードを3枚まとめて上位レアリティ1枚へ合成進化させる
- * @param {Array} ownedCards - saveData.ownedCards 配列（直接更新）
- * @param {Array} lockedUids - 装備中または消費予定でロックされているUID一覧
- * @param {string} masterId
- * @param {string} currentRarity
+ * TCGカードDOM要素を生成（スタック枚数バッジ・レアリティ装飾付き）
  */
-export function synthesizeCards(ownedCards, lockedUids, masterId, currentRarity) {
-  const curIdx = RARITY_ORDER.indexOf(currentRarity);
-  if (curIdx === -1 || curIdx >= RARITY_ORDER.length - 1) {
-    return { ok: false, reason: "最高レアリティ（MYTHIC）のためこれ以上進化できません" };
-  }
-
-  const lockedSet = new Set(lockedUids || []);
-  const candidates = ownedCards.filter(
-    c => c.masterId === masterId && c.rarity === currentRarity && !lockedSet.has(c.uid)
-  );
-
-  if (candidates.length < 3) {
-    return {
-      ok: false,
-      reason: `未装備の同名・同レアリティカードが3枚必要です（現在 ${candidates.length} 枚）`
-    };
-  }
-
-  const toConsumeUids = new Set(candidates.slice(0, 3).map(c => c.uid));
-  for (let i = ownedCards.length - 1; i >= 0; i--) {
-    if (toConsumeUids.has(ownedCards[i].uid)) {
-      ownedCards.splice(i, 1);
-    }
-  }
-
-  const nextRarity = RARITY_ORDER[curIdx + 1];
-  const evolvedCard = createCardInstance(masterId, nextRarity);
-  ownedCards.push(evolvedCard);
-
-  return {
-    ok: true,
-    evolvedCard,
-    resolved: resolveCard(evolvedCard)
+export function createCardElement(cardInst, { stackCount = 1 } = {}) {
+  const rc = resolveCard(cardInst) || {
+    name: "戦術の刻印",
+    rarity: "N",
+    element: "none",
+    plusText: "物攻+15%",
+    minusText: "速度-3"
   };
+
+  const el = document.createElement("div");
+  el.className = `tcg-card rarity-${rc.rarity}${stackCount > 1 ? " is-stacked" : ""}`;
+  el.dataset.rarity = rc.rarity;
+  if (cardInst?.uid) {
+    el.dataset.cardUid = cardInst.uid;
+  }
+
+  el.innerHTML = `
+    <div class="card-header">
+      <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+        ${getElementBadgeHtml(rc.element)}${rc.name}
+      </span>
+      <span class="card-rarity">${rc.rarity}</span>
+    </div>
+    ${stackCount > 1 ? `<div class="card-stack-badge">×${stackCount}枚</div>` : ""}
+    <div>
+      <div class="card-plus">▲ ${rc.plusText}</div>
+      <div class="card-minus">▼ ${rc.minusText}</div>
+    </div>
+    <div class="card-footer">
+      <span>属性: ${rc.element.toUpperCase()}</span>
+      <span>${stackCount > 1 ? `所持 ${stackCount}枚` : "SINGLE"}</span>
+    </div>
+  `;
+
+  return el;
 }
 
 /**
- * 合成可能なグループ一覧を抽出（UIの「合成可能リスト」表示用）
+ * パック・報酬用の新規カードインスタンス生成（絶対に白紙にならない完全データ保証）
  */
-export function getSynthesizableGroups(ownedCards, lockedUids) {
-  const lockedSet = new Set(lockedUids || []);
-  const map = new Map();
+export function generateRandomCardInstance({ forceMinRarity = null, luckLevel = 0 } = {}) {
+  const minIdx = forceMinRarity ? Math.max(0, CARD_RARITIES.indexOf(forceMinRarity)) : 0;
+  const roll = Math.random() * 100 + luckLevel * 3.5;
 
-  for (const c of ownedCards) {
-    if (lockedSet.has(c.uid)) continue;
-    const curIdx = RARITY_ORDER.indexOf(c.rarity);
-    if (curIdx === -1 || curIdx >= RARITY_ORDER.length - 1) continue;
+  let rarity = "N";
+  if (roll > 95) rarity = "UR";
+  else if (roll > 84) rarity = "SSR";
+  else if (roll > 62) rarity = "SR";
+  else if (roll > 32) rarity = "R";
 
-    const key = `${c.masterId}__${c.rarity}`;
-    if (!map.has(key)) {
-      map.set(key, {
-        masterId: c.masterId,
-        rarity: c.rarity,
-        nextRarity: RARITY_ORDER[curIdx + 1],
-        count: 0,
-        sampleResolved: resolveCard(c)
-      });
-    }
-    map.get(key).count += 1;
+  if (CARD_RARITIES.indexOf(rarity) < minIdx) {
+    rarity = CARD_RARITIES[minIdx];
   }
 
-  return Array.from(map.values()).filter(g => g.count >= 3);
-}
+  const sameRarityPool = CARD_MASTER_LIST.filter(c => c.rarity === rarity);
+  const pool = sameRarityPool.length > 0 ? sameRarityPool : CARD_MASTER_LIST;
+  const template = pool[Math.floor(Math.random() * pool.length)];
 
-export function formatPlusText(plus) {
-  if (!plus) return "";
-  const st = STAT_LABELS[plus.stat] || "";
-  switch (plus.type) {
-    case "statFlat":
-      return `＋ ${st} +${plus.value}`;
-    case "statMult":
-      return `＋ ${st} ×${plus.value}`;
-    case "damageBonus":
-      return `＋ 与ダメ ×${plus.value}`;
-    case "healTurn":
-      return `＋ 毎ターンHP回復 ${Math.round(plus.value * 100)}%`;
-    case "lifesteal":
-      return `＋ 与ダメHP吸収 ${Math.round(plus.value * 100)}%`;
-    default:
-      return "＋ 強化効果";
-  }
-}
-
-export function formatMinusText(minus) {
-  if (!minus) return "";
-  if (minus.type === "multiply") {
-    const label = MULTIPLY_STAT_LABELS[minus.stat] || "最終攻撃";
-    return `×(${minus.value}) [${label}負乗算]`;
-  }
-  if (minus.stat === "hp") {
-    return `－ 現在HP ${Math.abs(minus.value)}%消費`;
-  }
-  const st = STAT_LABELS[minus.stat] || "";
-  return `－ ${st} ${minus.value}%`;
-}
-
-export function createCardElement(cardInst) {
-  const card = resolveCard(cardInst);
-  const el = document.createElement("div");
-  if (!card) return el;
-
-  const rarityCls = `rarity-${card.rarity.toLowerCase()}`;
-  el.className = `game-card ${rarityCls}`;
-  el.innerHTML = `
-    <div class="card-top">
-      <span class="elem-badge elem-${card.element}">${ELEMENT_LABELS[card.element]}</span>
-      <span class="card-category">${CATEGORY_LABELS[card.category]} / <strong>${card.rarity}</strong></span>
-    </div>
-    <div class="card-name">${card.name}</div>
-    <div class="card-effects">
-      <div class="card-plus">${formatPlusText(card.plus)}</div>
-      <div class="card-minus ${card.minus.type === "multiply" ? "is-multiply" : ""}">${formatMinusText(card.minus)}</div>
-    </div>
-  `;
-  return el;
+  return {
+    uid: `card_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    cardId: template.cardId,
+    name: template.name,
+    rarity: template.rarity,
+    element: template.element,
+    plus: { ...template.plus },
+    minus: { ...template.minus }
+  };
 }
