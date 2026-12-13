@@ -1,5 +1,5 @@
 // ==========================================
-// js/ui/view_battle.js : バトル画面UI（行動順バー・左詳細・円弧手札・戦闘中装備挿入・演出）
+// js/ui/view_battle.js : バトル画面UI（敵味方枠分離・キャラ間枠線・円弧手札・戦闘中装備挿入）
 // ==========================================
 
 import {
@@ -16,8 +16,7 @@ import {
 import {
   getSkillMaster,
   resolveCard,
-  resolveEquipment,
-  formatWeaponStats
+  resolveEquipment
 } from "../core/masters.js";
 
 import { computeAllyEffectiveStats } from "../battle/calc_flip.js";
@@ -55,16 +54,251 @@ let inspectedStackKey = null;
 let battleEventsBound = false;
 let latestBattleCallbacks = {};
 
+/**
+ * 敵味方枠の分離＆キャラ間枠線＆円弧状手札用のスタイルを確実に適用
+ */
+function ensureBattleEnhancedStyles() {
+  if (document.getElementById("battle-enhanced-layout-style")) return;
+  const style = document.createElement("style");
+  style.id = "battle-enhanced-layout-style";
+  style.textContent = `
+    /* 敵フィールド・味方フィールドの明確な枠分離 */
+    #screen-battle .battle-arena {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      padding: 12px;
+      background: rgba(9, 13, 26, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      border-radius: 12px;
+    }
+
+    #screen-battle .field-section {
+      border-radius: 10px;
+      padding: 12px 14px;
+      position: relative;
+    }
+
+    #screen-battle .field-section:first-child {
+      background: linear-gradient(180deg, rgba(69, 18, 32, 0.55), rgba(26, 14, 28, 0.78));
+      border: 2px solid rgba(244, 63, 94, 0.55);
+      box-shadow: inset 0 0 24px rgba(244, 63, 94, 0.14);
+    }
+
+    #screen-battle .field-section:last-child {
+      background: linear-gradient(180deg, rgba(16, 38, 68, 0.55), rgba(14, 22, 42, 0.82));
+      border: 2px solid rgba(56, 189, 248, 0.55);
+      box-shadow: inset 0 0 24px rgba(56, 189, 248, 0.14);
+    }
+
+    #screen-battle .field-label {
+      font-size: 0.8rem;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      padding: 4px 10px;
+      border-radius: 6px;
+      display: inline-block;
+      margin-bottom: 10px;
+    }
+
+    #screen-battle .field-section:first-child .field-label {
+      background: rgba(244, 63, 94, 0.24);
+      color: #fda4af;
+      border: 1px solid rgba(244, 63, 94, 0.5);
+    }
+
+    #screen-battle .field-section:last-child .field-label {
+      background: rgba(56, 189, 248, 0.22);
+      color: #7dd3fc;
+      border: 1px solid rgba(56, 189, 248, 0.5);
+    }
+
+    /* 敵キャラ同士・味方キャラ同士を横並びグリッド＋明確な個別枠＆仕切りで表示 */
+    #screen-battle .combatant-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
+      align-items: stretch;
+    }
+
+    #screen-battle .combatant-card {
+      position: relative;
+      border-radius: 10px;
+      padding: 11px 13px;
+      cursor: pointer;
+      transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+    }
+
+    /* 敵キャラ個別枠（隣り合う敵同士の境界がくっきり見える二重枠＋縦セパレータ） */
+    #screen-battle .combatant-card.enemy-card {
+      background: linear-gradient(160deg, rgba(44, 18, 34, 0.96), rgba(20, 14, 28, 0.98));
+      border: 2px solid rgba(251, 113, 133, 0.52);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+    }
+
+    #screen-battle .combatant-card.enemy-card:not(:last-child)::after {
+      content: "";
+      position: absolute;
+      top: 10%;
+      right: -9px;
+      width: 2px;
+      height: 80%;
+      background: linear-gradient(180deg, transparent, rgba(251, 113, 133, 0.55), transparent);
+      pointer-events: none;
+    }
+
+    #screen-battle .combatant-card.enemy-card.is-targeted {
+      border-color: #f43f5e;
+      box-shadow: 0 0 0 2px rgba(244, 63, 94, 0.45), 0 6px 18px rgba(244, 63, 94, 0.3);
+      transform: translateY(-2px);
+    }
+
+    /* 味方キャラ個別枠 */
+    #screen-battle .combatant-card.ally-card {
+      background: linear-gradient(160deg, rgba(18, 36, 66, 0.96), rgba(12, 20, 38, 0.98));
+      border: 2px solid rgba(96, 165, 250, 0.45);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+    }
+
+    #screen-battle .combatant-card.ally-card:not(:last-child)::after {
+      content: "";
+      position: absolute;
+      top: 10%;
+      right: -9px;
+      width: 2px;
+      height: 80%;
+      background: linear-gradient(180deg, transparent, rgba(56, 189, 248, 0.5), transparent);
+      pointer-events: none;
+    }
+
+    #screen-battle .combatant-card.ally-card.is-selected {
+      border-color: #38bdf8;
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.5), 0 6px 18px rgba(56, 189, 248, 0.28);
+      transform: translateY(-2px);
+    }
+
+    #screen-battle .combatant-card.is-dead {
+      opacity: 0.42;
+      filter: grayscale(0.85);
+      cursor: default;
+    }
+
+    #screen-battle .combatant-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 6px;
+      padding-bottom: 5px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+    }
+
+    #screen-battle .hp-bar-bg {
+      width: 100%;
+      height: 9px;
+      background: rgba(15, 23, 42, 0.9);
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      margin-bottom: 5px;
+    }
+
+    #screen-battle .hp-bar-fill {
+      height: 100%;
+      transition: width 0.25s ease;
+    }
+    #screen-battle .hp-bar-fill.enemy-hp {
+      background: linear-gradient(90deg, #e11d48, #fb7185);
+    }
+    #screen-battle .hp-bar-fill.ally-hp {
+      background: linear-gradient(90deg, #0284c7, #34d399);
+    }
+
+    #screen-battle .combatant-hp-text {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.78rem;
+      margin-bottom: 6px;
+      color: #e2e8f0;
+    }
+
+    #screen-battle .combatant-stats-row {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 4px;
+      font-size: 0.7rem;
+      text-align: center;
+      background: rgba(15, 23, 42, 0.68);
+      padding: 4px;
+      border-radius: 6px;
+      border: 1px solid rgba(148, 163, 184, 0.16);
+    }
+
+    /* ==========================================
+       円弧状（扇形アーク）手札レイアウト
+       ========================================== */
+    #screen-battle .hand-arc-stage {
+      position: relative;
+      width: 100%;
+      height: 270px;
+      margin-top: 8px;
+      display: flex;
+      justify-content: center;
+      align-items: flex-end;
+      overflow: visible;
+      background: radial-gradient(ellipse at 50% 105%, rgba(56, 189, 248, 0.14), transparent 70%);
+      border-radius: 12px;
+      border-bottom: 2px solid rgba(56, 189, 248, 0.28);
+    }
+
+    #screen-battle .hand-arc-fan {
+      position: relative;
+      width: 100%;
+      height: 100%;
+    }
+
+    #screen-battle .hand-arc-slot {
+      position: absolute;
+      left: 50%;
+      bottom: 16px;
+      width: 172px;
+      transform-origin: center 145%;
+      transform: translateX(calc(-50% + var(--arc-x, 0px)))
+                 translateY(var(--arc-y, 0px))
+                 rotate(var(--arc-rot, 0deg));
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), filter 0.2s ease;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    #screen-battle .hand-arc-slot:hover,
+    #screen-battle .hand-arc-slot.is-focused {
+      transform: translateX(calc(-50% + var(--arc-x, 0px)))
+                 translateY(-30px)
+                 rotate(0deg)
+                 scale(1.09);
+      z-index: 90 !important;
+      filter: drop-shadow(0 12px 20px rgba(0, 0, 0, 0.7));
+    }
+
+    #screen-battle .hand-arc-slot.is-selected-card .tcg-card {
+      border-color: #facc15 !important;
+      box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.65), 0 8px 20px rgba(250, 204, 21, 0.3);
+    }
+  `;
+  document.head.appendChild(style);
+}
+
 export function renderBattleScreen(callbacks = {}) {
   latestBattleCallbacks = { ...latestBattleCallbacks, ...callbacks };
   const { saveData, runState } = appState;
   const bs = runState?.battleState;
   if (!saveData || !bs) return;
 
+  ensureBattleEnhancedStyles();
   syncGlobalHeaderStats();
   bindBattleStaticEvents();
 
-  // 操作中味方キャラの確定
   const selectedAlly =
     bs.allies.find(a => a.allyId === runState.selectedBattleAllyId && a.currentHp > 0) ||
     bs.allies.find(a => a.currentHp > 0) ||
@@ -94,7 +328,7 @@ export function renderBattleScreen(callbacks = {}) {
   // 2. 行動順タイムラインバー描画
   renderTurnOrderBar();
 
-  // 3. 左サイドバー（キャラ一覧・選択キャラ詳細＆4部位装備・ログ）
+  // 3. 左サイドバー
   renderBattleSidebar(selectedAlly, activePlan, activeSkill);
 
   // 4. 直前ターン実況パネル
@@ -108,7 +342,7 @@ export function renderBattleScreen(callbacks = {}) {
   renderEnemyField(selectedAlly, activePlan, activeSkill);
   renderAllyField(selectedAlly);
 
-  // 6. 手札円弧エリア＆4軸検索＆ページ送り描画
+  // 6. 円弧手札エリア
   renderBattleHandArea(selectedAlly, activePlan);
 
   // 7. カード詳細オーバーレイ
@@ -119,7 +353,6 @@ function bindBattleStaticEvents() {
   if (battleEventsBound) return;
   battleEventsBound = true;
 
-  // 中断して保存
   document.getElementById("btn-suspend-battle")?.addEventListener("click", () => {
     saveSuspendedBattleRun();
     if (typeof latestBattleCallbacks.onSuspended === "function") {
@@ -127,7 +360,6 @@ function bindBattleStaticEvents() {
     }
   });
 
-  // ターン実行
   document.getElementById("btn-execute-turn")?.addEventListener("click", () => {
     const execBtn = document.getElementById("btn-execute-turn");
     if (execBtn) execBtn.disabled = true;
@@ -154,7 +386,6 @@ function bindBattleStaticEvents() {
     });
   });
 
-  // 左サイドバー切り替えボタン
   document.getElementById("btn-toggle-party-list")?.addEventListener("click", () => {
     document.getElementById("battle-party-drawer")?.classList.toggle("hidden");
   });
@@ -162,7 +393,6 @@ function bindBattleStaticEvents() {
     document.getElementById("battle-log-drawer")?.classList.toggle("hidden");
   });
 
-  // 手札検索フィルター
   document.getElementById("hand-filter-rarity")?.addEventListener("change", e => {
     handFilterState.rarity = e.target.value;
     handFilterState.page = 1;
@@ -224,7 +454,6 @@ function bindBattleStaticEvents() {
     }
   });
 
-  // キーボード操作（← → Enter Esc）
   document.addEventListener("keydown", e => {
     const battleScreen = document.getElementById("screen-battle");
     if (!battleScreen || !battleScreen.classList.contains("active")) return;
@@ -303,7 +532,6 @@ function renderBattleSidebar(selectedAlly, activePlan, activeSkill) {
   const { saveData, runState } = appState;
   const bs = runState.battleState;
 
-  // キャラ一覧ドロワー
   const drawerEl = document.getElementById("battle-party-drawer");
   if (drawerEl) {
     drawerEl.innerHTML = bs.allies
@@ -336,7 +564,6 @@ function renderBattleSidebar(selectedAlly, activePlan, activeSkill) {
     });
   }
 
-  // 選択中キャラの詳細・技選択・ターゲット選択・4部位装備
   const detailEl = document.getElementById("battle-char-detail-panel");
   if (detailEl && selectedAlly) {
     const eff = computeAllyEffectiveStats(selectedAlly, activePlan?.tempCardUids || []);
@@ -406,7 +633,6 @@ function renderBattleSidebar(selectedAlly, activePlan, activeSkill) {
     });
   }
 
-  // バトルログドロワー
   const logEl = document.getElementById("battle-log");
   if (logEl) {
     logEl.innerHTML = (bs.logs || [])
@@ -447,13 +673,16 @@ function renderEnemyField(selectedAlly, activePlan, activeSkill) {
             ${isTargeted ? `<span class="target-badge">🎯 TARGET</span>` : ""}
           </div>
           <div class="hp-bar-bg"><div class="hp-bar-fill enemy-hp" style="width:${hpPct}%;"></div></div>
-          <div class="combatant-hp-text">HP: ${Math.max(0, enemy.currentHp)} / ${enemy.maxHp}</div>
+          <div class="combatant-hp-text">
+            <span>HP: <strong>${Math.max(0, enemy.currentHp)}</strong> / ${enemy.maxHp}</span>
+            <span style="color:#fbbf24;">${enemy.goldReward}G</span>
+          </div>
           <div class="combatant-stats-row">
-            <span>物攻:${enemy.stats.physAtk}</span>
-            <span>特攻:${enemy.stats.specAtk}</span>
-            <span>物防:${enemy.stats.physDef}</span>
-            <span>特防:${enemy.stats.specDef}</span>
-            <span>速度:${enemy.stats.speed}</span>
+            <div>物攻<br><strong>${enemy.stats.physAtk}</strong></div>
+            <div>特攻<br><strong>${enemy.stats.specAtk}</strong></div>
+            <div>物防<br><strong>${enemy.stats.physDef}</strong></div>
+            <div>特防<br><strong>${enemy.stats.specDef}</strong></div>
+            <div>速度<br><strong>${enemy.stats.speed}</strong></div>
           </div>
         </div>
       `;
@@ -496,20 +725,22 @@ function renderAllyField(selectedAlly) {
                 ? `<span class="flip-badge">⚡ 負×負反転!</span>`
                 : eff.pendingNegDetails.length > 0
                 ? `<span class="pending-neg-badge">▼ 負乗算×1</span>`
+                : isSelected
+                ? `<span class="badge">操作中</span>`
                 : ""
             }
           </div>
           <div class="hp-bar-bg"><div class="hp-bar-fill ally-hp" style="width:${hpPct}%;"></div></div>
           <div class="combatant-hp-text">
-            <span>HP: ${Math.max(0, ally.currentHp)} / ${ally.maxHp}</span>
+            <span>HP: <strong>${Math.max(0, ally.currentHp)}</strong> / ${ally.maxHp}</span>
             <span>予定技: <strong>${sk?.name || "-"}</strong></span>
           </div>
           <div class="combatant-stats-row">
-            <span>物攻:${eff.physAtk}</span>
-            <span>特攻:${eff.specAtk}</span>
-            <span>物防:${eff.physDef}</span>
-            <span>特防:${eff.specDef}</span>
-            <span>速度:${eff.speed}</span>
+            <div>物攻<br><strong>${eff.physAtk}</strong></div>
+            <div>特攻<br><strong>${eff.specAtk}</strong></div>
+            <div>物防<br><strong>${eff.physDef}</strong></div>
+            <div>特防<br><strong>${eff.specDef}</strong></div>
+            <div>速度<br><strong>${eff.speed}</strong></div>
           </div>
         </div>
       `;
@@ -522,7 +753,6 @@ function renderAllyField(selectedAlly) {
       const target = bs.allies.find(a => a.allyId === id);
       if (!target || target.currentHp <= 0) return;
 
-      // 現在の操作キャラが単体回復スキルを選択中の場合は回復対象にも指定
       const curPlan = selectedAlly ? runState.plannedActions[selectedAlly.allyId] : null;
       const curSkill = curPlan ? getSkillMaster(curPlan.skillId) : null;
       if (curSkill?.target === "ally") {
@@ -569,11 +799,10 @@ function renderBattleHandArea(selectedAlly, activePlan) {
   fanEl.innerHTML = "";
 
   if (paged.slice.length === 0) {
-    fanEl.innerHTML = `<p class="sub-text" style="text-align:center; padding:24px;">使用できる手札カードがありません。</p>`;
+    fanEl.innerHTML = `<p class="sub-text" style="text-align:center; padding-top:90px;">使用できる手札カードがありません。</p>`;
     return;
   }
 
-  // 全味方の予約カードマップを作成
   const ownerMap = new Map();
   for (const ally of bs.allies) {
     const p = runState.plannedActions[ally.allyId];
@@ -584,8 +813,9 @@ function renderBattleHandArea(selectedAlly, activePlan) {
 
   const total = paged.slice.length;
   const centerIdx = (total - 1) / 2;
-  const angleStep = total <= 1 ? 0 : Math.min(5.2, 42 / (total - 1));
-  const xStep = total <= 1 ? 0 : Math.min(110, 740 / (total - 1));
+  const angleStep = total <= 1 ? 0 : Math.min(6.4, 48 / (total - 1));
+  const xStep = total <= 1 ? 0 : Math.min(92, 680 / (total - 1));
+  const curveDrop = total <= 4 ? 5.2 : 2.6;
 
   if (handFilterState.focusedStackIdx >= total) {
     handFilterState.focusedStackIdx = Math.max(0, total - 1);
@@ -593,10 +823,9 @@ function renderBattleHandArea(selectedAlly, activePlan) {
 
   paged.slice.forEach((stack, idx) => {
     const offset = idx - centerIdx;
-    const norm = total <= 1 ? 0 : offset / Math.max(1, centerIdx);
     const rotDeg = (offset * angleStep).toFixed(2);
     const xPx = Math.round(offset * xStep);
-    const yPx = Math.round(norm * norm * 28);
+    const yPx = Math.round(offset * offset * curveDrop);
 
     const myItems = stack.items.filter(
       it => selectedAlly && ownerMap.get(it.uid)?.allyId === selectedAlly.allyId
@@ -637,9 +866,6 @@ function renderBattleHandArea(selectedAlly, activePlan) {
   });
 }
 
-/**
- * カード詳細＆1ターン消費＆戦闘中装備直接挿入オーバーレイ
- */
 function renderCardInspectorOverlay(selectedAlly, activePlan) {
   const { saveData, runState } = appState;
   const bs = runState.battleState;
@@ -676,7 +902,6 @@ function renderCardInspectorOverlay(selectedAlly, activePlan) {
   const limitReached = (activePlan.tempCardUids || []).length >= bs.consumeCardLimitPerAlly;
   const maxSockets = getMaxSocketsPerEquipment();
 
-  // 選択中キャラの装備スロット・キャラ枠一覧（戦闘中直接挿入用）
   const loadout = saveData.allyLoadouts?.[selectedAlly.allyId] || {};
   const charCards = loadout.charCardUids || [];
 
@@ -708,7 +933,7 @@ function renderCardInspectorOverlay(selectedAlly, activePlan) {
           <button type="button" id="btn-insp-add-consume" class="btn btn-primary" ${
             freeItems.length === 0 || limitReached ? "disabled" : ""
           }>
-            ＋ 今ターン消費に追加（負乗算反転狙い）
+            ＋ 今ターン消費に追加（同種負乗算2枚で反転）
           </button>
           <button type="button" id="btn-insp-rem-consume" class="btn btn-danger" ${
             myItems.length === 0 ? "disabled" : ""
@@ -776,9 +1001,6 @@ function renderCardInspectorOverlay(selectedAlly, activePlan) {
   });
 }
 
-/**
- * 戦闘アクションのヒットエフェクト＆ダメージポップアップ演出
- */
 function playBattleVisualEffects(events, onComplete) {
   if (!Array.isArray(events) || events.length === 0) {
     if (typeof onComplete === "function") onComplete();
