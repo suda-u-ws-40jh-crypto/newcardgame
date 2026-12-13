@@ -17,14 +17,11 @@ import {
   ELEMENT_ICONS,
   ROLES,
   SKILLS,
-  STAT_LABELS,
   findCharacterMaster,
   resolveCard,
   resolveEquipment,
   formatWeaponStats
 } from "../core/masters.js";
-
-import { normalizeNegMultCoefficient } from "../battle/calc_flip.js";
 
 export function syncGlobalHeaderStats() {
   const { saveData } = appState;
@@ -58,17 +55,27 @@ export function createCardElement(cardInst, options = {}) {
   el.className = `tcg-card rarity-${rarity} elem-border-${rc.element || "none"}`;
   el.dataset.cardUid = rc.uid;
 
-  let minusMainText = rc.minusText;
-  if (rc.minus?.type === "mult") {
-    const statLabel = STAT_LABELS[rc.minus.stat] || rc.minus.stat;
-    const coeff = normalizeNegMultCoefficient(rc.minus.value);
-    minusMainText = `${statLabel} × -${coeff}`;
+  // プラス枠のタイプ判定（通常乗算 / 1超負乗算 / 小数負乗算）
+  const plusVals = Object.values(rc.plus || {}).filter(v => typeof v === "number");
+  const hasPlusLargeNeg = plusVals.some(v => v <= -1);
+  const hasPlusSmallNeg = plusVals.some(v => v < 0 && v > -1);
+
+  let plusTagHtml = "";
+  if (hasPlusLargeNeg) {
+    plusTagHtml = `<div style="font-size:0.65rem; color:#fde047; margin-top:2px;">★プラス枠1超負乗算（マイナス枠1超と掛けると大幅強化！）</div>`;
+  } else if (hasPlusSmallNeg) {
+    plusTagHtml = `<div style="font-size:0.65rem; color:#fca5a5; margin-top:2px;">※プラス枠小数負乗算</div>`;
   }
 
-  const minusBadgeType =
-    rc.minus?.type === "mult"
-      ? `<span class="minus-type-tag tag-mult">負乗算（同種重ねで弱体化軽減）</span>`
-      : `<span class="minus-type-tag tag-percent">割合弱体化</span>`;
+  // マイナス枠のタイプ判定（1超負乗算 / 小数負乗算 / 割合弱体化）
+  let minusBadgeType = `<span class="minus-type-tag tag-percent">割合弱体化</span>`;
+  if (rc.minus?.type === "mult") {
+    if (rc.minus.value <= -1) {
+      minusBadgeType = `<span class="minus-type-tag tag-mult">マイナス枠1超負乗算（プラス枠1超と掛けると大幅強化！）</span>`;
+    } else {
+      minusBadgeType = `<span class="minus-type-tag tag-mult">マイナス枠小数負乗算（同種重ねで弱体化軽減）</span>`;
+    }
+  }
 
   const stackBadge =
     options.stackCount && options.stackCount > 1
@@ -88,9 +95,12 @@ export function createCardElement(cardInst, options = {}) {
     </div>
     <div class="tcg-card-name">${rc.name}</div>
     <div class="tcg-card-effects">
-      <div class="effect-plus">▲ ${rc.plusText}</div>
+      <div class="effect-plus" ${hasPlusLargeNeg || hasPlusSmallNeg ? 'style="color:#fca5a5;"' : ""}>
+        <div>▲ ${rc.plusText}</div>
+        ${plusTagHtml}
+      </div>
       <div class="effect-minus">
-        <div>▼ ${minusMainText}</div>
+        <div>▼ ${rc.minusText}</div>
         ${minusBadgeType}
       </div>
     </div>
@@ -104,11 +114,7 @@ export function groupCardsIntoStacks(cards = []) {
   for (const c of cards) {
     const rc = resolveCard(c);
     if (!rc) continue;
-    const normMinus =
-      rc.minus?.type === "mult"
-        ? `mult:${rc.minus.stat}:${normalizeNegMultCoefficient(rc.minus.value)}`
-        : rc.minusText;
-    const key = `${rc.name}|${rc.rarity}|${rc.element}|${rc.plusText}|${normMinus}`;
+    const key = `${rc.name}|${rc.rarity}|${rc.element}|${rc.plusText}|${rc.minusText}`;
     if (!map.has(key)) {
       map.set(key, {
         key,
