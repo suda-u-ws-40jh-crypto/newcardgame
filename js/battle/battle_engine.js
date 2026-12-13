@@ -27,27 +27,28 @@ import {
  * 通常ステージの出撃開始
  */
 export function startStageRun(stageId) {
-  const { saveData } = appState;
   const stage = STAGES.find(s => s.id === stageId) || STAGES[0];
   return initializeRunSession({
     stageId: stage.id,
     stageName: stage.name,
     totalWaves: stage.totalWaves,
     maxTurns: stage.maxTurns,
-    isEndless: false
+    isEndless: false,
+    endlessDeckCardUids: null
   });
 }
 
 /**
- * エンドレス深淵モードの出撃開始
+ * エンドレス深淵モードの出撃開始（倉庫から選んだ最大10枚のカードを持ち込む）
  */
-export function startEndlessRun() {
+export function startEndlessRun(selectedCardUids = []) {
   return initializeRunSession({
     stageId: "endless_abyss",
     stageName: "エンドレス深淵モード",
     totalWaves: Infinity,
-    maxTurns: 4,
-    isEndless: true
+    maxTurns: 5,
+    isEndless: true,
+    endlessDeckCardUids: Array.isArray(selectedCardUids) ? selectedCardUids.slice(0, 10) : []
   });
 }
 
@@ -61,9 +62,16 @@ export function resumeSuspendedRun() {
   return true;
 }
 
-function initializeRunSession({ stageId, stageName, totalWaves, maxTurns, isEndless }) {
+function initializeRunSession({
+  stageId,
+  stageName,
+  totalWaves,
+  maxTurns,
+  isEndless,
+  endlessDeckCardUids
+}) {
   const { saveData } = appState;
-  const partyIds = (saveData.partyAllyIds || []).slice(0, 4);
+  const partyIds = (saveData.partyAllyIds || []).slice(0, 3);
 
   const allies = partyIds
     .map(id => {
@@ -100,6 +108,7 @@ function initializeRunSession({ stageId, stageName, totalWaves, maxTurns, isEndl
   appState.runState = {
     stageId,
     isEndless,
+    endlessDeckCardUids: isEndless ? [...(endlessDeckCardUids || [])] : null,
     selectedBattleAllyId: allies[0]?.allyId || null,
     earnedGold: 0,
     totalTurnsUsed: 0,
@@ -117,11 +126,15 @@ function initializeRunSession({ stageId, stageName, totalWaves, maxTurns, isEndl
       consumeCardLimitPerAlly: consumeLimit,
       allies,
       enemies,
-      lastTurnFeed: ["戦闘開始！同種の乗算弱体化カードを2枚揃えると、デバフが強力なバフへ反転します！"],
+      lastTurnFeed: [
+        isEndless
+          ? `♾️ エンドレス深淵開始！（持ち込み手札 ${endlessDeckCardUids?.length || 0} 枚）同種の負乗算を重ねると弱体化幅が軽減されます！`
+          : "戦闘開始！同種の負乗算カードを2枚揃えると、マイナス効果が相殺され弱体化が軽減されます！"
+      ],
       logs: [
         {
           type: "flip",
-          text: `⚔️ ${stageName} WAVE 1 開始！（制限ターン：${maxTurns}T）`
+          text: `⚔️ ${stageName} WAVE 1 開始！（制限ターン：${maxTurns}T ／ 敵${enemies.length}体出現）`
         }
       ]
     }
@@ -134,19 +147,29 @@ function initializeRunSession({ stageId, stageName, totalWaves, maxTurns, isEndl
 
 /**
  * WAVEごとの敵編成生成
+ * ・エンドレスモード：1WAVEあたりの出現数を3〜6体に拡大し、WAVE上昇ごとのステータス伸び率を大幅強化
  */
 export function generateWaveEnemies(waveNumber = 1, isEndless = false, maxTurns = 4) {
-  const count = Math.min(3, 1 + Math.floor((waveNumber + 1) / 2));
-  const scale = 1 + (waveNumber - 1) * (isEndless ? 0.28 : 0.22);
+  const count = isEndless
+    ? Math.min(6, 3 + Math.floor(waveNumber / 2))
+    : Math.min(4, 2 + Math.floor(waveNumber / 2));
+
+  const scale = isEndless
+    ? 1 + (waveNumber - 1) * 0.55 + Math.pow(Math.max(0, waveNumber - 1), 1.45) * 0.22
+    : 1 + (waveNumber - 1) * 0.26;
+
+  const baseHpUnit = isEndless ? 185 : 150;
+  const baseAtkUnit = isEndless ? 42 : 34;
+  const baseDefUnit = isEndless ? 24 : 18;
   const turnAdjust = maxTurns === 1 ? 0.85 : 1.0;
 
   const list = [];
   for (let i = 0; i < count; i++) {
-    const tpl = ENEMY_TEMPLATES[(waveNumber + i - 1) % ENEMY_TEMPLATES.length];
-    const isBoss = i === 0 && waveNumber >= 3;
-    const bossMult = isBoss ? 1.35 : 1.0;
+    const tpl = ENEMY_TEMPLATES[(waveNumber * 2 + i - 1) % ENEMY_TEMPLATES.length];
+    const isBoss = i === 0 && (isEndless ? waveNumber >= 2 : waveNumber >= 3);
+    const bossMult = isBoss ? (isEndless ? 1.5 : 1.35) : 1.0;
 
-    const maxHp = Math.round(145 * scale * bossMult * turnAdjust);
+    const maxHp = Math.round(baseHpUnit * scale * bossMult * turnAdjust);
     list.push({
       uid: `enm_${waveNumber}_${i}_${Math.random().toString(36).slice(2, 6)}`,
       templateId: tpl.id,
@@ -154,22 +177,19 @@ export function generateWaveEnemies(waveNumber = 1, isEndless = false, maxTurns 
       element: tpl.element,
       maxHp,
       currentHp: maxHp,
-      goldReward: Math.round((45 + waveNumber * 18) * bossMult),
+      goldReward: Math.round((45 + waveNumber * (isEndless ? 24 : 18)) * bossMult),
       stats: {
-        physAtk: Math.round(34 * scale * bossMult),
-        specAtk: Math.round(32 * scale * bossMult),
-        physDef: Math.round(18 * scale),
-        specDef: Math.round(18 * scale),
-        speed: 22 + i * 4 + waveNumber * 2
+        physAtk: Math.round(baseAtkUnit * scale * bossMult),
+        specAtk: Math.round((baseAtkUnit - 2) * scale * bossMult),
+        physDef: Math.round(baseDefUnit * (1 + (scale - 1) * 0.82)),
+        specDef: Math.round(baseDefUnit * (1 + (scale - 1) * 0.82)),
+        speed: 24 + i * 4 + waveNumber * (isEndless ? 4 : 2)
       }
     });
   }
   return list;
 }
 
-/**
- * 現在の速度順（行動タイムライン）を計算して返す
- */
 export function buildTurnOrderTimeline() {
   const { runState } = appState;
   const bs = runState?.battleState;
@@ -206,9 +226,6 @@ export function buildTurnOrderTimeline() {
   return timeline;
 }
 
-/**
- * 戦闘中に消費したカードを一時アーカイブに記録（探索終了後に倉庫へ復元可能）
- */
 export function markRunCardConsumed(cardUid, cardObj) {
   const { runState } = appState;
   if (!runState || !cardObj) return;
@@ -218,9 +235,6 @@ export function markRunCardConsumed(cardUid, cardObj) {
   runState.consumedCardsArchive.push(JSON.parse(JSON.stringify(cardObj)));
 }
 
-/**
- * 探索中に消費された手札カードを倉庫へ復元する
- */
 export function restoreConsumedRunCards() {
   const { saveData, runState } = appState;
   if (!saveData || !runState || !Array.isArray(runState.consumedCardsArchive)) return 0;
@@ -238,9 +252,6 @@ export function restoreConsumedRunCards() {
   return restored;
 }
 
-/**
- * 1ターン分の行動を実行し、アニメーション用イベントと結果を返す
- */
 export function executeBattleTurn() {
   const { saveData, runState } = appState;
   const bs = runState?.battleState;
@@ -253,7 +264,6 @@ export function executeBattleTurn() {
   const consumedThisTurn = [];
   const allyEffMap = {};
 
-  // 1. 各味方の実効ステータス計算（負乗算反転判定を含む）＆今ターン使用カードの消費
   for (const ally of bs.allies) {
     if (ally.currentHp <= 0) continue;
     const plan = runState.plannedActions[ally.allyId] || { tempCardUids: [] };
@@ -263,7 +273,7 @@ export function executeBattleTurn() {
 
     if (eff.flipTriggered && tempUids.length > 0) {
       const desc = eff.flippedDetails.map(d => `${d.label} ×${d.mult}`).join(" / ");
-      const msg = `⚡【同種負乗算反転】${ally.name} のデバフが反転し ${desc} のバフに変化！`;
+      const msg = `🛡️【負乗算相殺】${ally.name} の同種マイナス効果が軽減され ${desc} に緩和！`;
       bs.logs.push({ type: "flip", text: msg });
       turnFeed.push(msg);
     }
@@ -283,7 +293,6 @@ export function executeBattleTurn() {
     saveData.ownedCards = saveData.ownedCards.filter(c => !removeSet.has(c.uid));
   }
 
-  // 2. 速度順タイムライン構築
   const timeline = [];
   for (const ally of bs.allies) {
     if (ally.currentHp > 0) {
@@ -297,7 +306,6 @@ export function executeBattleTurn() {
   }
   timeline.sort((a, b) => b.speed - a.speed);
 
-  // 3. 行動順どおりに実行
   for (const entry of timeline) {
     if (entry.actor.currentHp <= 0) continue;
 
@@ -371,11 +379,11 @@ export function executeBattleTurn() {
           const dmg = calculateSkillDamage(eff, skill, enemy.stats, elemMult);
           enemy.currentHp = Math.max(0, enemy.currentHp - dmg);
 
-          const isCrit = elemMult > 1.0 || eff.flipTriggered;
+          const isCrit = elemMult > 1.0;
           const msg = `⚔️ ${ally.name} の「${skill.name}」▶ ${enemy.name} に ${dmg} ダメージ！${
             elemMult > 1 ? "（弱点！）" : ""
           }`;
-          bs.logs.push({ type: eff.flipTriggered ? "flip" : "", text: msg });
+          bs.logs.push({ type: "", text: msg });
           turnFeed.push(msg);
 
           visualEvents.push({
@@ -389,7 +397,6 @@ export function executeBattleTurn() {
         }
       }
     } else {
-      // 敵の攻撃：前衛（攻撃役・防御役）が生存中は補助役（support）は狙われない
       const enemy = entry.actor;
       const aliveAllies = bs.allies.filter(a => a.currentHp > 0);
       if (aliveAllies.length === 0) break;
@@ -443,9 +450,6 @@ export function executeBattleTurn() {
   return { outcome, visualEvents };
 }
 
-/**
- * 次のWAVEへ進行する
- */
 export function advanceToNextWave() {
   const { runState } = appState;
   const bs = runState?.battleState;
@@ -469,7 +473,7 @@ export function advanceToNextWave() {
 
   bs.logs.push({
     type: "flip",
-    text: `⚔️ WAVE ${bs.waveNumber} 開始！（制限ターン：${bs.maxTurns}T）`
+    text: `⚔️ WAVE ${bs.waveNumber} 開始！（制限ターン：${bs.maxTurns}T ／ 敵${bs.enemies.length}体出現）`
   });
   persistSaveData();
 }
