@@ -19,6 +19,7 @@ import { restoreConsumedRunCards } from "./battle_engine.js";
 
 /**
  * WAVEクリア時のカードパックを生成し、出たカードをすべて倉庫＆今回獲得リストへ追加
+ * （エンドレスモード時は持ち込み手札プールにも自動追加）
  */
 export function generateWavePackCards() {
   const { saveData, runState } = appState;
@@ -39,13 +40,16 @@ export function generateWavePackCards() {
   }
   runState.runObtainedCards.push(...drawn);
 
+  if (runState.isEndless && Array.isArray(runState.endlessDeckCardUids)) {
+    for (const c of drawn) {
+      runState.endlessDeckCardUids.push(c.uid);
+    }
+  }
+
   persistSaveData();
   return drawn;
 }
 
-/**
- * 2WAVEごとの中間ショップ品揃えを生成
- */
 export function generateMidShopInventory(waveNumber = 2) {
   const { saveData, runState } = appState;
   const luckLv = Number(saveData?.upgrades?.luckLevel || 0);
@@ -76,7 +80,6 @@ export function generateMidShopInventory(waveNumber = 2) {
     }
   ];
 
-  // 現在の戦闘パーティーに未参加の仲間を傭兵候補として提示（最大4人まで）
   const activeIds = new Set((runState?.battleState?.allies || []).map(a => a.allyId));
   const mercenaries = ALLIES.filter(a => !activeIds.has(a.id)).map(a => ({
     allyId: a.id,
@@ -99,9 +102,6 @@ export function generateMidShopInventory(waveNumber = 2) {
   return shopState;
 }
 
-/**
- * 中間ショップ：品揃え更新
- */
 export function rerollMidShop() {
   const { saveData, runState } = appState;
   const shop = runState?.midShopState;
@@ -120,9 +120,6 @@ export function rerollMidShop() {
   return { ok: true, shop: newShop };
 }
 
-/**
- * 中間ショップ：4部位装備購入
- */
 export function purchaseShopEquipment(equipUid) {
   const { saveData, runState } = appState;
   const shop = runState?.midShopState;
@@ -147,9 +144,6 @@ export function purchaseShopEquipment(equipUid) {
   return { ok: true, equipment: equipInstance };
 }
 
-/**
- * 中間ショップ：追加カードパック購入（全獲得）
- */
 export function purchaseShopPack(packId) {
   const { saveData, runState } = appState;
   const shop = runState?.midShopState;
@@ -179,13 +173,15 @@ export function purchaseShopPack(packId) {
   if (Array.isArray(runState.runObtainedCards)) {
     runState.runObtainedCards.push(...drawn);
   }
+  if (runState.isEndless && Array.isArray(runState.endlessDeckCardUids)) {
+    for (const c of drawn) {
+      runState.endlessDeckCardUids.push(c.uid);
+    }
+  }
   persistSaveData();
   return { ok: true, drawnCards: drawn };
 }
 
-/**
- * 中間ショップ：傭兵・パーティー枠追加（最大4人まで）
- */
 export function hireShopMercenary(allyId) {
   const { saveData, runState } = appState;
   const shop = runState?.midShopState;
@@ -233,9 +229,6 @@ export function hireShopMercenary(allyId) {
   return { ok: true, allyName: master.name };
 }
 
-/**
- * ステージクリアランク評価（S / A / B / C）
- */
 export function evaluateStageClearRank(totalTurnsUsed = 1, clearedWaves = 1) {
   const avgTurnsPerWave = totalTurnsUsed / Math.max(1, clearedWaves);
   if (avgTurnsPerWave <= 1.5) return "S";
@@ -244,11 +237,6 @@ export function evaluateStageClearRank(totalTurnsUsed = 1, clearedWaves = 1) {
   return "C";
 }
 
-/**
- * ステージクリア時の報酬・持ち帰りカード精算
- * ・エンドレスモード：獲得カードをすべて持ち帰り
- * ・通常ステージ：選択した持ち帰り上限枚数まで倉庫に残し、未選択の今回の獲得カードは整理される
- */
 export function finalizeStageClearRewards(selectedCarryoverUids = []) {
   const { saveData, runState } = appState;
   if (!saveData || !runState) return null;
@@ -256,10 +244,8 @@ export function finalizeStageClearRewards(selectedCarryoverUids = []) {
   const bs = runState.battleState;
   const luckLv = Number(saveData.upgrades?.luckLevel || 0);
 
-  // 消費した手札を倉庫へ復元
   restoreConsumedRunCards();
 
-  // クリアボーナスゴールド加算
   const clearBonusGold = 120 + Number(bs?.waveNumber || 1) * 35;
   saveData.gold = Number(saveData.gold || 0) + clearBonusGold;
   runState.earnedGold = Number(runState.earnedGold || 0) + clearBonusGold;
@@ -268,7 +254,6 @@ export function finalizeStageClearRewards(selectedCarryoverUids = []) {
     saveData.clearedStageIds.push(runState.stageId);
   }
 
-  // ステージクリア装備ドロップ
   const droppedEquip = generateDropEquipment({
     waveNumber: Number(bs?.waveNumber || 1),
     isStageClear: true,
@@ -276,7 +261,6 @@ export function finalizeStageClearRewards(selectedCarryoverUids = []) {
   });
   saveData.ownedEquipments.push(droppedEquip);
 
-  // 通常ステージで持ち帰り選択しなかった今回獲得カードのみ倉庫から除外
   if (!runState.isEndless && Array.isArray(runState.runObtainedCards)) {
     const keepSet = new Set(selectedCarryoverUids);
     const obtainedSet = new Set(runState.runObtainedCards.map(c => c.uid));
@@ -299,9 +283,6 @@ export function finalizeStageClearRewards(selectedCarryoverUids = []) {
   return summary;
 }
 
-/**
- * 敗北・撤退時の精算（消費カード復元＆中断データクリア）
- */
 export function finalizeDefeatOrRetire() {
   const { saveData, runState } = appState;
   if (!saveData) return;
