@@ -100,12 +100,26 @@ export function ensureSaveDataDefaults(data) {
 
   merged.gold = Number(merged.gold ?? 400);
 
-  if (!Array.isArray(merged.unlockedAllyIds) || merged.unlockedAllyIds.length === 0) {
-    merged.unlockedAllyIds = [...base.unlockedAllyIds];
+  const validAllyIds = new Set(ALLIES.map(a => a.id));
+
+  // 解放済みキャラの正規化（無効IDを除去し、初期解放3名は必ず保持）
+  const rawUnlocked = Array.isArray(merged.unlockedAllyIds) ? merged.unlockedAllyIds : [];
+  const cleanedUnlocked = rawUnlocked.filter(id => validAllyIds.has(id));
+  for (const defId of base.unlockedAllyIds) {
+    if (!cleanedUnlocked.includes(defId)) {
+      cleanedUnlocked.push(defId);
+    }
   }
-  if (!Array.isArray(merged.partyAllyIds) || merged.partyAllyIds.length === 0) {
-    merged.partyAllyIds = merged.unlockedAllyIds.slice(0, 3);
+  merged.unlockedAllyIds = cleanedUnlocked;
+
+  // 出撃パーティーの正規化（最大3名。無効IDを除去し、空または不足時は初期3名で補完）
+  const rawParty = Array.isArray(merged.partyAllyIds) ? merged.partyAllyIds : [];
+  let cleanedParty = rawParty.filter(id => validAllyIds.has(id));
+  if (cleanedParty.length === 0) {
+    cleanedParty = base.unlockedAllyIds.slice(0, 3);
   }
+  merged.partyAllyIds = cleanedParty.slice(0, 3);
+
   if (!Array.isArray(merged.clearedStageIds)) {
     merged.clearedStageIds = [];
   }
@@ -116,13 +130,12 @@ export function ensureSaveDataDefaults(data) {
     merged.ownedEquipments = [...base.ownedEquipments];
   }
 
-  // 既存の装備・技ロードアウトを消さずに不足分だけ補完する
   const savedLoadouts =
     merged.allyLoadouts && typeof merged.allyLoadouts === "object" ? merged.allyLoadouts : {};
   const normalizedLoadouts = { ...base.allyLoadouts };
 
   for (const [allyId, ld] of Object.entries(savedLoadouts)) {
-    if (!ld || typeof ld !== "object") continue;
+    if (!ld || typeof ld !== "object" || !validAllyIds.has(allyId)) continue;
     normalizedLoadouts[allyId] = {
       weapon: ld.weapon ?? null,
       helmet: ld.helmet ?? null,
