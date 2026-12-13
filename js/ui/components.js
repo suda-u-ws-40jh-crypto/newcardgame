@@ -17,15 +17,15 @@ import {
   ELEMENT_ICONS,
   ROLES,
   SKILLS,
+  STAT_LABELS,
   findCharacterMaster,
   resolveCard,
   resolveEquipment,
   formatWeaponStats
 } from "../core/masters.js";
 
-/**
- * 上部共通ヘッダーの所持金・所持カード枚数を同期
- */
+import { normalizeNegMultCoefficient } from "../battle/calc_flip.js";
+
 export function syncGlobalHeaderStats() {
   const { saveData } = appState;
   if (!saveData) return;
@@ -37,9 +37,6 @@ export function syncGlobalHeaderStats() {
   if (cardsCountEl) cardsCountEl.textContent = String((saveData.ownedCards || []).length);
 }
 
-/**
- * 属性バッジHTML
- */
 export function getElementBadgeHtml(element) {
   const elem = element || "none";
   const icon = ELEMENT_ICONS[elem] || "⚪";
@@ -47,17 +44,11 @@ export function getElementBadgeHtml(element) {
   return `<span class="elem-badge elem-${elem}">${icon}${name}</span>`;
 }
 
-/**
- * 役割バッジHTML
- */
 export function getRoleBadgeHtml(roleId) {
   const role = ROLES[roleId] || ROLES.attack;
   return `<span class="role-badge role-${role.id}">${role.name}</span>`;
 }
 
-/**
- * カードDOM要素を生成
- */
 export function createCardElement(cardInst, options = {}) {
   const rc = resolveCard(cardInst);
   const el = document.createElement("div");
@@ -67,9 +58,16 @@ export function createCardElement(cardInst, options = {}) {
   el.className = `tcg-card rarity-${rarity} elem-border-${rc.element || "none"}`;
   el.dataset.cardUid = rc.uid;
 
+  let minusMainText = rc.minusText;
+  if (rc.minus?.type === "mult") {
+    const statLabel = STAT_LABELS[rc.minus.stat] || rc.minus.stat;
+    const coeff = normalizeNegMultCoefficient(rc.minus.value);
+    minusMainText = `${statLabel} × -${coeff}`;
+  }
+
   const minusBadgeType =
     rc.minus?.type === "mult"
-      ? `<span class="minus-type-tag tag-mult">負乗算（同種2枚で反転）</span>`
+      ? `<span class="minus-type-tag tag-mult">負乗算（同種重ねで弱体化軽減）</span>`
       : `<span class="minus-type-tag tag-percent">割合弱体化</span>`;
 
   const stackBadge =
@@ -92,7 +90,7 @@ export function createCardElement(cardInst, options = {}) {
     <div class="tcg-card-effects">
       <div class="effect-plus">▲ ${rc.plusText}</div>
       <div class="effect-minus">
-        <div>▼ ${rc.minusText}</div>
+        <div>▼ ${minusMainText}</div>
         ${minusBadgeType}
       </div>
     </div>
@@ -101,15 +99,16 @@ export function createCardElement(cardInst, options = {}) {
   return el;
 }
 
-/**
- * 同一性能カードを束（スタック）にまとめる
- */
 export function groupCardsIntoStacks(cards = []) {
   const map = new Map();
   for (const c of cards) {
     const rc = resolveCard(c);
     if (!rc) continue;
-    const key = `${rc.name}|${rc.rarity}|${rc.element}|${rc.plusText}|${rc.minusText}`;
+    const normMinus =
+      rc.minus?.type === "mult"
+        ? `mult:${rc.minus.stat}:${normalizeNegMultCoefficient(rc.minus.value)}`
+        : rc.minusText;
+    const key = `${rc.name}|${rc.rarity}|${rc.element}|${rc.plusText}|${normMinus}`;
     if (!map.has(key)) {
       map.set(key, {
         key,
@@ -122,9 +121,6 @@ export function groupCardsIntoStacks(cards = []) {
   return Array.from(map.values());
 }
 
-/**
- * 配列ページネーション
- */
 export function paginateItems(items = [], page = 1, pageSize = 10) {
   const totalItems = items.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
@@ -138,9 +134,6 @@ export function paginateItems(items = [], page = 1, pageSize = 10) {
   };
 }
 
-/**
- * カード束リストの4軸＋キーワード検索フィルタリング
- */
 export function filterCardStacks(stacks = [], filter = {}) {
   const kw = (filter.keyword || "").trim().toLowerCase();
   const rarity = filter.rarity || "all";
@@ -180,9 +173,6 @@ export function filterCardStacks(stacks = [], filter = {}) {
   });
 }
 
-/**
- * 汎用モーダルを開く
- */
 export function openModal(title, renderBodyFn, onCloseCallback = null) {
   const overlay = document.getElementById("modal-overlay");
   const titleEl = document.getElementById("modal-title");
@@ -212,9 +202,6 @@ export function openModal(title, renderBodyFn, onCloseCallback = null) {
   }
 }
 
-/**
- * 4部位装備・キャラカード枠・4つの技を編集する共通エディタ描画
- */
 export function renderPartyGearEditor(container, partyAllies = [], onChanged = null, options = {}) {
   const { saveData } = appState;
   if (!container || !saveData) return;
