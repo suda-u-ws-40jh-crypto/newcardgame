@@ -4,7 +4,7 @@
 
 import { generateRandomCardInstance, ALLIES } from "./masters.js";
 
-const STORAGE_KEY = "tcg_roguelike_rpg_save_v3";
+const STORAGE_KEY = "tcg_roguelike_rpg_save_v4";
 
 export const EQUIP_SLOT_KEYS = ["weapon", "helmet", "necklace", "ring"];
 
@@ -21,12 +21,38 @@ export const appState = {
 };
 
 export function createInitialSaveData() {
+  // 初期デッキ：大幅強化コンボ（プラス枠-1.5 × マイナス枠-2.0）と小数緩和コンボ（マイナス枠-0.9 × -0.9）をすぐ試せる構成
   const starterCards = [
-    generateRandomCardInstance({ forceMinRarity: "N", forceMinusType: "mult" }),
-    generateRandomCardInstance({ forceMinRarity: "N", forceMinusType: "mult" }),
-    generateRandomCardInstance({ forceMinRarity: "R", forceMinusType: "percent" }),
-    generateRandomCardInstance({ forceMinRarity: "R", forceMinusType: "mult" }),
-    generateRandomCardInstance({ forceMinRarity: "SR", forceMinusType: "mult" })
+    generateRandomCardInstance({
+      forceMinRarity: "R",
+      forcePlusStat: "physAtk",
+      forcePlusValue: -1.5,
+      forceMinusObj: { stat: "specDef", type: "percent", value: -30 }
+    }),
+    generateRandomCardInstance({
+      forceMinRarity: "R",
+      forcePlusStat: "speed",
+      forcePlusValue: 1.35,
+      forceMinusObj: { stat: "physAtk", type: "mult", value: -2.0 }
+    }),
+    generateRandomCardInstance({
+      forceMinRarity: "N",
+      forcePlusStat: "physDef",
+      forcePlusValue: 1.3,
+      forceMinusObj: { stat: "specAtk", type: "mult", value: -0.9 }
+    }),
+    generateRandomCardInstance({
+      forceMinRarity: "N",
+      forcePlusStat: "specDef",
+      forcePlusValue: 1.3,
+      forceMinusObj: { stat: "specAtk", type: "mult", value: -0.9 }
+    }),
+    generateRandomCardInstance({
+      forceMinRarity: "SR",
+      forcePlusStat: "specAtk",
+      forcePlusValue: -1.8,
+      forceMinusObj: { stat: "physDef", type: "mult", value: -1.5 }
+    })
   ];
 
   const starterEquips = [
@@ -37,8 +63,9 @@ export function createInitialSaveData() {
       name: "鋼鉄の戦剣",
       rarity: "N",
       element: "none",
-      physAtk: 18,
-      specAtk: 6,
+      maxHp: 30,
+      physAtk: 24,
+      specAtk: 8,
       physDef: 0,
       specDef: 0,
       speed: 2,
@@ -51,10 +78,11 @@ export function createInitialSaveData() {
       name: "旅人の護り兜",
       rarity: "N",
       element: "none",
+      maxHp: 60,
       physAtk: 0,
       specAtk: 0,
-      physDef: 14,
-      specDef: 12,
+      physDef: 16,
+      specDef: 14,
       speed: 1,
       socketedCardUids: []
     }
@@ -102,7 +130,6 @@ export function ensureSaveDataDefaults(data) {
 
   const validAllyIds = new Set(ALLIES.map(a => a.id));
 
-  // 解放済みキャラの正規化（無効IDを除去し、初期解放3名は必ず保持）
   const rawUnlocked = Array.isArray(merged.unlockedAllyIds) ? merged.unlockedAllyIds : [];
   const cleanedUnlocked = rawUnlocked.filter(id => validAllyIds.has(id));
   for (const defId of base.unlockedAllyIds) {
@@ -112,7 +139,6 @@ export function ensureSaveDataDefaults(data) {
   }
   merged.unlockedAllyIds = cleanedUnlocked;
 
-  // 出撃パーティーの正規化（最大3名。無効IDを除去し、空または不足時は初期3名で補完）
   const rawParty = Array.isArray(merged.partyAllyIds) ? merged.partyAllyIds : [];
   let cleanedParty = rawParty.filter(id => validAllyIds.has(id));
   if (cleanedParty.length === 0) {
