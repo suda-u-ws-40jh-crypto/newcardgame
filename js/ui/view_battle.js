@@ -1,5 +1,5 @@
 // ==========================================
-// js/ui/view_battle.js : バトル画面UI（敵味方枠分離・敵6体対応・円弧手札・エンドレス持ち込みデッキ対応）
+// js/ui/view_battle.js : バトル画面UI（負乗算大幅強化・小数緩和・攻撃力マイナス時敵回復警告対応）
 // ==========================================
 
 import {
@@ -205,6 +205,11 @@ function ensureBattleEnhancedStyles() {
       border: 1px solid rgba(148, 163, 184, 0.16);
     }
 
+    #screen-battle .stat-neg {
+      color: #fb7185;
+      font-weight: 800;
+    }
+
     #screen-battle .hand-arc-stage {
       position: relative;
       width: 100%;
@@ -255,6 +260,10 @@ function ensureBattleEnhancedStyles() {
     }
   `;
   document.head.appendChild(style);
+}
+
+function formatStatCell(val) {
+  return val < 0 ? `<strong class="stat-neg">${val}</strong>` : `<strong>${val}</strong>`;
 }
 
 export function renderBattleScreen(callbacks = {}) {
@@ -525,16 +534,27 @@ function renderBattleSidebar(selectedAlly, activePlan, activeSkill) {
   const detailEl = document.getElementById("battle-char-detail-panel");
   if (detailEl && selectedAlly) {
     const eff = computeAllyEffectiveStats(selectedAlly, activePlan?.tempCardUids || []);
+    const isNegativeAtk = eff.physAtk < 0 || eff.specAtk < 0;
 
-    const flipStatusHtml = eff.flipTriggered
-      ? `<div class="flip-alert-box is-flipped">🛡️ 同種負乗算相殺中（弱体化軽減）！ ${eff.flippedDetails
-          .map(d => `${d.label} ×${d.mult}`)
-          .join(" / ")}</div>`
-      : eff.pendingNegDetails.length > 0
-      ? `<div class="flip-alert-box is-pending">▼ 負乗算弱体化中（同種重ねで軽減！）: ${eff.pendingNegDetails
-          .map(d => `${d.label} (${d.factor} → ×${d.singleMult})`)
-          .join(" / ")}</div>`
-      : "";
+    let alertBoxesHtml = "";
+    if (eff.flipTriggered) {
+      alertBoxesHtml += `<div class="flip-alert-box is-flipped">⚡ 負乗算大幅強化中！ ${eff.flippedDetails
+        .map(d => `${d.label} ×${d.mult}`)
+        .join(" / ")}</div>`;
+    }
+    if (eff.mitigatedDetails.length > 0) {
+      alertBoxesHtml += `<div class="flip-alert-box is-flipped" style="border-color:#38bdf8;">🛡️ 小数負乗算緩和中！ ${eff.mitigatedDetails
+        .map(d => `${d.label} ×${d.mult}`)
+        .join(" / ")}</div>`;
+    }
+    if (eff.activeNegDetails.length > 0) {
+      alertBoxesHtml += `<div class="flip-alert-box is-pending">▼ 未ペア負乗算発動中: ${eff.activeNegDetails
+        .map(d => `${d.label} (×${d.negFactor} → ${d.finalVal})`)
+        .join(" / ")}</div>`;
+    }
+    if (isNegativeAtk) {
+      alertBoxesHtml += `<div class="flip-alert-box is-pending" style="background:rgba(225,29,72,0.25); color:#fda4af;">⚠️ 攻撃力がマイナスのため、攻撃すると敵のHPを回復させてしまいます！</div>`;
+    }
 
     const skillsHtml = (selectedAlly.selectedSkills || [])
       .map(skId => {
@@ -564,13 +584,14 @@ function renderBattleSidebar(selectedAlly, activePlan, activeSkill) {
 
     detailEl.innerHTML = `
       <h4>${getElementBadgeHtml(selectedAlly.element)} ${selectedAlly.name} ${getRoleBadgeHtml(selectedAlly.role)}</h4>
-      ${flipStatusHtml}
+      ${alertBoxesHtml}
       <div class="detail-stats-mini">
-        <span>物攻: <strong>${eff.physAtk}</strong></span>
-        <span>特攻: <strong>${eff.specAtk}</strong></span>
-        <span>物防: <strong>${eff.physDef}</strong></span>
-        <span>特防: <strong>${eff.specDef}</strong></span>
-        <span>速度: <strong>${eff.speed}</strong></span>
+        <span>最大HP: ${formatStatCell(eff.rawMaxHp)}</span>
+        <span>物攻: ${formatStatCell(eff.physAtk)}</span>
+        <span>特攻: ${formatStatCell(eff.specAtk)}</span>
+        <span>物防: ${formatStatCell(eff.physDef)}</span>
+        <span>特防: ${formatStatCell(eff.specDef)}</span>
+        <span>速度: ${formatStatCell(eff.speed)}</span>
       </div>
       <div class="sidebar-sub-section">
         <div class="sidebar-label">⚡ 使用する技（${activeSkill?.name || ""}）</div>
@@ -671,7 +692,8 @@ function renderAllyField(selectedAlly) {
       const plan = runState.plannedActions[ally.allyId] || {};
       const sk = getSkillMaster(plan.skillId);
       const eff = computeAllyEffectiveStats(ally, plan.tempCardUids || []);
-      const hpPct = Math.max(0, Math.min(100, Math.round((ally.currentHp / ally.maxHp) * 100)));
+      const displayMaxHp = eff.maxHp;
+      const hpPct = Math.max(0, Math.min(100, Math.round((ally.currentHp / displayMaxHp) * 100)));
 
       return `
         <div class="combatant-card ally-card ${isSelected ? "is-selected" : ""} ${isDead ? "is-dead" : ""}"
@@ -680,9 +702,11 @@ function renderAllyField(selectedAlly) {
             <span>${getElementBadgeHtml(ally.element)} <strong>${ally.name}</strong> ${getRoleBadgeHtml(ally.role)}</span>
             ${
               eff.flipTriggered
-                ? `<span class="flip-badge">🛡️ 負乗算軽減中</span>`
-                : eff.pendingNegDetails.length > 0
-                ? `<span class="pending-neg-badge">▼ 負乗算×1</span>`
+                ? `<span class="flip-badge">⚡ 大幅強化中!</span>`
+                : eff.physAtk < 0 || eff.specAtk < 0
+                ? `<span class="pending-neg-badge" style="background:#be123c;color:#fff;">⚠️ 攻撃マイナス</span>`
+                : eff.activeNegDetails.length > 0
+                ? `<span class="pending-neg-badge">▼ 負乗算発動</span>`
                 : isSelected
                 ? `<span class="badge">操作中</span>`
                 : ""
@@ -690,15 +714,15 @@ function renderAllyField(selectedAlly) {
           </div>
           <div class="hp-bar-bg"><div class="hp-bar-fill ally-hp" style="width:${hpPct}%;"></div></div>
           <div class="combatant-hp-text">
-            <span>HP: ${Math.max(0, ally.currentHp)} / ${ally.maxHp}</span>
+            <span>HP: ${Math.max(0, ally.currentHp)} / ${eff.rawMaxHp}</span>
             <span>予定技: <strong>${sk?.name || "-"}</strong></span>
           </div>
           <div class="combatant-stats-row">
-            <div>物攻<br><strong>${eff.physAtk}</strong></div>
-            <div>特攻<br><strong>${eff.specAtk}</strong></div>
-            <div>物防<br><strong>${eff.physDef}</strong></div>
-            <div>特防<br><strong>${eff.specDef}</strong></div>
-            <div>速度<br><strong>${eff.speed}</strong></div>
+            <div>物攻<br>${formatStatCell(eff.physAtk)}</div>
+            <div>特攻<br>${formatStatCell(eff.specAtk)}</div>
+            <div>物防<br>${formatStatCell(eff.physDef)}</div>
+            <div>特防<br>${formatStatCell(eff.specDef)}</div>
+            <div>速度<br>${formatStatCell(eff.speed)}</div>
           </div>
         </div>
       `;
@@ -905,7 +929,7 @@ function renderCardInspectorOverlay(selectedAlly, activePlan) {
           <button type="button" id="btn-insp-add-consume" class="btn btn-primary" ${
             freeItems.length === 0 || limitReached ? "disabled" : ""
           }>
-            ＋ 今ターン消費に追加（同種負乗算2枚で弱体化軽減）
+            ＋ 今ターン消費に追加（プラス枠1超×マイナス枠1超で大幅強化）
           </button>
           <button type="button" id="btn-insp-rem-consume" class="btn btn-danger" ${
             myItems.length === 0 ? "disabled" : ""
