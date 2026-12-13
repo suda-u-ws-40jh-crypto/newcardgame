@@ -1,0 +1,475 @@
+// ==========================================
+// js/battle/battle_engine.js : 探索開始・敵生成・行動順・ターン実行・消費カード管理・WAVE進行
+// ==========================================
+
+import {
+  appState,
+  persistSaveData,
+  getCurrentTurnConsumeLimit
+} from "../core/state.js";
+
+import {
+  STAGES,
+  ENEMY_TEMPLATES,
+  findCharacterMaster,
+  getSkillMaster,
+  getRoleMaster,
+  getElementMultiplier
+} from "../core/masters.js";
+
+import {
+  computeAllyEffectiveStats,
+  calculateSkillDamage,
+  calculateHealAmount
+} from "./calc_flip.js";
+
+/**
+ * 通常ステージの出撃開始
+ */
+export function startStageRun(stageId) {
+  const { saveData } = appState;
+  const stage = STAGES.find(s => s.id === stageId) || STAGES[0];
+  return initializeRunSession({
+    stageId: stage.id,
+    stageName: stage.name,
+    totalWaves: stage.totalWaves,
+    maxTurns: stage.maxTurns,
+    isEndless: false
+  });
+}
+
+/**
+ * エンドレス深淵モードの出撃開始
+ */
+export function startEndlessRun() {
+  return initializeRunSession({
+    stageId: "endless_abyss",
+    stageName: "エンドレス深淵モード",
+    totalWaves: Infinity,
+    maxTurns: 4,
+    isEndless: true
+  });
+}
+
+/**
+ * 中断セーブデータから探索を再開
+ */
+export function resumeSuspendedRun() {
+  const { saveData } = appState;
+  if (!saveData?.suspendedRun?.runState) return false;
+  appState.runState = JSON.parse(JSON.stringify(saveData.suspendedRun.runState));
+  return true;
+}
+
+function initializeRunSession({ stageId, stageName, totalWaves, maxTurns, isEndless }) {
+  const { saveData } = appState;
+  const partyIds = (saveData.partyAllyIds || []).slice(0, 4);
+
+  const allies = partyIds
+    .map(id => {
+      const m = findCharacterMaster(id);
+      if (!m) return null;
+      const ld = saveData.allyLoadouts?.[id] || {};
+      return {
+        allyId: m.id,
+        name: m.name,
+        element: m.element,
+        role: m.role,
+        maxHp: m.baseStats.maxHp,
+        currentHp: m.baseStats.maxHp,
+        baseStats: { ...m.baseStats },
+        selectedSkills: [...(ld.selectedSkills || m.defaultSkills || ["sk_slash"])],
+        tempModifiers: { physAtk: 1, specAtk: 1, physDef: 1, specDef: 1, speed: 0 }
+      };
+    })
+    .filter(Boolean);
+
+  const enemies = generateWaveEnemies(1, isEndless, maxTurns);
+  const consumeLimit = getCurrentTurnConsumeLimit();
+
+  const plannedActions = {};
+  for (const ally of allies) {
+    plannedActions[ally.allyId] = {
+      skillId: ally.selectedSkills[0] || "sk_slash",
+      targetEnemyUid: enemies[0]?.uid || null,
+      targetAllyId: allies[0]?.allyId || null,
+      tempCardUids: []
+    };
+  }
+
+  appState.runState = {
+    stageId,
+    isEndless,
+    selectedBattleAllyId: allies[0]?.allyId || null,
+    earnedGold: 0,
+    totalTurnsUsed: 0,
+    runObtainedCards: [],
+    runDroppedEquipments: [],
+    consumedCardsArchive: [],
+    plannedActions,
+    battleState: {
+      stageName,
+      waveNumber: 1,
+      totalWaves,
+      turn: 1,
+      maxTurns,
+      status: "ongoing",
+      consumeCardLimitPerAlly: consumeLimit,
+      allies,
+      enemies,
+      lastTurnFeed: ["戦闘開始！同種の乗算弱体化カードを2枚揃えると、デバフが強力なバフへ反転します！"],
+      logs: [
+        {
+          type: "flip",
+          text: `⚔️ ${stageName} WAVE 1 開始！（制限ターン：${maxTurns}T）`
+        }
+      ]
+    }
+  };
+
+  saveData.suspendedRun = null;
+  persistSaveData();
+  return appState.runState;
+}
+
+/**
+ * WAVEごとの敵編成生成
+ */
+export function generateWaveEnemies(waveNumber = 1, isEndless = false, maxTurns = 4) {
+  const count = Math.min(3, 1 + Math.floor((waveNumber + 1) / 2));
+  const scale = 1 + (waveNumber - 1) * (isEndless ? 0.28 : 0.22);
+  const turnAdjust = maxTurns === 1 ? 0.85 : 1.0;
+
+  const list = [];
+  for (let i = 0; i < count; i++) {
+    const tpl = ENEMY_TEMPLATES[(waveNumber + i - 1) % ENEMY_TEMPLATES.length];
+    const isBoss = i === 0 && waveNumber >= 3;
+    const bossMult = isBoss ? 1.35 : 1.0;
+
+    const maxHp = Math.round(145 * scale * bossMult * turnAdjust);
+    list.push({
+      uid: `enm_${waveNumber}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+      templateId: tpl.id,
+      name: isBoss ? `【BOSS】${tpl.name}` : `${tpl.name} Lv.${waveNumber}`,
+      element: tpl.element,
+      maxHp,
+      currentHp: maxHp,
+      goldReward: Math.round((45 + waveNumber * 18) * bossMult),
+      stats: {
+        physAtk: Math.round(34 * scale * bossMult),
+        specAtk: Math.round(32 * scale * bossMult),
+        physDef: Math.round(18 * scale),
+        specDef: Math.round(18 * scale),
+        speed: 22 + i * 4 + waveNumber * 2
+      }
+    });
+  }
+  return list;
+}
+
+/**
+ * 現在の速度順（行動タイムライン）を計算して返す
+ */
+export function buildTurnOrderTimeline() {
+  const { runState } = appState;
+  const bs = runState?.battleState;
+  if (!bs) return [];
+
+  const timeline = [];
+  for (const ally of bs.allies) {
+    if (ally.currentHp <= 0) continue;
+    const plan = runState.plannedActions[ally.allyId] || {};
+    const eff = computeAllyEffectiveStats(ally, plan.tempCardUids || []);
+    timeline.push({
+      side: "ally",
+      id: ally.allyId,
+      name: ally.name,
+      element: ally.element,
+      speed: eff.speed,
+      skillName: getSkillMaster(plan.skillId)?.name || "攻撃"
+    });
+  }
+
+  for (const enemy of bs.enemies) {
+    if (enemy.currentHp <= 0) continue;
+    timeline.push({
+      side: "enemy",
+      id: enemy.uid,
+      name: enemy.name,
+      element: enemy.element,
+      speed: enemy.stats.speed,
+      skillName: "通常攻撃"
+    });
+  }
+
+  timeline.sort((a, b) => b.speed - a.speed);
+  return timeline;
+}
+
+/**
+ * 戦闘中に消費したカードを一時アーカイブに記録（探索終了後に倉庫へ復元可能）
+ */
+export function markRunCardConsumed(cardUid, cardObj) {
+  const { runState } = appState;
+  if (!runState || !cardObj) return;
+  if (!Array.isArray(runState.consumedCardsArchive)) {
+    runState.consumedCardsArchive = [];
+  }
+  runState.consumedCardsArchive.push(JSON.parse(JSON.stringify(cardObj)));
+}
+
+/**
+ * 探索中に消費された手札カードを倉庫へ復元する
+ */
+export function restoreConsumedRunCards() {
+  const { saveData, runState } = appState;
+  if (!saveData || !runState || !Array.isArray(runState.consumedCardsArchive)) return 0;
+
+  const existingUids = new Set((saveData.ownedCards || []).map(c => c.uid));
+  let restored = 0;
+  for (const c of runState.consumedCardsArchive) {
+    if (!existingUids.has(c.uid)) {
+      saveData.ownedCards.push(c);
+      existingUids.add(c.uid);
+      restored += 1;
+    }
+  }
+  runState.consumedCardsArchive = [];
+  return restored;
+}
+
+/**
+ * 1ターン分の行動を実行し、アニメーション用イベントと結果を返す
+ */
+export function executeBattleTurn() {
+  const { saveData, runState } = appState;
+  const bs = runState?.battleState;
+  if (!saveData || !bs || bs.status !== "ongoing") {
+    return { outcome: "none", visualEvents: [] };
+  }
+
+  const visualEvents = [];
+  const turnFeed = [];
+  const consumedThisTurn = [];
+  const allyEffMap = {};
+
+  // 1. 各味方の実効ステータス計算（負乗算反転判定を含む）＆今ターン使用カードの消費
+  for (const ally of bs.allies) {
+    if (ally.currentHp <= 0) continue;
+    const plan = runState.plannedActions[ally.allyId] || { tempCardUids: [] };
+    const tempUids = [...(plan.tempCardUids || [])];
+    const eff = computeAllyEffectiveStats(ally, tempUids);
+    allyEffMap[ally.allyId] = eff;
+
+    if (eff.flipTriggered && tempUids.length > 0) {
+      const desc = eff.flippedDetails.map(d => `${d.label} ×${d.mult}`).join(" / ");
+      const msg = `⚡【同種負乗算反転】${ally.name} のデバフが反転し ${desc} のバフに変化！`;
+      bs.logs.push({ type: "flip", text: msg });
+      turnFeed.push(msg);
+    }
+
+    for (const cUid of tempUids) {
+      const cardObj = saveData.ownedCards.find(c => c.uid === cUid);
+      if (cardObj) {
+        markRunCardConsumed(cUid, cardObj);
+        consumedThisTurn.push(cUid);
+      }
+    }
+    plan.tempCardUids = [];
+  }
+
+  if (consumedThisTurn.length > 0) {
+    const removeSet = new Set(consumedThisTurn);
+    saveData.ownedCards = saveData.ownedCards.filter(c => !removeSet.has(c.uid));
+  }
+
+  // 2. 速度順タイムライン構築
+  const timeline = [];
+  for (const ally of bs.allies) {
+    if (ally.currentHp > 0) {
+      timeline.push({ side: "ally", actor: ally, speed: allyEffMap[ally.allyId].speed });
+    }
+  }
+  for (const enemy of bs.enemies) {
+    if (enemy.currentHp > 0) {
+      timeline.push({ side: "enemy", actor: enemy, speed: enemy.stats.speed });
+    }
+  }
+  timeline.sort((a, b) => b.speed - a.speed);
+
+  // 3. 行動順どおりに実行
+  for (const entry of timeline) {
+    if (entry.actor.currentHp <= 0) continue;
+
+    if (entry.side === "ally") {
+      const ally = entry.actor;
+      const plan = runState.plannedActions[ally.allyId] || {};
+      const skill = getSkillMaster(plan.skillId || ally.selectedSkills?.[0]);
+      const eff = allyEffMap[ally.allyId];
+
+      if (skill.category === "heal") {
+        const aliveAllies = bs.allies.filter(a => a.currentHp > 0);
+        const targets =
+          skill.target === "all_allies"
+            ? aliveAllies
+            : [aliveAllies.find(a => a.allyId === plan.targetAllyId) || aliveAllies[0]].filter(Boolean);
+
+        for (const t of targets) {
+          const healAmt = calculateHealAmount(eff, skill);
+          t.currentHp = Math.min(t.maxHp, t.currentHp + healAmt);
+          const msg = `💚 ${ally.name} の「${skill.name}」▶ ${t.name} のHPが ${healAmt} 回復！`;
+          bs.logs.push({ type: "heal", text: msg });
+          turnFeed.push(msg);
+
+          visualEvents.push({
+            attackerSelector: `[data-ally-id="${ally.allyId}"]`,
+            targetSelector: `[data-ally-id="${t.allyId}"]`,
+            isEnemyAttack: false,
+            element: skill.element || ally.element,
+            popupText: `+${healAmt} HP`,
+            popupType: "is-heal"
+          });
+        }
+      } else if (skill.category === "buff") {
+        const targets =
+          skill.target === "self" ? [ally] : bs.allies.filter(a => a.currentHp > 0);
+        for (const t of targets) {
+          if (skill.buffStat === "atk") {
+            t.tempModifiers.physAtk *= skill.buffValue || 1.25;
+            t.tempModifiers.specAtk *= skill.buffValue || 1.25;
+          } else if (skill.buffStat === "def") {
+            t.tempModifiers.physDef *= skill.buffValue || 1.25;
+            t.tempModifiers.specDef *= skill.buffValue || 1.25;
+          } else if (skill.buffStat === "speed") {
+            t.tempModifiers.speed += skill.buffValue || 12;
+          }
+          visualEvents.push({
+            attackerSelector: `[data-ally-id="${ally.allyId}"]`,
+            targetSelector: `[data-ally-id="${t.allyId}"]`,
+            isEnemyAttack: false,
+            element: skill.element || ally.element,
+            popupText: "BUFF UP!",
+            popupType: "is-buff"
+          });
+        }
+        const msg = `✨ ${ally.name} の「${skill.name}」！味方の能力が上昇した！`;
+        bs.logs.push({ type: "flip", text: msg });
+        turnFeed.push(msg);
+      } else {
+        const aliveEnemies = bs.enemies.filter(e => e.currentHp > 0);
+        if (aliveEnemies.length === 0) break;
+
+        const targets =
+          skill.target === "all_enemies"
+            ? aliveEnemies
+            : [aliveEnemies.find(e => e.uid === plan.targetEnemyUid) || aliveEnemies[0]];
+
+        const atkElem = skill.element && skill.element !== "none" ? skill.element : ally.element;
+
+        for (const enemy of targets) {
+          const elemMult = getElementMultiplier(atkElem, enemy.element);
+          const dmg = calculateSkillDamage(eff, skill, enemy.stats, elemMult);
+          enemy.currentHp = Math.max(0, enemy.currentHp - dmg);
+
+          const isCrit = elemMult > 1.0 || eff.flipTriggered;
+          const msg = `⚔️ ${ally.name} の「${skill.name}」▶ ${enemy.name} に ${dmg} ダメージ！${
+            elemMult > 1 ? "（弱点！）" : ""
+          }`;
+          bs.logs.push({ type: eff.flipTriggered ? "flip" : "", text: msg });
+          turnFeed.push(msg);
+
+          visualEvents.push({
+            attackerSelector: `[data-ally-id="${ally.allyId}"]`,
+            targetSelector: `[data-unit-uid="${enemy.uid}"]`,
+            isEnemyAttack: false,
+            element: atkElem,
+            popupText: `${isCrit ? "💥 " : "-"}${dmg}`,
+            popupType: isCrit ? "is-crit" : "is-damage"
+          });
+        }
+      }
+    } else {
+      // 敵の攻撃：前衛（攻撃役・防御役）が生存中は補助役（support）は狙われない
+      const enemy = entry.actor;
+      const aliveAllies = bs.allies.filter(a => a.currentHp > 0);
+      if (aliveAllies.length === 0) break;
+
+      const frontliners = aliveAllies.filter(a => !getRoleMaster(a.role).isBacklineProtected);
+      const pool = frontliners.length > 0 ? frontliners : aliveAllies;
+      const targetAlly = pool[Math.floor(Math.random() * pool.length)];
+
+      const useSpec = enemy.stats.specAtk > enemy.stats.physAtk;
+      const eAtk = useSpec ? enemy.stats.specAtk : enemy.stats.physAtk;
+      const aDef = useSpec ? targetAlly.baseStats.specDef : targetAlly.baseStats.physDef;
+      const elemMult = getElementMultiplier(enemy.element, targetAlly.element);
+      const dmg = Math.max(4, Math.round((eAtk * 1.05 - aDef * 0.42) * elemMult));
+
+      targetAlly.currentHp = Math.max(0, targetAlly.currentHp - dmg);
+      const msg = `🔥 ${enemy.name} の攻撃 ▶ ${targetAlly.name} に ${dmg} ダメージ！`;
+      bs.logs.push({ type: "enemy", text: msg });
+      turnFeed.push(msg);
+
+      visualEvents.push({
+        attackerSelector: `[data-unit-uid="${enemy.uid}"]`,
+        targetSelector: `[data-ally-id="${targetAlly.allyId}"]`,
+        isEnemyAttack: true,
+        element: enemy.element,
+        popupText: `-${dmg}`,
+        popupType: "is-damage"
+      });
+    }
+  }
+
+  bs.lastTurnFeed = turnFeed.length > 0 ? turnFeed : ["行動なし"];
+  bs.turn += 1;
+  runState.totalTurnsUsed = (runState.totalTurnsUsed || 0) + 1;
+
+  const allEnemiesDead = bs.enemies.every(e => e.currentHp <= 0);
+  const allAlliesDead = bs.allies.every(a => a.currentHp <= 0);
+
+  let outcome = "ongoing";
+  if (allEnemiesDead) {
+    bs.status = "victory";
+    const waveGold = bs.enemies.reduce((sum, e) => sum + (e.goldReward || 45), 0);
+    saveData.gold = Number(saveData.gold || 0) + waveGold;
+    runState.earnedGold = Number(runState.earnedGold || 0) + waveGold;
+    outcome = "wave_victory";
+  } else if (allAlliesDead || bs.turn > bs.maxTurns) {
+    bs.status = "defeat";
+    outcome = bs.turn > bs.maxTurns && !allAlliesDead ? "turn_limit_over" : "defeat";
+  }
+
+  persistSaveData();
+  return { outcome, visualEvents };
+}
+
+/**
+ * 次のWAVEへ進行する
+ */
+export function advanceToNextWave() {
+  const { runState } = appState;
+  const bs = runState?.battleState;
+  if (!bs) return;
+
+  bs.waveNumber += 1;
+  bs.turn = 1;
+  bs.status = "ongoing";
+  bs.enemies = generateWaveEnemies(bs.waveNumber, runState.isEndless, bs.maxTurns);
+
+  for (const ally of bs.allies) {
+    if (ally.currentHp > 0) {
+      ally.currentHp = Math.min(ally.maxHp, ally.currentHp + Math.round(ally.maxHp * 0.25));
+    }
+    const plan = runState.plannedActions[ally.allyId];
+    if (plan) {
+      plan.targetEnemyUid = bs.enemies[0]?.uid || null;
+      plan.tempCardUids = [];
+    }
+  }
+
+  bs.logs.push({
+    type: "flip",
+    text: `⚔️ WAVE ${bs.waveNumber} 開始！（制限ターン：${bs.maxTurns}T）`
+  });
+  persistSaveData();
+}
