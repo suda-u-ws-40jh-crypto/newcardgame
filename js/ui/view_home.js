@@ -1,5 +1,5 @@
 // ==========================================
-// js/ui/view_home.js : 拠点画面（ステージ・パーティー・仲間解放・無限倉庫4軸検索・合成）
+// js/ui/view_home.js : 拠点画面（ステージ・最大3人パーティー・仲間解放・無限倉庫・合成）
 // ==========================================
 
 import {
@@ -14,8 +14,7 @@ import {
 import {
   STAGES,
   ALLIES,
-  findCharacterMaster,
-  resolveCard
+  findCharacterMaster
 } from "../core/masters.js";
 
 import {
@@ -125,6 +124,7 @@ export function renderHomeScreen(callbacks = {}) {
     upgEl.innerHTML = `
       <h4>現在の強化・上限ステータス</h4>
       <div class="upgrades-grid-mini">
+        <div>出撃パーティー上限: <strong>3 人</strong></div>
         <div>1ターン消費上限: <strong>${getCurrentTurnConsumeLimit()} 枚</strong></div>
         <div>パック排出枚数: <strong>${getCurrentPackDrawCount()} 枚</strong></div>
         <div>装備・キャラ枠上限: <strong>${getMaxSocketsPerEquipment()} 枠</strong></div>
@@ -136,11 +136,26 @@ export function renderHomeScreen(callbacks = {}) {
   // 4. 出撃パーティー編成（最大3人）
   const partyContainer = document.getElementById("party-slots");
   const partyAllies = (saveData.partyAllyIds || [])
+    .slice(0, 3)
     .map(id => findCharacterMaster(id))
     .filter(Boolean);
+
   renderPartyGearEditor(partyContainer, partyAllies, () => renderHomeScreen(callbacks), {
     allowRemoveFromParty: true
   });
+
+  if (partyContainer && partyAllies.length < 3) {
+    const emptyCount = 3 - partyAllies.length;
+    const emptyHint = document.createElement("div");
+    emptyHint.className = "party-member-card";
+    emptyHint.style.cssText =
+      "border: 1px dashed rgba(56, 189, 248, 0.5); background: rgba(15, 23, 42, 0.45); text-align: center; padding: 12px;";
+    emptyHint.innerHTML = `
+      <strong>＋ 空きパーティー枠（残り ${emptyCount} 人編成可能 ／ 現在 ${partyAllies.length} / 3 人）</strong>
+      <p class="sub-text" style="margin: 4px 0 0 0;">右側の「仲間解放・控え」タブから最大3人まで編成できます。</p>
+    `;
+    partyContainer.appendChild(emptyHint);
+  }
 
   // 5. 仲間解放・控えリスト
   renderAllyRosterTab(callbacks);
@@ -156,7 +171,6 @@ function bindHomeStaticEvents(callbacks) {
   if (homeInitialized) return;
   homeInitialized = true;
 
-  // タブ切り替え
   document.querySelectorAll(".tab-btn").forEach(btn => {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
@@ -167,7 +181,6 @@ function bindHomeStaticEvents(callbacks) {
     });
   });
 
-  // エンドレス出撃
   document.getElementById("btn-start-endless")?.addEventListener("click", () => {
     if ((appState.saveData?.partyAllyIds || []).length === 0) {
       alert("出撃パーティーに最低1人のキャラクターを編成してください。");
@@ -176,7 +189,6 @@ function bindHomeStaticEvents(callbacks) {
     if (callbacks.onStartEndless) callbacks.onStartEndless();
   });
 
-  // 倉庫検索フィルター
   document.getElementById("filter-card-keyword")?.addEventListener("input", e => {
     warehouseState.keyword = e.target.value;
     warehouseState.page = 1;
@@ -255,7 +267,7 @@ function renderAllyRosterTab(callbacks) {
       actionBtnHtml = `<span class="badge badge-clear">出撃パーティー編成中</span>`;
     } else {
       actionBtnHtml = `<button type="button" class="btn btn-small btn-primary btn-join-party" data-ally-id="${ally.id}">
-        ＋ パーティーに入れる
+        ＋ パーティーに入れる (${(saveData.partyAllyIds || []).length}/3)
       </button>`;
     }
 
