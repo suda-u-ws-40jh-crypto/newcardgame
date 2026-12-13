@@ -29,9 +29,6 @@ import {
   renderResultScreen
 } from "./ui/view_screens.js";
 
-/**
- * 画面切り替え（screen-home / screen-battle / screen-pack / screen-shop / screen-result）
- */
 function switchScreen(screenId, badgeText) {
   document.querySelectorAll(".screen").forEach(el => el.classList.remove("active"));
   document.getElementById(screenId)?.classList.add("active");
@@ -43,9 +40,6 @@ function switchScreen(screenId, badgeText) {
   syncGlobalHeaderStats();
 }
 
-/**
- * 画面1：拠点画面へ移動
- */
 function goToHome() {
   switchScreen("screen-home", "拠点・出撃準備");
   renderHomeScreen({
@@ -53,8 +47,8 @@ function goToHome() {
       startStageRun(stageId);
       goToBattle();
     },
-    onStartEndless: () => {
-      startEndlessRun();
+    onStartEndless: selectedCardUids => {
+      startEndlessRun(selectedCardUids);
       goToBattle();
     },
     onResumeSuspended: () => {
@@ -67,9 +61,6 @@ function goToHome() {
   });
 }
 
-/**
- * 画面2：バトル画面へ移動
- */
 function goToBattle() {
   const isEndless = Boolean(appState.runState?.isEndless);
   switchScreen("screen-battle", isEndless ? "エンドレス深淵探索中" : "ステージ攻略中");
@@ -81,12 +72,6 @@ function goToBattle() {
   });
 }
 
-/**
- * WAVE勝利時の進行分岐
- * ・全WAVEクリア時：パック獲得後にリザルト画面へ
- * ・2WAVE突破ごと：パック開封 → 中間ショップ → 次WAVEへ
- * ・それ以外：パック開封 → 次WAVEへ
- */
 function handleWaveClearedFlow() {
   const { runState } = appState;
   const bs = runState?.battleState;
@@ -118,9 +103,6 @@ function handleWaveClearedFlow() {
   });
 }
 
-/**
- * 画面5：リザルト画面へ移動
- */
 function goToResult(isVictory) {
   switchScreen("screen-result", isVictory ? "ステージクリア" : "探索終了");
   renderResultScreen({
@@ -129,9 +111,6 @@ function goToResult(isVictory) {
   });
 }
 
-/**
- * アプリ初期化
- */
 function initApp() {
   loadSaveData();
 
