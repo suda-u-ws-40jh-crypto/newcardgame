@@ -1,5 +1,5 @@
 // ==========================================
-// js/battle/battle_engine.js : 探索開始・敵生成・行動順・ターン実行・消費カード管理・WAVE進行
+// js/battle/battle_engine.js : 探索開始・敵生成・行動順・ターン実行・攻撃力マイナス時敵HP回復・WAVE進行
 // ==========================================
 
 import {
@@ -23,9 +23,6 @@ import {
   calculateHealAmount
 } from "./calc_flip.js";
 
-/**
- * 通常ステージの出撃開始
- */
 export function startStageRun(stageId) {
   const stage = STAGES.find(s => s.id === stageId) || STAGES[0];
   return initializeRunSession({
@@ -38,9 +35,6 @@ export function startStageRun(stageId) {
   });
 }
 
-/**
- * エンドレス深淵モードの出撃開始（倉庫から選んだ最大10枚のカードを持ち込む）
- */
 export function startEndlessRun(selectedCardUids = []) {
   return initializeRunSession({
     stageId: "endless_abyss",
@@ -52,9 +46,6 @@ export function startEndlessRun(selectedCardUids = []) {
   });
 }
 
-/**
- * 中断セーブデータから探索を再開
- */
 export function resumeSuspendedRun() {
   const { saveData } = appState;
   if (!saveData?.suspendedRun?.runState) return false;
@@ -78,16 +69,20 @@ function initializeRunSession({
       const m = findCharacterMaster(id);
       if (!m) return null;
       const ld = saveData.allyLoadouts?.[id] || {};
-      return {
+      const tempAlly = {
         allyId: m.id,
         name: m.name,
         element: m.element,
         role: m.role,
-        maxHp: m.baseStats.maxHp,
-        currentHp: m.baseStats.maxHp,
         baseStats: { ...m.baseStats },
         selectedSkills: [...(ld.selectedSkills || m.defaultSkills || ["sk_slash"])],
-        tempModifiers: { physAtk: 1, specAtk: 1, physDef: 1, specDef: 1, speed: 0 }
+        tempModifiers: { maxHp: 1, physAtk: 1, specAtk: 1, physDef: 1, specDef: 1, speed: 1 }
+      };
+      const initEff = computeAllyEffectiveStats(tempAlly, []);
+      return {
+        ...tempAlly,
+        maxHp: initEff.maxHp,
+        currentHp: initEff.maxHp
       };
     })
     .filter(Boolean);
@@ -128,8 +123,8 @@ function initializeRunSession({
       enemies,
       lastTurnFeed: [
         isEndless
-          ? `♾️ エンドレス深淵開始！（持ち込み手札 ${endlessDeckCardUids?.length || 0} 枚）同種の負乗算を重ねると弱体化幅が軽減されます！`
-          : "戦闘開始！同種の負乗算カードを2枚揃えると、マイナス効果が相殺され弱体化が軽減されます！"
+          ? `♾️ エンドレス深淵開始！（持ち込み手札 ${endlessDeckCardUids?.length || 0} 枚）プラス枠(1超負乗算) × マイナス枠(1超負乗算)で大幅強化！`
+          : "戦闘開始！プラス枠(1超負乗算) × マイナス枠(1超負乗算)で大幅強化！攻撃力がマイナスのまま攻撃すると敵のHPを回復してしまうので注意！"
       ],
       logs: [
         {
@@ -145,10 +140,6 @@ function initializeRunSession({
   return appState.runState;
 }
 
-/**
- * WAVEごとの敵編成生成
- * ・エンドレスモード：1WAVEあたりの出現数を3〜6体に拡大し、WAVE上昇ごとのステータス伸び率を大幅強化
- */
 export function generateWaveEnemies(waveNumber = 1, isEndless = false, maxTurns = 4) {
   const count = isEndless
     ? Math.min(6, 3 + Math.floor(waveNumber / 2))
@@ -273,7 +264,7 @@ export function executeBattleTurn() {
 
     if (eff.flipTriggered && tempUids.length > 0) {
       const desc = eff.flippedDetails.map(d => `${d.label} ×${d.mult}`).join(" / ");
-      const msg = `🛡️【負乗算相殺】${ally.name} の同種マイナス効果が軽減され ${desc} に緩和！`;
+      const msg = `⚡【負乗算大幅強化】${ally.name} のプラス枠×マイナス枠負乗算が噛み合い ${desc} に急上昇！`;
       bs.logs.push({ type: "flip", text: msg });
       turnFeed.push(msg);
     }
@@ -342,6 +333,9 @@ export function executeBattleTurn() {
         const targets =
           skill.target === "self" ? [ally] : bs.allies.filter(a => a.currentHp > 0);
         for (const t of targets) {
+          if (!t.tempModifiers) {
+            t.tempModifiers = { maxHp: 1, physAtk: 1, specAtk: 1, physDef: 1, specDef: 1, speed: 1 };
+          }
           if (skill.buffStat === "atk") {
             t.tempModifiers.physAtk *= skill.buffValue || 1.25;
             t.tempModifiers.specAtk *= skill.buffValue || 1.25;
@@ -349,7 +343,7 @@ export function executeBattleTurn() {
             t.tempModifiers.physDef *= skill.buffValue || 1.25;
             t.tempModifiers.specDef *= skill.buffValue || 1.25;
           } else if (skill.buffStat === "speed") {
-            t.tempModifiers.speed += skill.buffValue || 12;
+            t.tempModifiers.speed = (t.tempModifiers.speed || 1) * (skill.buffValue || 1.25);
           }
           visualEvents.push({
             attackerSelector: `[data-ally-id="${ally.allyId}"]`,
@@ -360,7 +354,7 @@ export function executeBattleTurn() {
             popupType: "is-buff"
           });
         }
-        const msg = `✨ ${ally.name} の「${skill.name}」！味方の能力が上昇した！`;
+        const msg = `✨ ${ally.name} の「${skill.name}」！味方の能力が乗算強化された！`;
         bs.logs.push({ type: "flip", text: msg });
         turnFeed.push(msg);
       } else {
@@ -376,24 +370,45 @@ export function executeBattleTurn() {
 
         for (const enemy of targets) {
           const elemMult = getElementMultiplier(atkElem, enemy.element);
-          const dmg = calculateSkillDamage(eff, skill, enemy.stats, elemMult);
-          enemy.currentHp = Math.max(0, enemy.currentHp - dmg);
+          const dmgResult = calculateSkillDamage(eff, skill, enemy.stats, elemMult);
 
-          const isCrit = elemMult > 1.0;
-          const msg = `⚔️ ${ally.name} の「${skill.name}」▶ ${enemy.name} に ${dmg} ダメージ！${
-            elemMult > 1 ? "（弱点！）" : ""
-          }`;
-          bs.logs.push({ type: "", text: msg });
-          turnFeed.push(msg);
+          if (dmgResult.isEnemyHeal) {
+            // 攻撃力がマイナスのため、マイナス分だけ敵のHPを回復
+            const healAmt = dmgResult.healAmount;
+            enemy.currentHp = Math.min(enemy.maxHp, enemy.currentHp + healAmt);
 
-          visualEvents.push({
-            attackerSelector: `[data-ally-id="${ally.allyId}"]`,
-            targetSelector: `[data-unit-uid="${enemy.uid}"]`,
-            isEnemyAttack: false,
-            element: atkElem,
-            popupText: `${isCrit ? "💥 " : "-"}${dmg}`,
-            popupType: isCrit ? "is-crit" : "is-damage"
-          });
+            const msg = `💚【攻撃力マイナス反転】${ally.name} の「${skill.name}」▶ ${enemy.name} のHPが ${healAmt} 回復してしまった！`;
+            bs.logs.push({ type: "heal", text: msg });
+            turnFeed.push(msg);
+
+            visualEvents.push({
+              attackerSelector: `[data-ally-id="${ally.allyId}"]`,
+              targetSelector: `[data-unit-uid="${enemy.uid}"]`,
+              isEnemyAttack: false,
+              element: atkElem,
+              popupText: `+${healAmt} HP (敵回復!)`,
+              popupType: "is-heal"
+            });
+          } else {
+            const dmg = dmgResult.damage;
+            enemy.currentHp = Math.max(0, enemy.currentHp - dmg);
+
+            const isCrit = elemMult > 1.0;
+            const msg = `⚔️ ${ally.name} の「${skill.name}」▶ ${enemy.name} に ${dmg} ダメージ！${
+              elemMult > 1 ? "（弱点！）" : ""
+            }`;
+            bs.logs.push({ type: "", text: msg });
+            turnFeed.push(msg);
+
+            visualEvents.push({
+              attackerSelector: `[data-ally-id="${ally.allyId}"]`,
+              targetSelector: `[data-unit-uid="${enemy.uid}"]`,
+              isEnemyAttack: false,
+              element: atkElem,
+              popupText: `${isCrit ? "💥 " : "-"}${dmg}`,
+              popupType: isCrit ? "is-crit" : "is-damage"
+            });
+          }
         }
       }
     } else {
@@ -404,10 +419,11 @@ export function executeBattleTurn() {
       const frontliners = aliveAllies.filter(a => !getRoleMaster(a.role).isBacklineProtected);
       const pool = frontliners.length > 0 ? frontliners : aliveAllies;
       const targetAlly = pool[Math.floor(Math.random() * pool.length)];
+      const targetEff = allyEffMap[targetAlly.allyId] || computeAllyEffectiveStats(targetAlly, []);
 
       const useSpec = enemy.stats.specAtk > enemy.stats.physAtk;
       const eAtk = useSpec ? enemy.stats.specAtk : enemy.stats.physAtk;
-      const aDef = useSpec ? targetAlly.baseStats.specDef : targetAlly.baseStats.physDef;
+      const aDef = useSpec ? targetEff.specDef : targetEff.physDef;
       const elemMult = getElementMultiplier(enemy.element, targetAlly.element);
       const dmg = Math.max(4, Math.round((eAtk * 1.05 - aDef * 0.42) * elemMult));
 
@@ -462,6 +478,8 @@ export function advanceToNextWave() {
 
   for (const ally of bs.allies) {
     if (ally.currentHp > 0) {
+      const eff = computeAllyEffectiveStats(ally, []);
+      ally.maxHp = eff.maxHp;
       ally.currentHp = Math.min(ally.maxHp, ally.currentHp + Math.round(ally.maxHp * 0.25));
     }
     const plan = runState.plannedActions[ally.allyId];
