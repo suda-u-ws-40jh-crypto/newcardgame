@@ -16,22 +16,9 @@ import {
 
 const STAT_KEYS = ["maxHp", "physAtk", "specAtk", "physDef", "specDef", "speed"];
 
-/**
- * 味方1人の実効ステータスを算出する
- * 【計算ルール】
- * 1. まず {基礎ステータス + 装備で強化されたステータス} を合算する（例: 100 + 200 = 300）。
- * 2. プラス効果枠の1より大きい負乗算（例: -1.5）とマイナス効果枠の1より大きい負乗算（例: -2.0）が
- *    同ステータスで揃った場合のみ、掛け合わされてプラスバフ（(-1.5)*(-2.0) = +3.0）になる。
- *    ※マイナス枠同士ではプラス化は起こらない。
- * 3. マイナス効果枠のマイナス小数乗算（例: -0.9）とマイナス効果枠のマイナス小数乗算（例: -0.9）が
- *    同ステータスで揃った場合のみ、掛け合わされて弱体化が和らぐ（(-0.9)*(-0.9) = +0.81）。
- * 4. 条件を満たさない負乗算が単独または複数残った場合は、そのまま負の乗算として合算・乗算される
- *    （例: 100 * (-0.9) = -90 / 100 * (-1.5) + 100 * (-0.9) = -240 / 300 * (-1.5) = -450）。
- */
 export function computeAllyEffectiveStats(ally, tempCardUids = []) {
   const { saveData } = appState;
 
-  // 1. 基礎ステータス ＋ 装備強化分の合算
   const baseAndEquip = {
     maxHp: Number(ally.baseStats?.maxHp || 100),
     physAtk: Number(ally.baseStats?.physAtk || 0),
@@ -41,12 +28,15 @@ export function computeAllyEffectiveStats(ally, tempCardUids = []) {
     speed: Number(ally.baseStats?.speed || 0)
   };
 
-  const uniqueCardUids = new Set(tempCardUids);
+  const uniqueCardUids = new Set();
   const loadout = saveData?.allyLoadouts?.[ally.allyId];
 
   if (loadout) {
     if (Array.isArray(loadout.charCardUids)) {
-      for (const uid of loadout.charCardUids) uniqueCardUids.add(uid);
+      for (const uid of loadout.charCardUids) {
+        const c = saveData?.ownedCards?.find(item => item.uid === uid);
+        if (c && c.cardType === "equip") uniqueCardUids.add(uid);
+      }
     }
     for (const slotKey of EQUIP_SLOT_KEYS) {
       const eqInst = getAllyEquippedItem(ally.allyId, slotKey);
@@ -59,20 +49,27 @@ export function computeAllyEffectiveStats(ally, tempCardUids = []) {
       baseAndEquip.specDef += Number(resEq.specDef || 0);
       baseAndEquip.speed += Number(resEq.speed || 0);
       for (const uid of resEq.socketedCardUids) {
-        uniqueCardUids.add(uid);
+        const c = saveData?.ownedCards?.find(item => item.uid === uid);
+        if (c && c.cardType === "equip") uniqueCardUids.add(uid);
       }
     }
   }
 
-  // バケット初期化
+  for (const uid of tempCardUids) {
+    const c = saveData?.ownedCards?.find(item => item.uid === uid);
+    if (c && (c.cardType || "battle") === "battle") {
+      uniqueCardUids.add(uid);
+    }
+  }
+
   const buckets = {};
   for (const k of STAT_KEYS) {
     buckets[k] = {
       posMult: Number(ally.tempModifiers?.[k] || 1),
-      plusLargeNegs: [],  // プラス枠の1超負乗算 (val <= -1)
-      minusLargeNegs: [], // マイナス枠の1超負乗算 (val <= -1)
-      plusSmallNegs: [],  // プラス枠の小数負乗算 (-1 < val < 0)
-      minusSmallNegs: []  // マイナス枠の小数負乗算 (-1 < val < 0)
+      plusLargeNegs: [],
+      minusLargeNegs: [],
+      plusSmallNegs: [],
+      minusSmallNegs: []
     };
   }
 
@@ -81,7 +78,6 @@ export function computeAllyEffectiveStats(ally, tempCardUids = []) {
     const rc = resolveCard(cInst);
     if (!rc) continue;
 
-    // プラス効果枠の分類（すべて乗算）
     for (const [k, v] of Object.entries(rc.plus || {})) {
       if (typeof v !== "number" || !buckets[k]) continue;
       if (v > 0) {
@@ -93,7 +89,6 @@ export function computeAllyEffectiveStats(ally, tempCardUids = []) {
       }
     }
 
-    // マイナス効果枠の分類（割合弱体化 と マイナス乗算）
     const m = rc.minus;
     if (!m || !m.stat || typeof m.value !== "number" || !buckets[m.stat]) continue;
 
@@ -110,9 +105,9 @@ export function computeAllyEffectiveStats(ally, tempCardUids = []) {
   }
 
   const results = {};
-  const flippedDetails = [];   // プラス枠1超×マイナス枠1超 で大幅強化成立した一覧
-  const mitigatedDetails = []; // マイナス枠小数×マイナス枠小数 で弱体化緩和成立した一覧
-  const activeNegDetails = []; // 未ペアのまま負の乗算が適用されている一覧
+  const flippedDetails = [];
+  const mitigatedDetails = [];
+  const activeNegDetails = [];
 
   for (const k of STAT_KEYS) {
     const b = buckets[k];
@@ -120,7 +115,6 @@ export function computeAllyEffectiveStats(ally, tempCardUids = []) {
     let posMult = b.posMult;
     const unpairedNegs = [];
 
-    // ① プラス枠(1超負乗算) × マイナス枠(1超負乗算) のみ大幅強化成立
     const largePairs = Math.min(b.plusLargeNegs.length, b.minusLargeNegs.length);
     for (let i = 0; i < largePairs; i++) {
       const comboMult = Number((b.plusLargeNegs[i] * b.minusLargeNegs[i]).toFixed(4));
@@ -134,7 +128,6 @@ export function computeAllyEffectiveStats(ally, tempCardUids = []) {
     unpairedNegs.push(...b.plusLargeNegs.slice(largePairs));
     unpairedNegs.push(...b.minusLargeNegs.slice(largePairs));
 
-    // ② マイナス枠(小数負乗算) × マイナス枠(小数負乗算) のみ弱体化緩和成立
     const smallPairCount = Math.floor(b.minusSmallNegs.length / 2);
     for (let i = 0; i < smallPairCount; i++) {
       const a = b.minusSmallNegs[i * 2];
@@ -150,10 +143,8 @@ export function computeAllyEffectiveStats(ally, tempCardUids = []) {
     if (b.minusSmallNegs.length % 2 === 1) {
       unpairedNegs.push(b.minusSmallNegs[b.minusSmallNegs.length - 1]);
     }
-    // プラス枠の小数負乗算はマイナス枠とはペアにならないため未ペア扱い
     unpairedNegs.push(...b.plusSmallNegs);
 
-    // ③ 最終値計算：{基礎 + 装備} * posMult * (未ペア負乗算の合計)
     const effectiveBase = baseAndEquip[k] * posMult;
     if (unpairedNegs.length === 0) {
       results[k] = Math.round(effectiveBase);
@@ -184,11 +175,6 @@ export function computeAllyEffectiveStats(ally, tempCardUids = []) {
   };
 }
 
-/**
- * スキルダメージ算出
- * ・攻撃力（物攻または特攻）の最終結果がマイナスのときは、
- *   敵にダメージを与えず、マイナスになった分だけ敵のHPを回復する
- */
 export function calculateSkillDamage(attackerEffStats, skill, targetDefStats, elemMult = 1.0) {
   const isPhys = skill.category === "physical";
   const atkVal = isPhys ? attackerEffStats.physAtk : attackerEffStats.specAtk;
