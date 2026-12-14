@@ -1,5 +1,5 @@
 // ==========================================
-// js/ui/components.js : 共通カード生成・4軸検索・ページ送り・モーダル・4部位装備編集
+// js/ui/components.js : 共通カード生成（縦長統一・2種バッジ）・検索フィルタ・装備専用ソケット制限
 // ==========================================
 
 import {
@@ -15,6 +15,7 @@ import {
 import {
   ELEMENT_NAMES,
   ELEMENT_ICONS,
+  CARD_TYPE_LABELS,
   ROLES,
   SKILLS,
   findCharacterMaster,
@@ -22,6 +23,49 @@ import {
   resolveEquipment,
   formatWeaponStats
 } from "../core/masters.js";
+
+function ensureCommonCardStyles() {
+  if (document.getElementById("tcg-card-uniform-height-style")) return;
+  const style = document.createElement("style");
+  style.id = "tcg-card-uniform-height-style";
+  style.textContent = `
+    .tcg-card {
+      min-height: 224px !important;
+      height: 224px !important;
+      display: flex !important;
+      flex-direction: column !important;
+      justify-content: space-between !important;
+      box-sizing: border-box !important;
+      overflow: hidden !important;
+    }
+    .tcg-card .tcg-card-effects {
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 4px;
+    }
+    .card-type-pill {
+      display: inline-block;
+      font-size: 0.66rem;
+      font-weight: 800;
+      padding: 2px 6px;
+      border-radius: 4px;
+      margin-bottom: 3px;
+    }
+    .card-type-pill.type-equip {
+      background: rgba(16, 185, 129, 0.22);
+      color: #6ee7b7;
+      border: 1px solid rgba(16, 185, 129, 0.55);
+    }
+    .card-type-pill.type-battle {
+      background: rgba(245, 158, 11, 0.22);
+      color: #fcd34d;
+      border: 1px solid rgba(245, 158, 11, 0.55);
+    }
+  `;
+  document.head.appendChild(style);
+}
 
 export function syncGlobalHeaderStats() {
   const { saveData } = appState;
@@ -47,35 +91,39 @@ export function getRoleBadgeHtml(roleId) {
 }
 
 export function createCardElement(cardInst, options = {}) {
+  ensureCommonCardStyles();
   const rc = resolveCard(cardInst);
   const el = document.createElement("div");
   if (!rc) return el;
 
   const rarity = rc.rarity || "N";
+  const isEquipCard = rc.cardType === "equip";
   el.className = `tcg-card rarity-${rarity} elem-border-${rc.element || "none"}`;
   el.dataset.cardUid = rc.uid;
 
-  // プラス枠のタイプ判定（通常乗算 / 1超負乗算 / 小数負乗算）
   const plusVals = Object.values(rc.plus || {}).filter(v => typeof v === "number");
   const hasPlusLargeNeg = plusVals.some(v => v <= -1);
   const hasPlusSmallNeg = plusVals.some(v => v < 0 && v > -1);
 
   let plusTagHtml = "";
   if (hasPlusLargeNeg) {
-    plusTagHtml = `<div style="font-size:0.65rem; color:#fde047; margin-top:2px;">★プラス枠1超負乗算（マイナス枠1超と掛けると大幅強化！）</div>`;
+    plusTagHtml = `<div style="font-size:0.64rem; color:#fde047; margin-top:2px;">★プラス枠1超負乗算（マイナス枠1超と掛けると大幅強化）</div>`;
   } else if (hasPlusSmallNeg) {
-    plusTagHtml = `<div style="font-size:0.65rem; color:#fca5a5; margin-top:2px;">※プラス枠小数負乗算</div>`;
+    plusTagHtml = `<div style="font-size:0.64rem; color:#fca5a5; margin-top:2px;">※プラス枠小数負乗算</div>`;
   }
 
-  // マイナス枠のタイプ判定（1超負乗算 / 小数負乗算 / 割合弱体化）
   let minusBadgeType = `<span class="minus-type-tag tag-percent">割合弱体化</span>`;
   if (rc.minus?.type === "mult") {
     if (rc.minus.value <= -1) {
-      minusBadgeType = `<span class="minus-type-tag tag-mult">マイナス枠1超負乗算（プラス枠1超と掛けると大幅強化！）</span>`;
+      minusBadgeType = `<span class="minus-type-tag tag-mult">マイナス枠1超負乗算（プラス枠1超と掛けると大幅強化）</span>`;
     } else {
       minusBadgeType = `<span class="minus-type-tag tag-mult">マイナス枠小数負乗算（同種重ねで弱体化軽減）</span>`;
     }
   }
+
+  const typeBadgeHtml = isEquipCard
+    ? `<span class="card-type-pill type-equip">🛡️ ${CARD_TYPE_LABELS.equip}</span>`
+    : `<span class="card-type-pill type-battle">⚔️ ${CARD_TYPE_LABELS.battle}</span>`;
 
   const stackBadge =
     options.stackCount && options.stackCount > 1
@@ -88,12 +136,15 @@ export function createCardElement(cardInst, options = {}) {
 
   el.innerHTML = `
     ${statusBadge}
-    <div class="tcg-card-top">
-      <span class="card-rarity-badge rarity-${rarity}">${rarity}</span>
-      ${getElementBadgeHtml(rc.element)}
-      ${stackBadge}
+    <div>
+      <div class="tcg-card-top">
+        <span class="card-rarity-badge rarity-${rarity}">${rarity}</span>
+        ${getElementBadgeHtml(rc.element)}
+        ${stackBadge}
+      </div>
+      <div style="margin-top:3px;">${typeBadgeHtml}</div>
+      <div class="tcg-card-name">${rc.name}</div>
     </div>
-    <div class="tcg-card-name">${rc.name}</div>
     <div class="tcg-card-effects">
       <div class="effect-plus" ${hasPlusLargeNeg || hasPlusSmallNeg ? 'style="color:#fca5a5;"' : ""}>
         <div>▲ ${rc.plusText}</div>
@@ -114,7 +165,7 @@ export function groupCardsIntoStacks(cards = []) {
   for (const c of cards) {
     const rc = resolveCard(c);
     if (!rc) continue;
-    const key = `${rc.name}|${rc.rarity}|${rc.element}|${rc.plusText}|${rc.minusText}`;
+    const key = `${rc.cardType}|${rc.name}|${rc.rarity}|${rc.element}|${rc.plusText}|${rc.minusText}`;
     if (!map.has(key)) {
       map.set(key, {
         key,
@@ -127,7 +178,7 @@ export function groupCardsIntoStacks(cards = []) {
   return Array.from(map.values());
 }
 
-export function paginateItems(items = [], page = 1, pageSize = 10) {
+export function paginateItems(items = [], page = 1, pageSize = 12) {
   const totalItems = items.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
   const currentPage = Math.min(Math.max(1, page), totalPages);
@@ -142,6 +193,7 @@ export function paginateItems(items = [], page = 1, pageSize = 10) {
 
 export function filterCardStacks(stacks = [], filter = {}) {
   const kw = (filter.keyword || "").trim().toLowerCase();
+  const cardType = filter.cardType || "all";
   const rarity = filter.rarity || "all";
   const element = filter.element || "all";
   const plusStat = filter.plusStat || "all";
@@ -151,6 +203,9 @@ export function filterCardStacks(stacks = [], filter = {}) {
     const rc = st.representative;
     if (!rc) return false;
 
+    if (cardType !== "all" && rc.cardType !== cardType) {
+      return false;
+    }
     if (rarity !== "all" && rarity !== "ALL" && rc.rarity !== rarity) {
       return false;
     }
@@ -161,8 +216,10 @@ export function filterCardStacks(stacks = [], filter = {}) {
       if (!rc.plus || rc.plus[plusStat] === undefined) return false;
     }
     if (minusStat !== "all" && minusStat !== "ALL") {
-      if (minusStat === "percent_stat" || minusStat === "percent_hp") {
+      if (minusStat === "percent_stat" || minusStat === "percent_hp" || minusStat === "percent") {
         if (rc.minus?.type !== "percent") return false;
+      } else if (minusStat === "mult") {
+        if (rc.minus?.type !== "mult") return false;
       } else if (minusStat.startsWith("mul_")) {
         const targetStat = minusStat.replace(/^mul_/, "");
         if (rc.minus?.type !== "mult") return false;
@@ -172,7 +229,8 @@ export function filterCardStacks(stacks = [], filter = {}) {
       }
     }
     if (kw) {
-      const hay = `${rc.name} ${rc.plusText} ${rc.minusText} ${rc.rarity}`.toLowerCase();
+      const typeLabel = CARD_TYPE_LABELS[rc.cardType] || "";
+      const hay = `${rc.name} ${typeLabel} ${rc.plusText} ${rc.minusText} ${rc.rarity}`.toLowerCase();
       if (!hay.includes(kw)) return false;
     }
     return true;
@@ -248,7 +306,7 @@ export function renderPartyGearEditor(container, partyAllies = [], onChanged = n
               resEq
                 ? `<div class="equip-slot-sub">${formatWeaponStats(resEq)}</div>
                    <div class="equip-slot-footer">
-                     <span>カード枠: ${socketCount}/${maxSockets}</span>
+                     <span>装備専用枠: ${socketCount}/${maxSockets}</span>
                      <button type="button" class="btn btn-small btn-primary btn-edit-eq-sockets" data-eq-uid="${resEq.uid}">
                        枠編集
                      </button>
@@ -311,7 +369,7 @@ export function renderPartyGearEditor(container, partyAllies = [], onChanged = n
   container.querySelectorAll(".btn-edit-eq-sockets").forEach(btn => {
     btn.addEventListener("click", () => {
       openCardSocketModal({
-        title: "装備カードスロット編集",
+        title: "装備カードスロット編集（装備専用カードのみ）",
         targetType: "equipment",
         targetId: btn.dataset.eqUid,
         onChanged
@@ -322,7 +380,7 @@ export function renderPartyGearEditor(container, partyAllies = [], onChanged = n
   container.querySelectorAll(".btn-edit-char-cards").forEach(btn => {
     btn.addEventListener("click", () => {
       openCardSocketModal({
-        title: "キャラクター専用カード枠編集",
+        title: "キャラクター専用カード枠編集（装備専用カードのみ）",
         targetType: "character",
         targetId: btn.dataset.allyId,
         onChanged
@@ -429,7 +487,7 @@ export function openCardSocketModal({ title, targetType, targetId, onChanged }) 
 
   openModal(`${title}（上限 ${maxSockets} 枚）`, bodyEl => {
     const instTitle = document.createElement("h4");
-    instTitle.textContent = `装着中のカード（${targetArray.length} / ${maxSockets}）`;
+    instTitle.textContent = `装着中の装備専用カード（${targetArray.length} / ${maxSockets}）`;
     bodyEl.appendChild(instTitle);
 
     const instGrid = document.createElement("div");
@@ -463,17 +521,19 @@ export function openCardSocketModal({ title, targetType, targetId, onChanged }) 
     bodyEl.appendChild(instGrid);
 
     const freeTitle = document.createElement("h4");
-    freeTitle.textContent = "未装備の所持カードから装着する";
+    freeTitle.textContent = "未装備の「装備専用カード」から装着する";
     bodyEl.appendChild(freeTitle);
 
     const freeGrid = document.createElement("div");
     freeGrid.className = "card-grid";
-    const freeCards = (saveData.ownedCards || []).filter(c => !allEquipped.has(c.uid));
+    const freeEquipCards = (saveData.ownedCards || []).filter(
+      c => !allEquipped.has(c.uid) && c.cardType === "equip"
+    );
 
-    if (freeCards.length === 0) {
-      freeGrid.innerHTML = `<p class="sub-text">装着できる未装備カードがありません。</p>`;
+    if (freeEquipCards.length === 0) {
+      freeGrid.innerHTML = `<p class="sub-text">装着できる未装備の「装備専用カード」がありません。</p>`;
     } else {
-      for (const cInst of freeCards) {
+      for (const cInst of freeEquipCards) {
         const wrap = document.createElement("div");
         wrap.appendChild(createCardElement(cInst));
         const addBtn = document.createElement("button");
