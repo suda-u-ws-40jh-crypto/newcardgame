@@ -119,11 +119,7 @@ export function computeAllyEffectiveStats(ally, tempCardUids = []) {
     for (let i = 0; i < largePairs; i++) {
       const comboMult = Number((b.plusLargeNegs[i] * b.minusLargeNegs[i]).toFixed(4));
       posMult *= comboMult;
-      flippedDetails.push({
-        stat: k,
-        label,
-        mult: Number(comboMult.toFixed(2))
-      });
+      flippedDetails.push({ stat: k, label, mult: Number(comboMult.toFixed(2)) });
     }
     unpairedNegs.push(...b.plusLargeNegs.slice(largePairs));
     unpairedNegs.push(...b.minusLargeNegs.slice(largePairs));
@@ -134,11 +130,7 @@ export function computeAllyEffectiveStats(ally, tempCardUids = []) {
       const c = b.minusSmallNegs[i * 2 + 1];
       const easedMult = Number((a * c).toFixed(4));
       posMult *= easedMult;
-      mitigatedDetails.push({
-        stat: k,
-        label,
-        mult: Number(easedMult.toFixed(2))
-      });
+      mitigatedDetails.push({ stat: k, label, mult: Number(easedMult.toFixed(2)) });
     }
     if (b.minusSmallNegs.length % 2 === 1) {
       unpairedNegs.push(b.minusSmallNegs[b.minusSmallNegs.length - 1]);
@@ -183,19 +175,11 @@ export function calculateSkillDamage(attackerEffStats, skill, targetDefStats, el
 
   if (atkVal < 0) {
     const healAmount = Math.max(1, Math.round(Math.abs(atkVal) * power));
-    return {
-      damage: 0,
-      isEnemyHeal: true,
-      healAmount
-    };
+    return { damage: 0, isEnemyHeal: true, healAmount };
   }
 
   const raw = (atkVal * power - defVal * 0.42) * elemMult;
-  return {
-    damage: Math.max(5, Math.round(raw)),
-    isEnemyHeal: false,
-    healAmount: 0
-  };
+  return { damage: Math.max(5, Math.round(raw)), isEnemyHeal: false, healAmount: 0 };
 }
 
 export function calculateHealAmount(healerEffStats, skill) {
