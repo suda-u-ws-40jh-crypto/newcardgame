@@ -1,5 +1,5 @@
 // ==========================================
-// js/core/masters.js : マスターデータ・カード効果生成（加減算廃止・プラス枠負乗算完備・割合弱体化維持）
+// js/core/masters.js : マスターデータ・2種カード分離（装備専用／戦闘消費）・レア度順効果スケーリング
 // ==========================================
 
 export const ELEMENT_NAMES = {
@@ -18,6 +18,11 @@ export const ELEMENT_ICONS = {
   light: "✨",
   dark: "🌙",
   none: "⚪"
+};
+
+export const CARD_TYPE_LABELS = {
+  equip: "装備専用",
+  battle: "戦闘消費"
 };
 
 export const STAT_LABELS = {
@@ -39,6 +44,26 @@ export const ROLES = {
 };
 
 export const RARITIES = ["N", "R", "SR", "UR"];
+
+/**
+ * レア度順（N < R < SR < UR）に強くなる効果テーブル
+ * ・equip（装備専用）：常時発動のため特に低い倍率に抑制
+ * ・battle（戦闘消費）：1ターン消費のため装備用より高めだが全体的に控えめ
+ */
+export const RARITY_EFFECT_TABLES = {
+  equip: {
+    posMult: { N: 1.03, R: 1.06, SR: 1.10, UR: 1.15 },
+    largeNeg: { N: -1.04, R: -1.07, SR: -1.10, UR: -1.14 },
+    smallNeg: { N: -0.75, R: -0.82, SR: -0.88, UR: -0.94 },
+    percentWeak: { N: -22, R: -17, SR: -12, UR: -7 }
+  },
+  battle: {
+    posMult: { N: 1.12, R: 1.20, SR: 1.30, UR: 1.42 },
+    largeNeg: { N: -1.15, R: -1.25, SR: -1.35, UR: -1.50 },
+    smallNeg: { N: -0.60, R: -0.70, SR: -0.80, UR: -0.90 },
+    percentWeak: { N: -35, R: -28, SR: -20, UR: -12 }
+  }
+};
 
 export const SKILLS = {
   sk_slash: {
@@ -206,7 +231,7 @@ export const ALLIES = [
     element: "light",
     role: "tank",
     unlockedByDefault: false,
-    unlockCost: 250,
+    unlockCost: 450,
     baseStats: {
       maxHp: 320,
       physAtk: 52,
@@ -224,7 +249,7 @@ export const ALLIES = [
     element: "dark",
     role: "attack",
     unlockedByDefault: false,
-    unlockCost: 350,
+    unlockCost: 650,
     baseStats: {
       maxHp: 215,
       physAtk: 76,
@@ -332,8 +357,10 @@ export function resolveCard(cardInst) {
   if (!cardInst) return null;
   const plus = { ...(cardInst.plus || {}) };
   const minus = cardInst.minus ? { ...cardInst.minus } : null;
+  const cardType = cardInst.cardType === "equip" ? "equip" : "battle";
   return {
     ...cardInst,
+    cardType,
     plus,
     minus,
     plusText: formatPlusEffectText(plus),
@@ -367,69 +394,57 @@ export function formatWeaponStats(eq) {
   return parts.length > 0 ? parts.join(" / ") : "補正なし";
 }
 
-/**
- * ランダムカード生成
- * ・足し算・引き算を廃止し、乗算と割合弱体化のみを生成
- * ・マイナス効果枠の負乗算（1超・小数）にある弱体化はすべてプラス効果枠にも存在
- */
 export function generateRandomCardInstance(options = {}) {
   const luckLv = Number(options.luckLevel || 0);
   const elements = ["fire", "water", "wind", "light", "dark", "none"];
   const element = options.element || elements[Math.floor(Math.random() * elements.length)];
 
-  // レアリティ決定
+  const cardType =
+    options.forceCardType === "equip" || options.forceCardType === "battle"
+      ? options.forceCardType
+      : Math.random() < 0.45
+      ? "equip"
+      : "battle";
+
   let rarity = options.forceMinRarity || "N";
   if (!options.forceMinRarity) {
-    const roll = Math.random() * 100 + luckLv * 3.5;
-    if (roll >= 93) rarity = "UR";
-    else if (roll >= 75) rarity = "SR";
-    else if (roll >= 45) rarity = "R";
+    const roll = Math.random() * 100 + luckLv * 3.0;
+    if (roll >= 94) rarity = "UR";
+    else if (roll >= 76) rarity = "SR";
+    else if (roll >= 46) rarity = "R";
     else rarity = "N";
   }
 
-  const rarityMultMap = { N: 1.25, R: 1.4, SR: 1.6, UR: 1.85 };
-  const largeNegPool = [-1.4, -1.5, -1.8, -2.0];
-  const smallNegPool = [-0.8, -0.85, -0.9];
-  const percentPool = [-25, -35, -45, -55];
-
+  const table = RARITY_EFFECT_TABLES[cardType];
   const plusStat = options.forcePlusStat || ALL_STAT_KEYS[Math.floor(Math.random() * ALL_STAT_KEYS.length)];
 
-  // プラス効果枠のタイプ決定：
-  // 1) 通常プラス乗算 ("pos_mult")
-  // 2) プラス枠の1超負乗算 ("neg_large")
-  // 3) プラス枠の小数負乗算 ("neg_small")
   let plusKind = options.forcePlusType || null;
   if (!plusKind) {
     const r = Math.random();
-    if (r < 0.52) plusKind = "pos_mult";
+    if (r < 0.55) plusKind = "pos_mult";
     else if (r < 0.82) plusKind = "neg_large";
     else plusKind = "neg_small";
   }
 
-  let plusValue = rarityMultMap[rarity] || 1.3;
+  let plusValue = table.posMult[rarity];
   if (options.forcePlusValue !== undefined) {
     plusValue = options.forcePlusValue;
   } else if (plusKind === "neg_large") {
-    plusValue = largeNegPool[Math.floor(Math.random() * largeNegPool.length)];
+    plusValue = table.largeNeg[rarity];
   } else if (plusKind === "neg_small") {
-    plusValue = smallNegPool[Math.floor(Math.random() * smallNegPool.length)];
+    plusValue = table.smallNeg[rarity];
   }
 
-  // マイナス効果枠の対象ステータス（1枚の中でプラス枠負乗算と自己完結しないよう別ステータス優先）
   const candidateMinusStats = ALL_STAT_KEYS.filter(s => s !== plusStat);
   const minusStat =
     options.forceMinusStat ||
     candidateMinusStats[Math.floor(Math.random() * candidateMinusStats.length)];
 
-  // マイナス効果枠のタイプ決定：
-  // 1) マイナス枠の1超負乗算 ("mult_large")
-  // 2) マイナス枠の小数負乗算 ("mult_small")
-  // 3) 割合弱体化 ("percent")
   let minusKind = options.forceMinusType || null;
   if (!minusKind) {
     const r = Math.random();
-    if (r < 0.36) minusKind = "mult_large";
-    else if (r < 0.72) minusKind = "mult_small";
+    if (r < 0.35) minusKind = "mult_large";
+    else if (r < 0.70) minusKind = "mult_small";
     else minusKind = "percent";
   }
 
@@ -437,17 +452,15 @@ export function generateRandomCardInstance(options = {}) {
   if (options.forceMinusObj) {
     minusObj = { ...options.forceMinusObj };
   } else if (minusKind === "mult_large" || minusKind === "mult") {
-    const val = largeNegPool[Math.floor(Math.random() * largeNegPool.length)];
-    minusObj = { stat: minusStat, type: "mult", value: val };
+    minusObj = { stat: minusStat, type: "mult", value: table.largeNeg[rarity] };
   } else if (minusKind === "mult_small") {
-    const val = smallNegPool[Math.floor(Math.random() * smallNegPool.length)];
-    minusObj = { stat: minusStat, type: "mult", value: val };
+    minusObj = { stat: minusStat, type: "mult", value: table.smallNeg[rarity] };
   } else {
-    const val = percentPool[Math.floor(Math.random() * percentPool.length)];
-    minusObj = { stat: minusStat, type: "percent", value: val };
+    minusObj = { stat: minusStat, type: "percent", value: table.percentWeak[rarity] };
   }
 
   const plusObj = { [plusStat]: plusValue };
+  const typeTag = cardType === "equip" ? "刻印" : "戦術札";
   const prefix =
     plusValue < -1
       ? "反転の"
@@ -456,10 +469,11 @@ export function generateRandomCardInstance(options = {}) {
       : element !== "none"
       ? `${ELEMENT_NAMES[element]}霊の`
       : "古の";
-  const name = `${prefix}${STAT_LABELS[plusStat]}紋章`;
+  const name = `${prefix}${STAT_LABELS[plusStat]}${typeTag}`;
 
   return {
     uid: `card_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    cardType,
     name,
     rarity,
     element,
