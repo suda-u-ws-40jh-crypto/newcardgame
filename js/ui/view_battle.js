@@ -1,16 +1,14 @@
 // ==========================================
-// js/ui/view_battle.js : バトル画面UI（負乗算大幅強化・小数緩和・攻撃力マイナス時敵回復警告対応）
+// js/ui/view_battle.js : バトル画面UI（マウス/矢印キー排他制御・チェック＋数値直接入力＆±ボタン選択）
 // ==========================================
 
 import {
   appState,
   EQUIP_SLOT_KEYS,
   EQUIP_SLOT_LABELS,
-  persistSaveData,
   saveSuspendedBattleRun,
   getAllEquippedCardUids,
-  getAllyEquippedItem,
-  getMaxSocketsPerEquipment
+  getAllyEquippedItem
 } from "../core/state.js";
 
 import {
@@ -50,6 +48,7 @@ const handFilterState = {
   focusedStackIdx: 0
 };
 
+let handInputMode = "mouse";
 let inspectedStackKey = null;
 let battleEventsBound = false;
 let latestBattleCallbacks = {};
@@ -127,7 +126,6 @@ function ensureBattleEnhancedStyles() {
     #screen-battle .combatant-card.enemy-card {
       background: linear-gradient(160deg, rgba(44, 18, 34, 0.96), rgba(20, 14, 28, 0.98));
       border: 2px solid rgba(251, 113, 133, 0.52);
-      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
     }
 
     #screen-battle .combatant-card.enemy-card.is-targeted {
@@ -139,7 +137,6 @@ function ensureBattleEnhancedStyles() {
     #screen-battle .combatant-card.ally-card {
       background: linear-gradient(160deg, rgba(18, 36, 66, 0.96), rgba(12, 20, 38, 0.98));
       border: 2px solid rgba(96, 165, 250, 0.45);
-      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
     }
 
     #screen-battle .combatant-card.ally-card.is-selected {
@@ -213,7 +210,7 @@ function ensureBattleEnhancedStyles() {
     #screen-battle .hand-arc-stage {
       position: relative;
       width: 100%;
-      height: 270px;
+      height: 335px;
       margin-top: 8px;
       display: flex;
       justify-content: center;
@@ -233,30 +230,109 @@ function ensureBattleEnhancedStyles() {
     #screen-battle .hand-arc-slot {
       position: absolute;
       left: 50%;
-      bottom: 16px;
-      width: 172px;
-      transform-origin: center 145%;
+      bottom: 12px;
+      width: 178px;
+      transform-origin: center 150%;
       transform: translateX(calc(-50% + var(--arc-x, 0px)))
                  translateY(var(--arc-y, 0px))
                  rotate(var(--arc-rot, 0deg));
-      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), filter 0.2s ease;
-      cursor: pointer;
+      transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), filter 0.18s ease;
       user-select: none;
     }
 
-    #screen-battle .hand-arc-slot:hover,
-    #screen-battle .hand-arc-slot.is-focused {
+    #screen-battle .hand-arc-fan.mode-mouse .hand-arc-slot:hover {
       transform: translateX(calc(-50% + var(--arc-x, 0px)))
-                 translateY(-30px)
+                 translateY(-32px)
                  rotate(0deg)
-                 scale(1.09);
-      z-index: 90 !important;
-      filter: drop-shadow(0 12px 20px rgba(0, 0, 0, 0.7));
+                 scale(1.07);
+      z-index: 95 !important;
+      filter: drop-shadow(0 12px 20px rgba(0, 0, 0, 0.72));
+    }
+
+    #screen-battle .hand-arc-fan.mode-keyboard .hand-arc-slot.is-key-focused {
+      transform: translateX(calc(-50% + var(--arc-x, 0px)))
+                 translateY(-32px)
+                 rotate(0deg)
+                 scale(1.07);
+      z-index: 95 !important;
+      filter: drop-shadow(0 12px 20px rgba(56, 189, 248, 0.55));
     }
 
     #screen-battle .hand-arc-slot.is-selected-card .tcg-card {
       border-color: #facc15 !important;
-      box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.65), 0 8px 20px rgba(250, 204, 21, 0.3);
+      box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.75), 0 8px 20px rgba(250, 204, 21, 0.3);
+    }
+
+    .hand-card-qty-bar {
+      margin-top: 5px;
+      padding: 5px 6px;
+      background: rgba(15, 23, 42, 0.95);
+      border: 1px solid rgba(148, 163, 184, 0.4);
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.5);
+    }
+
+    .hand-card-check-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: #f8fafc;
+      cursor: pointer;
+    }
+
+    .hand-card-check-label input[type="checkbox"] {
+      width: 15px;
+      height: 15px;
+      accent-color: #facc15;
+      cursor: pointer;
+      margin: 0;
+    }
+
+    .hand-qty-stepper {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .hand-qty-btn {
+      width: 22px;
+      height: 22px;
+      padding: 0;
+      border-radius: 4px;
+      border: 1px solid #475569;
+      background: #1e293b;
+      color: #f8fafc;
+      font-weight: 800;
+      font-size: 0.85rem;
+      line-height: 1;
+      cursor: pointer;
+    }
+    .hand-qty-btn:hover:not(:disabled) {
+      background: #38bdf8;
+      color: #0f172a;
+    }
+    .hand-qty-btn:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+
+    .hand-qty-input {
+      width: 34px;
+      height: 22px;
+      padding: 0 2px;
+      text-align: center;
+      border-radius: 4px;
+      border: 1px solid #64748b;
+      background: #020617;
+      color: #facc15;
+      font-weight: 800;
+      font-size: 0.8rem;
     }
   `;
   document.head.appendChild(style);
@@ -314,6 +390,36 @@ export function renderBattleScreen(callbacks = {}) {
   renderAllyField(selectedAlly);
   renderBattleHandArea(selectedAlly, activePlan);
   renderCardInspectorOverlay(selectedAlly, activePlan);
+}
+
+function setStackUseCountForAlly(stack, selectedAlly, desiredCount) {
+  const { runState } = appState;
+  const bs = runState?.battleState;
+  if (!bs || !selectedAlly) return;
+
+  const activePlan = runState.plannedActions[selectedAlly.allyId];
+  if (!activePlan) return;
+  if (!Array.isArray(activePlan.tempCardUids)) activePlan.tempCardUids = [];
+
+  const reservedByOthers = new Set();
+  for (const ally of bs.allies) {
+    if (ally.allyId === selectedAlly.allyId) continue;
+    const p = runState.plannedActions[ally.allyId];
+    for (const uid of p?.tempCardUids || []) {
+      reservedByOthers.add(uid);
+    }
+  }
+
+  const stackUidSet = new Set(stack.items.map(it => it.uid));
+  const otherStackUids = activePlan.tempCardUids.filter(uid => !stackUidSet.has(uid));
+  const availableItems = stack.items.filter(it => !reservedByOthers.has(it.uid));
+
+  const remainingSlots = Math.max(0, bs.consumeCardLimitPerAlly - otherStackUids.length);
+  const maxAllowed = Math.min(availableItems.length, remainingSlots);
+  const clamped = Math.max(0, Math.min(maxAllowed, Math.floor(Number(desiredCount) || 0)));
+
+  const chosenUids = availableItems.slice(0, clamped).map(it => it.uid);
+  activePlan.tempCardUids = [...otherStackUids, ...chosenUids];
 }
 
 function bindBattleStaticEvents() {
@@ -438,6 +544,7 @@ function bindBattleStaticEvents() {
 
     if (e.key === "ArrowRight") {
       e.preventDefault();
+      handInputMode = "keyboard";
       if (handFilterState.focusedStackIdx < paged.slice.length - 1) {
         handFilterState.focusedStackIdx += 1;
       } else if (handFilterState.page < paged.totalPages) {
@@ -451,6 +558,7 @@ function bindBattleStaticEvents() {
       renderBattleScreen();
     } else if (e.key === "ArrowLeft") {
       e.preventDefault();
+      handInputMode = "keyboard";
       if (handFilterState.focusedStackIdx > 0) {
         handFilterState.focusedStackIdx -= 1;
       } else if (handFilterState.page > 1) {
@@ -465,6 +573,7 @@ function bindBattleStaticEvents() {
       renderBattleScreen();
     } else if (e.key === "Enter") {
       e.preventDefault();
+      handInputMode = "keyboard";
       const targetSt = paged.slice[handFilterState.focusedStackIdx];
       if (!targetSt) return;
       inspectedStackKey = inspectedStackKey === targetSt.key ? null : targetSt.key;
@@ -750,13 +859,15 @@ function renderAllyField(selectedAlly) {
 function getAvailableBattleHandCards() {
   const { saveData, runState } = appState;
   const equippedSet = new Set(getAllEquippedCardUids());
-  let freeCards = (saveData?.ownedCards || []).filter(c => !equippedSet.has(c.uid));
+  let freeBattleCards = (saveData?.ownedCards || []).filter(
+    c => !equippedSet.has(c.uid) && (c.cardType || "battle") === "battle"
+  );
 
   if (runState?.isEndless && Array.isArray(runState.endlessDeckCardUids)) {
     const allowedSet = new Set(runState.endlessDeckCardUids);
-    freeCards = freeCards.filter(c => allowedSet.has(c.uid));
+    freeBattleCards = freeBattleCards.filter(c => allowedSet.has(c.uid));
   }
-  return freeCards;
+  return freeBattleCards;
 }
 
 function getCurrentPagedHandStacks() {
@@ -784,8 +895,8 @@ function renderBattleHandArea(selectedAlly, activePlan) {
   if (targetNameEl) targetNameEl.textContent = selectedAlly ? selectedAlly.name : "未選択";
   if (countBadgeEl) {
     countBadgeEl.textContent = runState.isEndless
-      ? `持ち込み手札: ${paged.totalFreeCards} 枚`
-      : `手札: ${paged.totalFreeCards} 枚`;
+      ? `持ち込み戦闘札: ${paged.totalFreeCards} 枚`
+      : `戦闘消費札: ${paged.totalFreeCards} 枚`;
   }
   if (pageIndEl) pageIndEl.textContent = `${paged.currentPage} / ${paged.totalPages} ページ`;
   if (prevBtn) prevBtn.disabled = paged.currentPage <= 1;
@@ -793,9 +904,11 @@ function renderBattleHandArea(selectedAlly, activePlan) {
 
   if (!fanEl) return;
   fanEl.innerHTML = "";
+  fanEl.classList.remove("mode-mouse", "mode-keyboard");
+  fanEl.classList.add(handInputMode === "keyboard" ? "mode-keyboard" : "mode-mouse");
 
   if (paged.slice.length === 0) {
-    fanEl.innerHTML = `<p class="sub-text" style="text-align:center; padding-top:90px;">使用できる手札カードがありません。</p>`;
+    fanEl.innerHTML = `<p class="sub-text" style="text-align:center; padding-top:110px;">使用できる「戦闘消費カード」がありません。</p>`;
     return;
   }
 
@@ -809,13 +922,15 @@ function renderBattleHandArea(selectedAlly, activePlan) {
 
   const total = paged.slice.length;
   const centerIdx = (total - 1) / 2;
-  const angleStep = total <= 1 ? 0 : Math.min(6.4, 48 / (total - 1));
-  const xStep = total <= 1 ? 0 : Math.min(92, 680 / (total - 1));
-  const curveDrop = total <= 4 ? 5.2 : 2.6;
+  const angleStep = total <= 1 ? 0 : Math.min(5.6, 44 / (total - 1));
+  const xStep = total <= 1 ? 0 : Math.min(115, 760 / (total - 1));
+  const curveDrop = total <= 4 ? 4.2 : 2.1;
 
   if (handFilterState.focusedStackIdx >= total) {
     handFilterState.focusedStackIdx = Math.max(0, total - 1);
   }
+
+  const totalUsedByAlly = (activePlan?.tempCardUids || []).length;
 
   paged.slice.forEach((stack, idx) => {
     const offset = idx - centerIdx;
@@ -829,41 +944,106 @@ function renderBattleHandArea(selectedAlly, activePlan) {
     const otherItems = stack.items.filter(
       it => ownerMap.has(it.uid) && ownerMap.get(it.uid)?.allyId !== selectedAlly?.allyId
     );
+    const freeCount = stack.items.length - otherItems.length;
+    const myUseCount = myItems.length;
+    const remainingSlots = Math.max(0, bs.consumeCardLimitPerAlly - (totalUsedByAlly - myUseCount));
+    const maxSelectable = Math.min(freeCount, remainingSlots);
 
     const statusLabel =
-      myItems.length > 0
-        ? `今ターン使用: ${myItems.length}枚`
+      myUseCount > 0
+        ? `使用中: ${myUseCount}枚`
         : otherItems.length > 0
         ? `他キャラ予約: ${otherItems.length}枚`
         : "";
 
+    const isKeyFocused = handInputMode === "keyboard" && idx === handFilterState.focusedStackIdx;
+
     const slot = document.createElement("div");
-    slot.className = `hand-arc-slot ${idx === handFilterState.focusedStackIdx ? "is-focused" : ""} ${
-      myItems.length > 0 ? "is-selected-card" : ""
+    slot.className = `hand-arc-slot ${isKeyFocused ? "is-key-focused" : ""} ${
+      myUseCount > 0 ? "is-selected-card" : ""
     }`;
     slot.style.setProperty("--arc-x", `${xPx}px`);
     slot.style.setProperty("--arc-y", `${yPx}px`);
     slot.style.setProperty("--arc-rot", `${rotDeg}deg`);
-    slot.style.zIndex = String(idx === handFilterState.focusedStackIdx ? 50 : 10 + idx);
+    slot.style.zIndex = String(isKeyFocused ? 60 : 10 + idx);
+
+    slot.addEventListener("mousemove", () => {
+      if (handInputMode !== "mouse" || handFilterState.focusedStackIdx !== idx) {
+        handInputMode = "mouse";
+        handFilterState.focusedStackIdx = idx;
+        fanEl.classList.remove("mode-keyboard");
+        fanEl.classList.add("mode-mouse");
+        fanEl.querySelectorAll(".hand-arc-slot.is-key-focused").forEach(el => {
+          el.classList.remove("is-key-focused");
+        });
+      }
+    });
 
     const cardEl = createCardElement(stack.representative, {
       stackCount: stack.items.length,
       statusLabel
     });
-
-    slot.appendChild(cardEl);
-    slot.addEventListener("click", () => {
-      handFilterState.focusedStackIdx = idx;
+    cardEl.style.cursor = "pointer";
+    cardEl.title = "クリックでカード詳細拡大表示";
+    cardEl.addEventListener("click", () => {
       inspectedStackKey = stack.key;
       renderBattleScreen();
     });
+    slot.appendChild(cardEl);
 
+    const ctrlBar = document.createElement("div");
+    ctrlBar.className = "hand-card-qty-bar";
+    ctrlBar.innerHTML = `
+      <label class="hand-card-check-label" title="チェックで使用ON/OFF">
+        <input type="checkbox" class="chk-use-card" ${myUseCount > 0 ? "checked" : ""} ${
+          maxSelectable === 0 && myUseCount === 0 ? "disabled" : ""
+        } />
+        <span>使う</span>
+      </label>
+      <div class="hand-qty-stepper">
+        <button type="button" class="hand-qty-btn btn-qty-minus" ${myUseCount <= 0 ? "disabled" : ""}>−</button>
+        <input type="number" class="hand-qty-input" min="0" max="${maxSelectable}" value="${myUseCount}" />
+        <button type="button" class="hand-qty-btn btn-qty-plus" ${myUseCount >= maxSelectable ? "disabled" : ""}>＋</button>
+      </div>
+    `;
+
+    const chkEl = ctrlBar.querySelector(".chk-use-card");
+    const numEl = ctrlBar.querySelector(".hand-qty-input");
+    const minusBtn = ctrlBar.querySelector(".btn-qty-minus");
+    const plusBtn = ctrlBar.querySelector(".btn-qty-plus");
+
+    chkEl?.addEventListener("change", e => {
+      e.stopPropagation();
+      const targetVal = e.target.checked ? Math.max(1, Math.min(1, maxSelectable)) : 0;
+      setStackUseCountForAlly(stack, selectedAlly, targetVal);
+      renderBattleScreen();
+    });
+
+    numEl?.addEventListener("change", e => {
+      e.stopPropagation();
+      setStackUseCountForAlly(stack, selectedAlly, e.target.value);
+      renderBattleScreen();
+    });
+
+    minusBtn?.addEventListener("click", e => {
+      e.stopPropagation();
+      setStackUseCountForAlly(stack, selectedAlly, myUseCount - 1);
+      renderBattleScreen();
+    });
+
+    plusBtn?.addEventListener("click", e => {
+      e.stopPropagation();
+      setStackUseCountForAlly(stack, selectedAlly, myUseCount + 1);
+      renderBattleScreen();
+    });
+
+    slot.appendChild(ctrlBar);
     fanEl.appendChild(slot);
   });
 }
 
 function renderCardInspectorOverlay(selectedAlly, activePlan) {
-  const { saveData, runState } = appState;
+  const { runState } = appState;
   const bs = runState.battleState;
   const overlay = document.getElementById("battle-card-overlay");
   const inspector = document.getElementById("battle-card-inspector");
@@ -894,60 +1074,34 @@ function renderCardInspectorOverlay(selectedAlly, activePlan) {
   }
 
   const myItems = stack.items.filter(it => ownerMap.get(it.uid)?.allyId === selectedAlly.allyId);
-  const freeItems = stack.items.filter(it => !ownerMap.has(it.uid));
-  const limitReached = (activePlan.tempCardUids || []).length >= bs.consumeCardLimitPerAlly;
-  const maxSockets = getMaxSocketsPerEquipment();
-
-  const loadout = saveData.allyLoadouts?.[selectedAlly.allyId] || {};
-  const charCards = loadout.charCardUids || [];
-
-  const equipInsertButtonsHtml = EQUIP_SLOT_KEYS.map(slotKey => {
-    const eq = resolveEquipment(getAllyEquippedItem(selectedAlly.allyId, slotKey));
-    if (!eq) return "";
-    const curCnt = (eq.socketedCardUids || []).length;
-    const isFull = curCnt >= maxSockets || freeItems.length === 0;
-    return `
-      <button type="button" class="btn btn-small btn-secondary btn-insert-to-eq"
-        data-eq-uid="${eq.uid}" ${isFull ? "disabled" : ""}>
-        ${EQUIP_SLOT_LABELS[slotKey]}「${eq.name}」へ挿入 (${curCnt}/${maxSockets})
-      </button>
-    `;
-  }).join("");
-
-  const charSlotFull = charCards.length >= maxSockets || freeItems.length === 0;
+  const otherItems = stack.items.filter(
+    it => ownerMap.has(it.uid) && ownerMap.get(it.uid)?.allyId !== selectedAlly.allyId
+  );
+  const freeCount = stack.items.length - otherItems.length;
+  const myUseCount = myItems.length;
+  const totalUsedByAlly = (activePlan.tempCardUids || []).length;
+  const remainingSlots = Math.max(0, bs.consumeCardLimitPerAlly - (totalUsedByAlly - myUseCount));
+  const maxSelectable = Math.min(freeCount, remainingSlots);
 
   inspector.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-      <strong>カード操作（対象: ${selectedAlly.name}）</strong>
+      <strong>戦闘消費カード詳細（対象: ${selectedAlly.name}）</strong>
       <button type="button" id="btn-close-inspector" class="btn btn-small btn-secondary">閉じる (Esc)</button>
     </div>
     <div id="inspector-card-preview" style="display:flex; justify-content:center; margin-bottom:12px;"></div>
-    <div class="inspector-actions-box">
-      <div class="inspector-section">
-        <div class="sub-text">① 1ターン消費して発動（今ターン使用中: ${myItems.length}枚 / 上限${bs.consumeCardLimitPerAlly}枚）</div>
-        <div style="display:flex; gap:8px;">
-          <button type="button" id="btn-insp-add-consume" class="btn btn-primary" ${
-            freeItems.length === 0 || limitReached ? "disabled" : ""
-          }>
-            ＋ 今ターン消費に追加（プラス枠1超×マイナス枠1超で大幅強化）
-          </button>
-          <button type="button" id="btn-insp-rem-consume" class="btn btn-danger" ${
-            myItems.length === 0 ? "disabled" : ""
-          }>
-            − 1枚解除
-          </button>
-        </div>
-      </div>
-      <div class="inspector-section" style="margin-top:10px;">
-        <div class="sub-text">② 戦闘中に装備スロット・キャラ枠へ直接挿入（永続強化）</div>
-        <div style="display:flex; flex-wrap:wrap; gap:6px;">
-          <button type="button" id="btn-insp-insert-char" class="btn btn-small btn-secondary" ${
-            charSlotFull ? "disabled" : ""
-          }>
-            キャラ専用枠へ挿入 (${charCards.length}/${maxSockets})
-          </button>
-          ${equipInsertButtonsHtml}
-        </div>
+    <div class="inspector-actions-box" style="display:flex; flex-direction:column; align-items:center; gap:8px;">
+      <div class="sub-text">今ターン使用枚数（上限 ${bs.consumeCardLimitPerAlly} 枚まで）</div>
+      <div style="display:flex; align-items:center; gap:10px;">
+        <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-weight:700;">
+          <input type="checkbox" id="insp-chk-use" ${myUseCount > 0 ? "checked" : ""} ${
+            maxSelectable === 0 && myUseCount === 0 ? "disabled" : ""
+          } />
+          <span>使用する</span>
+        </label>
+        <button type="button" id="insp-btn-minus" class="btn btn-small btn-danger" ${myUseCount <= 0 ? "disabled" : ""}>−</button>
+        <input type="number" id="insp-num-input" min="0" max="${maxSelectable}" value="${myUseCount}"
+          style="width:54px; text-align:center; padding:4px; border-radius:6px; border:1px solid #64748b; background:#0f172a; color:#facc15; font-weight:800;" />
+        <button type="button" id="insp-btn-plus" class="btn btn-small btn-primary" ${myUseCount >= maxSelectable ? "disabled" : ""}>＋</button>
       </div>
     </div>
   `;
@@ -961,39 +1115,25 @@ function renderCardInspectorOverlay(selectedAlly, activePlan) {
     renderBattleScreen();
   });
 
-  inspector.querySelector("#btn-insp-add-consume")?.addEventListener("click", () => {
-    if (freeItems.length === 0 || limitReached) return;
-    activePlan.tempCardUids.push(freeItems[0].uid);
+  inspector.querySelector("#insp-chk-use")?.addEventListener("change", e => {
+    const val = e.target.checked ? Math.max(1, Math.min(1, maxSelectable)) : 0;
+    setStackUseCountForAlly(stack, selectedAlly, val);
     renderBattleScreen();
   });
 
-  inspector.querySelector("#btn-insp-rem-consume")?.addEventListener("click", () => {
-    if (myItems.length === 0) return;
-    const targetUid = myItems[myItems.length - 1].uid;
-    activePlan.tempCardUids = activePlan.tempCardUids.filter(id => id !== targetUid);
+  inspector.querySelector("#insp-num-input")?.addEventListener("change", e => {
+    setStackUseCountForAlly(stack, selectedAlly, e.target.value);
     renderBattleScreen();
   });
 
-  inspector.querySelector("#btn-insp-insert-char")?.addEventListener("click", () => {
-    if (charSlotFull) return;
-    if (!Array.isArray(loadout.charCardUids)) loadout.charCardUids = [];
-    loadout.charCardUids.push(freeItems[0].uid);
-    persistSaveData();
-    inspectedStackKey = null;
+  inspector.querySelector("#insp-btn-minus")?.addEventListener("click", () => {
+    setStackUseCountForAlly(stack, selectedAlly, myUseCount - 1);
     renderBattleScreen();
   });
 
-  inspector.querySelectorAll(".btn-insert-to-eq").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const eq = saveData.ownedEquipments.find(e => e.uid === btn.dataset.eqUid);
-      if (!eq || freeItems.length === 0) return;
-      if (!Array.isArray(eq.socketedCardUids)) eq.socketedCardUids = [];
-      if (eq.socketedCardUids.length >= maxSockets) return;
-      eq.socketedCardUids.push(freeItems[0].uid);
-      persistSaveData();
-      inspectedStackKey = null;
-      renderBattleScreen();
-    });
+  inspector.querySelector("#insp-btn-plus")?.addEventListener("click", () => {
+    setStackUseCountForAlly(stack, selectedAlly, myUseCount + 1);
+    renderBattleScreen();
   });
 }
 
