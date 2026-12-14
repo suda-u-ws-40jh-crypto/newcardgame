@@ -1,10 +1,10 @@
 // ==========================================
-// js/core/state.js : グローバル状態・セーブデータ永続化・中断保存・アップグレード管理
+// js/core/state.js : グローバル状態・セーブデータ永続化・アップグレード高価格化・エンドレス持ち帰り4枚定数
 // ==========================================
 
 import { generateRandomCardInstance, ALLIES } from "./masters.js";
 
-const STORAGE_KEY = "tcg_roguelike_rpg_save_v4";
+const STORAGE_KEY = "tcg_roguelike_rpg_save_v5";
 
 export const EQUIP_SLOT_KEYS = ["weapon", "helmet", "necklace", "ring"];
 
@@ -15,43 +15,85 @@ export const EQUIP_SLOT_LABELS = {
   ring: "指輪"
 };
 
+export const ENDLESS_CARRYOVER_CARD_LIMIT = 4;
+
+export const SHOP_UPGRADE_CONFIG = {
+  consumeLimitLevel: {
+    label: "1ターンカード消費上限 +1",
+    baseCost: 650,
+    stepCost: 550
+  },
+  packCountLevel: {
+    label: "パック開封枚数 +1",
+    baseCost: 550,
+    stepCost: 480
+  },
+  socketLevel: {
+    label: "装備・キャラ専用枠 +1",
+    baseCost: 850,
+    stepCost: 750
+  },
+  luckLevel: {
+    label: "運気レベル +1（高レア率UP）",
+    baseCost: 500,
+    stepCost: 420
+  }
+};
+
+export function getShopUpgradeCost(upgradeKey) {
+  const cfg = SHOP_UPGRADE_CONFIG[upgradeKey] || { baseCost: 600, stepCost: 500 };
+  const lv = Number(appState.saveData?.upgrades?.[upgradeKey] || 0);
+  return cfg.baseCost + lv * cfg.stepCost;
+}
+
 export const appState = {
   saveData: null,
   runState: null
 };
 
 export function createInitialSaveData() {
-  // 初期デッキ：大幅強化コンボ（プラス枠-1.5 × マイナス枠-2.0）と小数緩和コンボ（マイナス枠-0.9 × -0.9）をすぐ試せる構成
   const starterCards = [
     generateRandomCardInstance({
+      forceCardType: "equip",
+      forceMinRarity: "N",
+      forcePlusStat: "physAtk",
+      forcePlusType: "pos_mult",
+      forceMinusObj: { stat: "specDef", type: "percent", value: -22 }
+    }),
+    generateRandomCardInstance({
+      forceCardType: "equip",
+      forceMinRarity: "R",
+      forcePlusStat: "specAtk",
+      forcePlusType: "pos_mult",
+      forceMinusObj: { stat: "physDef", type: "percent", value: -17 }
+    }),
+    generateRandomCardInstance({
+      forceCardType: "battle",
       forceMinRarity: "R",
       forcePlusStat: "physAtk",
-      forcePlusValue: -1.5,
-      forceMinusObj: { stat: "specDef", type: "percent", value: -30 }
+      forcePlusType: "neg_large",
+      forceMinusObj: { stat: "specDef", type: "percent", value: -28 }
     }),
     generateRandomCardInstance({
+      forceCardType: "battle",
       forceMinRarity: "R",
       forcePlusStat: "speed",
-      forcePlusValue: 1.35,
-      forceMinusObj: { stat: "physAtk", type: "mult", value: -2.0 }
+      forcePlusType: "pos_mult",
+      forceMinusObj: { stat: "physAtk", type: "mult", value: -1.25 }
     }),
     generateRandomCardInstance({
+      forceCardType: "battle",
       forceMinRarity: "N",
       forcePlusStat: "physDef",
-      forcePlusValue: 1.3,
-      forceMinusObj: { stat: "specAtk", type: "mult", value: -0.9 }
+      forcePlusType: "pos_mult",
+      forceMinusObj: { stat: "specAtk", type: "mult", value: -0.60 }
     }),
     generateRandomCardInstance({
+      forceCardType: "battle",
       forceMinRarity: "N",
       forcePlusStat: "specDef",
-      forcePlusValue: 1.3,
-      forceMinusObj: { stat: "specAtk", type: "mult", value: -0.9 }
-    }),
-    generateRandomCardInstance({
-      forceMinRarity: "SR",
-      forcePlusStat: "specAtk",
-      forcePlusValue: -1.8,
-      forceMinusObj: { stat: "physDef", type: "mult", value: -1.5 }
+      forcePlusType: "pos_mult",
+      forceMinusObj: { stat: "specAtk", type: "mult", value: -0.60 }
     })
   ];
 
@@ -151,7 +193,13 @@ export function ensureSaveDataDefaults(data) {
   }
   if (!Array.isArray(merged.ownedCards)) {
     merged.ownedCards = [...base.ownedCards];
+  } else {
+    merged.ownedCards = merged.ownedCards.map(c => ({
+      ...c,
+      cardType: c.cardType === "equip" ? "equip" : "battle"
+    }));
   }
+
   if (!Array.isArray(merged.ownedEquipments)) {
     merged.ownedEquipments = [...base.ownedEquipments];
   }
