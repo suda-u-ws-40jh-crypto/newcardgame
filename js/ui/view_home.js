@@ -1,5 +1,5 @@
 // ==========================================
-// js/ui/view_home.js : 拠点画面（ステージ・エンドレス10枚選択・パーティー・仲間解放・倉庫・合成）
+// js/ui/view_home.js : 拠点画面（倉庫2列×6行レイアウト・全軸検索バー・エンドレス戦闘用10枚選択）
 // ==========================================
 
 import {
@@ -8,7 +8,9 @@ import {
   getAllEquippedCardUids,
   getCurrentTurnConsumeLimit,
   getCurrentPackDrawCount,
-  getMaxSocketsPerEquipment
+  getMaxSocketsPerEquipment,
+  ENDLESS_CARRYOVER_CARD_LIMIT,
+  getShopUpgradeCost
 } from "../core/state.js";
 
 import {
@@ -37,6 +39,7 @@ import {
 
 const warehouseState = {
   keyword: "",
+  cardType: "all",
   rarity: "all",
   element: "all",
   plusStat: "all",
@@ -48,14 +51,54 @@ let selectedFusionBaseUid = null;
 let selectedFusionMatUid = null;
 let homeInitialized = false;
 
+function ensureHomeWarehouseStyles() {
+  if (document.getElementById("warehouse-2x6-layout-style")) return;
+  const style = document.createElement("style");
+  style.id = "warehouse-2x6-layout-style";
+  style.textContent = `
+    #owned-cards-list {
+      display: grid !important;
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      gap: 12px !important;
+      align-items: stretch !important;
+    }
+    #owned-cards-list .tcg-card {
+      width: 100% !important;
+      max-width: none !important;
+    }
+    .warehouse-search-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+      padding: 10px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      border-radius: 8px;
+      align-items: center;
+    }
+    .warehouse-search-toolbar input,
+    .warehouse-search-toolbar select {
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid #475569;
+      background: #0f172a;
+      color: #f8fafc;
+      font-size: 0.85rem;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
 export function renderHomeScreen(callbacks = {}) {
   const { saveData } = appState;
   if (!saveData) return;
 
+  ensureHomeWarehouseStyles();
+  ensureWarehouseFilterToolbar();
   syncGlobalHeaderStats();
   bindHomeStaticEvents(callbacks);
 
-  // 1. 中断セーブデータバナー
   const bannerEl = document.getElementById("suspended-run-banner");
   if (bannerEl) {
     if (saveData.suspendedRun?.runState) {
@@ -86,7 +129,6 @@ export function renderHomeScreen(callbacks = {}) {
     }
   }
 
-  // 2. ステージ一覧
   const stageListEl = document.getElementById("stage-list");
   if (stageListEl) {
     stageListEl.innerHTML = STAGES.map(st => {
@@ -119,23 +161,21 @@ export function renderHomeScreen(callbacks = {}) {
     });
   }
 
-  // 3. 強化上限サマリー
   const upgEl = document.getElementById("home-upgrades-summary");
   if (upgEl) {
     upgEl.innerHTML = `
       <h4>現在の強化・上限ステータス</h4>
       <div class="upgrades-grid-mini">
         <div>出撃パーティー上限: <strong>3 人</strong></div>
-        <div>エンドレス持ち込み枠: <strong>10 枚</strong></div>
-        <div>1ターン消費上限: <strong>${getCurrentTurnConsumeLimit()} 枚</strong></div>
-        <div>パック排出枚数: <strong>${getCurrentPackDrawCount()} 枚</strong></div>
-        <div>装備・キャラ枠上限: <strong>${getMaxSocketsPerEquipment()} 枠</strong></div>
-        <div>運気レベル: <strong>Lv.${saveData.upgrades?.luckLevel || 0}</strong></div>
+        <div>エンドレス持ち帰り枠: <strong>${ENDLESS_CARRYOVER_CARD_LIMIT} 枚</strong></div>
+        <div>1ターン消費上限: <strong>${getCurrentTurnConsumeLimit()} 枚</strong>（次:${getShopUpgradeCost("consumeLimitLevel")}G）</div>
+        <div>パック排出枚数: <strong>${getCurrentPackDrawCount()} 枚</strong>（次:${getShopUpgradeCost("packCountLevel")}G）</div>
+        <div>装備・キャラ枠上限: <strong>${getMaxSocketsPerEquipment()} 枠</strong>（次:${getShopUpgradeCost("socketLevel")}G）</div>
+        <div>運気レベル: <strong>Lv.${saveData.upgrades?.luckLevel || 0}</strong>（次:${getShopUpgradeCost("luckLevel")}G）</div>
       </div>
     `;
   }
 
-  // 4. 出撃パーティー編成（最大3人）
   const partyContainer = document.getElementById("party-slots");
   const partyAllies = (saveData.partyAllyIds || [])
     .slice(0, 3)
@@ -159,33 +199,136 @@ export function renderHomeScreen(callbacks = {}) {
     partyContainer.appendChild(emptyHint);
   }
 
-  // 5. 仲間解放・控えリスト
   renderAllyRosterTab(callbacks);
-
-  // 6. 無限倉庫（4軸検索＆ページ送り）
   renderWarehouseTab();
-
-  // 7. カード合成タブ
   renderSynthesisTab(callbacks);
 }
 
-/**
- * エンドレスモード出撃前：カード倉庫から持ち込む10枚を選択するモーダル
- */
+function ensureWarehouseFilterToolbar() {
+  const gridEl = document.getElementById("owned-cards-list");
+  if (!gridEl || document.getElementById("warehouse-custom-search-bar")) return;
+
+  const legacyKw = document.getElementById("filter-card-keyword");
+  if (legacyKw && legacyKw.parentElement && legacyKw.parentElement !== gridEl.parentElement) {
+    legacyKw.parentElement.style.display = "none";
+  }
+
+  const bar = document.createElement("div");
+  bar.id = "warehouse-custom-search-bar";
+  bar.className = "warehouse-search-toolbar";
+  bar.innerHTML = `
+    <input type="text" id="wh-search-keyword" placeholder="キーワード検索..." value="${warehouseState.keyword}" />
+    <select id="wh-search-type">
+      <option value="all">種別: 全て</option>
+      <option value="equip">🛡️ 装備専用</option>
+      <option value="battle">⚔️ 戦闘消費</option>
+    </select>
+    <select id="wh-search-rarity">
+      <option value="all">レア度: 全て</option>
+      <option value="UR">UR</option>
+      <option value="SR">SR</option>
+      <option value="R">R</option>
+      <option value="N">N</option>
+    </select>
+    <select id="wh-search-element">
+      <option value="all">属性: 全て</option>
+      <option value="fire">🔥 火</option>
+      <option value="water">💧 水</option>
+      <option value="wind">🍃 風</option>
+      <option value="light">✨ 光</option>
+      <option value="dark">🌙 闇</option>
+      <option value="none">⚪ 無</option>
+    </select>
+    <select id="wh-search-plus">
+      <option value="all">プラス効果: 全て</option>
+      <option value="maxHp">▲ 最大HP</option>
+      <option value="physAtk">▲ 物攻</option>
+      <option value="specAtk">▲ 特攻</option>
+      <option value="physDef">▲ 物防</option>
+      <option value="specDef">▲ 特防</option>
+      <option value="speed">▲ 速度</option>
+    </select>
+    <select id="wh-search-minus">
+      <option value="all">マイナス効果: 全て</option>
+      <option value="maxHp">▼ 最大HP</option>
+      <option value="physAtk">▼ 物攻</option>
+      <option value="specAtk">▼ 特攻</option>
+      <option value="physDef">▼ 物防</option>
+      <option value="specDef">▼ 特防</option>
+      <option value="speed">▼ 速度</option>
+      <option value="percent">▼ 割合弱体化(%)</option>
+      <option value="mult">▼ 負の乗算(×)</option>
+    </select>
+    <button type="button" id="wh-search-reset" class="btn btn-small btn-secondary">リセット</button>
+  `;
+
+  gridEl.parentElement.insertBefore(bar, gridEl);
+
+  bar.querySelector("#wh-search-keyword")?.addEventListener("input", e => {
+    warehouseState.keyword = e.target.value;
+    warehouseState.page = 1;
+    renderWarehouseTab();
+  });
+  bar.querySelector("#wh-search-type")?.addEventListener("change", e => {
+    warehouseState.cardType = e.target.value;
+    warehouseState.page = 1;
+    renderWarehouseTab();
+  });
+  bar.querySelector("#wh-search-rarity")?.addEventListener("change", e => {
+    warehouseState.rarity = e.target.value;
+    warehouseState.page = 1;
+    renderWarehouseTab();
+  });
+  bar.querySelector("#wh-search-element")?.addEventListener("change", e => {
+    warehouseState.element = e.target.value;
+    warehouseState.page = 1;
+    renderWarehouseTab();
+  });
+  bar.querySelector("#wh-search-plus")?.addEventListener("change", e => {
+    warehouseState.plusStat = e.target.value;
+    warehouseState.page = 1;
+    renderWarehouseTab();
+  });
+  bar.querySelector("#wh-search-minus")?.addEventListener("change", e => {
+    warehouseState.minusStat = e.target.value;
+    warehouseState.page = 1;
+    renderWarehouseTab();
+  });
+  bar.querySelector("#wh-search-reset")?.addEventListener("click", () => {
+    warehouseState.keyword = "";
+    warehouseState.cardType = "all";
+    warehouseState.rarity = "all";
+    warehouseState.element = "all";
+    warehouseState.plusStat = "all";
+    warehouseState.minusStat = "all";
+    warehouseState.page = 1;
+
+    bar.querySelector("#wh-search-keyword").value = "";
+    bar.querySelector("#wh-search-type").value = "all";
+    bar.querySelector("#wh-search-rarity").value = "all";
+    bar.querySelector("#wh-search-element").value = "all";
+    bar.querySelector("#wh-search-plus").value = "all";
+    bar.querySelector("#wh-search-minus").value = "all";
+    renderWarehouseTab();
+  });
+}
+
 function openEndlessDeckSelectionModal(callbacks) {
   const { saveData } = appState;
   const MAX_DECK_CARDS = 10;
   const equippedSet = new Set(getAllEquippedCardUids());
-  const freeCards = (saveData.ownedCards || []).filter(c => !equippedSet.has(c.uid));
+  const freeBattleCards = (saveData.ownedCards || []).filter(
+    c => !equippedSet.has(c.uid) && (c.cardType || "battle") === "battle"
+  );
 
   const selectedUids = new Set();
   let filterKeyword = "";
   let filterRarity = "all";
   let filterElement = "all";
 
-  openModal(`♾️ エンドレス深淵：倉庫から持ち込むカード選択（最大${MAX_DECK_CARDS}枚）`, (bodyEl, close) => {
+  openModal(`♾️ エンドレス深淵：戦闘消費カードの持ち込み選択（最大${MAX_DECK_CARDS}枚）`, (bodyEl, close) => {
     const renderModalContent = () => {
-      const filtered = freeCards.filter(c => {
+      const filtered = freeBattleCards.filter(c => {
         if (filterRarity !== "all" && c.rarity !== filterRarity) return false;
         if (filterElement !== "all" && c.element !== filterElement) return false;
         if (filterKeyword) {
@@ -199,7 +342,7 @@ function openEndlessDeckSelectionModal(callbacks) {
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px; padding:10px; background:rgba(15,23,42,0.75); border-radius:8px; border:1px solid rgba(56,189,248,0.4);">
           <div>
             <strong>持ち込み選択中: <span style="color:#38bdf8; font-size:1.15rem;">${selectedUids.size}</span> / ${MAX_DECK_CARDS} 枚</strong>
-            <div class="sub-text" style="margin:2px 0 0 0;">※装備スロットに装着中のカードは別途有効です。未装備の倉庫カードから最大10枚まで持ち込めます。</div>
+            <div class="sub-text" style="margin:2px 0 0 0;">※エンドレスモード終了時に持ち帰ることができる獲得カードは最大 <strong>${ENDLESS_CARRYOVER_CARD_LIMIT} 枚</strong> です。</div>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button type="button" id="btn-endless-auto-pick" class="btn btn-small btn-secondary">上位10枚自動選択</button>
@@ -233,7 +376,7 @@ function openEndlessDeckSelectionModal(callbacks) {
 
       const grid = bodyEl.querySelector("#endless-deck-grid");
       if (filtered.length === 0) {
-        grid.innerHTML = `<p class="sub-text">選択できる未装備カードがありません（このまま0枚でも出撃可能です）。</p>`;
+        grid.innerHTML = `<p class="sub-text">選択できる「戦闘消費カード」がありません（このまま0枚でも出撃可能です）。</p>`;
       } else {
         for (const c of filtered) {
           const isPicked = selectedUids.has(c.uid);
@@ -243,7 +386,6 @@ function openEndlessDeckSelectionModal(callbacks) {
           cardEl.style.cursor = "pointer";
           if (isPicked) {
             cardEl.style.outline = "2px solid #38bdf8";
-            cardEl.style.transform = "translateY(-2px)";
           }
           cardEl.addEventListener("click", () => {
             if (selectedUids.has(c.uid)) {
@@ -276,7 +418,7 @@ function openEndlessDeckSelectionModal(callbacks) {
 
       bodyEl.querySelector("#btn-endless-auto-pick")?.addEventListener("click", () => {
         const rarityRank = { UR: 4, SR: 3, R: 2, N: 1 };
-        const sorted = [...freeCards].sort(
+        const sorted = [...freeBattleCards].sort(
           (a, b) => (rarityRank[b.rarity] || 0) - (rarityRank[a.rarity] || 0)
         );
         selectedUids.clear();
@@ -324,53 +466,6 @@ function bindHomeStaticEvents(callbacks) {
       return;
     }
     openEndlessDeckSelectionModal(callbacks);
-  });
-
-  document.getElementById("filter-card-keyword")?.addEventListener("input", e => {
-    warehouseState.keyword = e.target.value;
-    warehouseState.page = 1;
-    renderWarehouseTab();
-  });
-
-  document.getElementById("filter-card-rarity")?.addEventListener("change", e => {
-    warehouseState.rarity = e.target.value;
-    warehouseState.page = 1;
-    renderWarehouseTab();
-  });
-
-  document.getElementById("filter-card-element")?.addEventListener("change", e => {
-    warehouseState.element = e.target.value;
-    warehouseState.page = 1;
-    renderWarehouseTab();
-  });
-
-  document.getElementById("filter-card-plus")?.addEventListener("change", e => {
-    warehouseState.plusStat = e.target.value;
-    warehouseState.page = 1;
-    renderWarehouseTab();
-  });
-
-  document.getElementById("filter-card-minus")?.addEventListener("change", e => {
-    warehouseState.minusStat = e.target.value;
-    warehouseState.page = 1;
-    renderWarehouseTab();
-  });
-
-  document.getElementById("btn-reset-warehouse-filter")?.addEventListener("click", () => {
-    warehouseState.keyword = "";
-    warehouseState.rarity = "all";
-    warehouseState.element = "all";
-    warehouseState.plusStat = "all";
-    warehouseState.minusStat = "all";
-    warehouseState.page = 1;
-
-    const kwEl = document.getElementById("filter-card-keyword");
-    if (kwEl) kwEl.value = "";
-    ["filter-card-rarity", "filter-card-element", "filter-card-plus", "filter-card-minus"].forEach(id => {
-      const sel = document.getElementById(id);
-      if (sel) sel.value = "all";
-    });
-    renderWarehouseTab();
   });
 
   document.getElementById("btn-warehouse-prev-page")?.addEventListener("click", () => {
@@ -472,20 +567,20 @@ function renderWarehouseTab() {
   warehouseState.page = paged.currentPage;
 
   if (indicatorEl) {
-    indicatorEl.textContent = `${paged.currentPage} / ${paged.totalPages} ページ (全${(saveData.ownedCards || []).length}枚 / ${filtered.length}種)`;
+    indicatorEl.textContent = `${paged.currentPage} / ${paged.totalPages} ページ（2列×6行表示 ／ 全${(saveData.ownedCards || []).length}枚・${filtered.length}種）`;
   }
   if (prevBtn) prevBtn.disabled = paged.currentPage <= 1;
   if (nextBtn) nextBtn.disabled = paged.currentPage >= paged.totalPages;
 
   gridEl.innerHTML = "";
   if (paged.slice.length === 0) {
-    gridEl.innerHTML = `<p class="sub-text">条件に一致するカードがありません。</p>`;
+    gridEl.innerHTML = `<p class="sub-text" style="grid-column: 1 / -1;">条件に一致するカードがありません。</p>`;
     return;
   }
 
   for (const st of paged.slice) {
     const equippedCount = st.items.filter(it => equippedSet.has(it.uid)).length;
-    const statusLabel = equippedCount > 0 ? `装備中: ${equippedCount}/${st.items.length}枚` : "";
+    const statusLabel = equippedCount > 0 ? `装着中: ${equippedCount}/${st.items.length}枚` : "";
     const cardEl = createCardElement(st.representative, {
       stackCount: st.items.length,
       statusLabel
@@ -526,7 +621,7 @@ function renderSynthesisTab(callbacks) {
         </div>
         <div class="fusion-plus-sign">＋</div>
         <div class="fusion-slot-box">
-          <div class="sub-text">② 素材カード（消費）</div>
+          <div class="sub-text">② 素材カード（同種のみ）</div>
           <div id="fusion-mat-slot"></div>
         </div>
         <div class="fusion-plus-sign">＝</div>
@@ -545,7 +640,7 @@ function renderSynthesisTab(callbacks) {
         </div>
       </div>
     </div>
-    <h4 style="margin:12px 0 6px 0;">未装備カード一覧（クリックでベース／素材にセット）</h4>
+    <h4 style="margin:12px 0 6px 0;">未装備カード一覧（同じ種類同士で合成可能）</h4>
     <div id="fusion-pool-grid" class="card-grid"></div>
   `;
 
