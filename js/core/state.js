@@ -1,10 +1,10 @@
 // ==========================================
-// js/core/state.js : グローバル状態・セーブデータ永続化・アップグレード高価格化・エンドレス持ち帰り4枚定数
+// js/core/state.js : グローバル状態・セーブデータ永続化・アップグレード・エンドレス定数
 // ==========================================
 
 import { generateRandomCardInstance, ALLIES } from "./masters.js";
 
-const STORAGE_KEY = "tcg_roguelike_rpg_save_v5";
+const STORAGE_KEY = "tcg_roguelike_rpg_save_v6";
 
 export const EQUIP_SLOT_KEYS = ["weapon", "helmet", "necklace", "ring"];
 
@@ -55,45 +55,45 @@ export function createInitialSaveData() {
   const starterCards = [
     generateRandomCardInstance({
       forceCardType: "equip",
-      forceMinRarity: "N",
+      forceRarity: "N",
       forcePlusStat: "physAtk",
       forcePlusType: "pos_mult",
-      forceMinusObj: { stat: "specDef", type: "percent", value: -22 }
+      forceMinusObj: { stat: "specDef", type: "percent", value: -6 }
     }),
     generateRandomCardInstance({
       forceCardType: "equip",
-      forceMinRarity: "R",
+      forceRarity: "R",
       forcePlusStat: "specAtk",
       forcePlusType: "pos_mult",
-      forceMinusObj: { stat: "physDef", type: "percent", value: -17 }
+      forceMinusObj: { stat: "physDef", type: "percent", value: -10 }
     }),
     generateRandomCardInstance({
       forceCardType: "battle",
-      forceMinRarity: "R",
+      forceRarity: "R",
       forcePlusStat: "physAtk",
       forcePlusType: "neg_large",
-      forceMinusObj: { stat: "specDef", type: "percent", value: -28 }
+      forceMinusObj: { stat: "specDef", type: "percent", value: -18 }
     }),
     generateRandomCardInstance({
       forceCardType: "battle",
-      forceMinRarity: "R",
+      forceRarity: "R",
       forcePlusStat: "speed",
       forcePlusType: "pos_mult",
-      forceMinusObj: { stat: "physAtk", type: "mult", value: -1.25 }
+      forceMinusObj: { stat: "physAtk", type: "mult", value: -1.16 }
     }),
     generateRandomCardInstance({
       forceCardType: "battle",
-      forceMinRarity: "N",
+      forceRarity: "N",
       forcePlusStat: "physDef",
       forcePlusType: "pos_mult",
-      forceMinusObj: { stat: "specAtk", type: "mult", value: -0.60 }
+      forceMinusObj: { stat: "specAtk", type: "mult", value: -0.25 }
     }),
     generateRandomCardInstance({
       forceCardType: "battle",
-      forceMinRarity: "N",
+      forceRarity: "N",
       forcePlusStat: "specDef",
       forcePlusType: "pos_mult",
-      forceMinusObj: { stat: "specAtk", type: "mult", value: -0.60 }
+      forceMinusObj: { stat: "specAtk", type: "mult", value: -0.25 }
     })
   ];
 
@@ -163,34 +163,24 @@ export function createInitialSaveData() {
 
 export function ensureSaveDataDefaults(data) {
   const base = createInitialSaveData();
-  const merged = {
-    ...base,
-    ...(data || {})
-  };
+  const merged = { ...base, ...(data || {}) };
 
   merged.gold = Number(merged.gold ?? 400);
 
   const validAllyIds = new Set(ALLIES.map(a => a.id));
-
   const rawUnlocked = Array.isArray(merged.unlockedAllyIds) ? merged.unlockedAllyIds : [];
   const cleanedUnlocked = rawUnlocked.filter(id => validAllyIds.has(id));
   for (const defId of base.unlockedAllyIds) {
-    if (!cleanedUnlocked.includes(defId)) {
-      cleanedUnlocked.push(defId);
-    }
+    if (!cleanedUnlocked.includes(defId)) cleanedUnlocked.push(defId);
   }
   merged.unlockedAllyIds = cleanedUnlocked;
 
   const rawParty = Array.isArray(merged.partyAllyIds) ? merged.partyAllyIds : [];
   let cleanedParty = rawParty.filter(id => validAllyIds.has(id));
-  if (cleanedParty.length === 0) {
-    cleanedParty = base.unlockedAllyIds.slice(0, 3);
-  }
+  if (cleanedParty.length === 0) cleanedParty = base.unlockedAllyIds.slice(0, 3);
   merged.partyAllyIds = cleanedParty.slice(0, 3);
 
-  if (!Array.isArray(merged.clearedStageIds)) {
-    merged.clearedStageIds = [];
-  }
+  if (!Array.isArray(merged.clearedStageIds)) merged.clearedStageIds = [];
   if (!Array.isArray(merged.ownedCards)) {
     merged.ownedCards = [...base.ownedCards];
   } else {
@@ -242,8 +232,7 @@ export function loadSaveData() {
       persistSaveData();
       return appState.saveData;
     }
-    const parsed = JSON.parse(raw);
-    appState.saveData = ensureSaveDataDefaults(parsed);
+    appState.saveData = ensureSaveDataDefaults(JSON.parse(raw));
     return appState.saveData;
   } catch {
     appState.saveData = createInitialSaveData();
