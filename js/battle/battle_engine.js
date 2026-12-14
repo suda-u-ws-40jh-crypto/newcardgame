@@ -1,11 +1,12 @@
 // ==========================================
-// js/battle/battle_engine.js : 探索開始・敵生成・行動順・ターン実行・攻撃力マイナス時敵HP回復・WAVE進行
+// js/battle/battle_engine.js : 探索開始・エンドレス持ち帰り4枚制限・ターン実行・WAVE進行
 // ==========================================
 
 import {
   appState,
   persistSaveData,
-  getCurrentTurnConsumeLimit
+  getCurrentTurnConsumeLimit,
+  ENDLESS_CARRYOVER_CARD_LIMIT
 } from "../core/state.js";
 
 import {
@@ -51,6 +52,41 @@ export function resumeSuspendedRun() {
   if (!saveData?.suspendedRun?.runState) return false;
   appState.runState = JSON.parse(JSON.stringify(saveData.suspendedRun.runState));
   return true;
+}
+
+export function finalizeEndlessCarryoverCards(selectedUids = null) {
+  const { saveData, runState } = appState;
+  if (!saveData || !runState || !runState.isEndless) return [];
+
+  const obtained = Array.isArray(runState.runObtainedCards) ? runState.runObtainedCards : [];
+  if (obtained.length === 0) return [];
+
+  const obtainedUidSet = new Set(obtained.map(c => c.uid));
+  const rarityRank = { UR: 4, SR: 3, R: 2, N: 1 };
+
+  let keptUids;
+  if (Array.isArray(selectedUids) && selectedUids.length > 0) {
+    keptUids = selectedUids
+      .filter(uid => obtainedUidSet.has(uid))
+      .slice(0, ENDLESS_CARRYOVER_CARD_LIMIT);
+  } else {
+    keptUids = [...obtained]
+      .sort((a, b) => (rarityRank[b.rarity] || 0) - (rarityRank[a.rarity] || 0))
+      .slice(0, ENDLESS_CARRYOVER_CARD_LIMIT)
+      .map(c => c.uid);
+  }
+
+  const keptSet = new Set(keptUids);
+  const discardedUids = new Set(
+    obtained.filter(c => !keptSet.has(c.uid)).map(c => c.uid)
+  );
+
+  if (discardedUids.size > 0) {
+    saveData.ownedCards = (saveData.ownedCards || []).filter(c => !discardedUids.has(c.uid));
+  }
+  runState.runObtainedCards = obtained.filter(c => keptSet.has(c.uid));
+  persistSaveData();
+  return runState.runObtainedCards;
 }
 
 function initializeRunSession({
@@ -103,6 +139,7 @@ function initializeRunSession({
   appState.runState = {
     stageId,
     isEndless,
+    endlessCarryoverLimit: ENDLESS_CARRYOVER_CARD_LIMIT,
     endlessDeckCardUids: isEndless ? [...(endlessDeckCardUids || [])] : null,
     selectedBattleAllyId: allies[0]?.allyId || null,
     earnedGold: 0,
@@ -123,8 +160,8 @@ function initializeRunSession({
       enemies,
       lastTurnFeed: [
         isEndless
-          ? `♾️ エンドレス深淵開始！（持ち込み手札 ${endlessDeckCardUids?.length || 0} 枚）プラス枠(1超負乗算) × マイナス枠(1超負乗算)で大幅強化！`
-          : "戦闘開始！プラス枠(1超負乗算) × マイナス枠(1超負乗算)で大幅強化！攻撃力がマイナスのまま攻撃すると敵のHPを回復してしまうので注意！"
+          ? `♾️ エンドレス深淵開始！（持ち込み ${endlessDeckCardUids?.length || 0} 枚 ／ 終了時持ち帰り上限 ${ENDLESS_CARRYOVER_CARD_LIMIT} 枚）`
+          : "戦闘開始！手札下のチェックボタンや数値入力で使用する「戦闘消費カード」と枚数を指定してください。"
       ],
       logs: [
         {
@@ -373,7 +410,6 @@ export function executeBattleTurn() {
           const dmgResult = calculateSkillDamage(eff, skill, enemy.stats, elemMult);
 
           if (dmgResult.isEnemyHeal) {
-            // 攻撃力がマイナスのため、マイナス分だけ敵のHPを回復
             const healAmt = dmgResult.healAmount;
             enemy.currentHp = Math.min(enemy.maxHp, enemy.currentHp + healAmt);
 
@@ -460,6 +496,9 @@ export function executeBattleTurn() {
   } else if (allAlliesDead || bs.turn > bs.maxTurns) {
     bs.status = "defeat";
     outcome = bs.turn > bs.maxTurns && !allAlliesDead ? "turn_limit_over" : "defeat";
+    if (runState.isEndless) {
+      finalizeEndlessCarryoverCards();
+    }
   }
 
   persistSaveData();
