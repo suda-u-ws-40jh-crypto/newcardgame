@@ -1,5 +1,5 @@
 // ==========================================
-// js/battle/battle_engine.js : 探索開始・エンドレス持ち帰り4枚制限・ターン実行・WAVE進行
+// js/battle/battle_engine.js : 探索開始・エンドレス持ち帰り4枚・1WAVEクリア時死亡キャラ復活
 // ==========================================
 
 import {
@@ -12,6 +12,7 @@ import {
 import {
   STAGES,
   ENEMY_TEMPLATES,
+  RARITIES,
   findCharacterMaster,
   getSkillMaster,
   getRoleMaster,
@@ -62,7 +63,6 @@ export function finalizeEndlessCarryoverCards(selectedUids = null) {
   if (obtained.length === 0) return [];
 
   const obtainedUidSet = new Set(obtained.map(c => c.uid));
-  const rarityRank = { UR: 4, SR: 3, R: 2, N: 1 };
 
   let keptUids;
   if (Array.isArray(selectedUids) && selectedUids.length > 0) {
@@ -71,7 +71,7 @@ export function finalizeEndlessCarryoverCards(selectedUids = null) {
       .slice(0, ENDLESS_CARRYOVER_CARD_LIMIT);
   } else {
     keptUids = [...obtained]
-      .sort((a, b) => (rarityRank[b.rarity] || 0) - (rarityRank[a.rarity] || 0))
+      .sort((a, b) => RARITIES.indexOf(b.rarity || "N") - RARITIES.indexOf(a.rarity || "N"))
       .slice(0, ENDLESS_CARRYOVER_CARD_LIMIT)
       .map(c => c.uid);
   }
@@ -367,8 +367,7 @@ export function executeBattleTurn() {
           });
         }
       } else if (skill.category === "buff") {
-        const targets =
-          skill.target === "self" ? [ally] : bs.allies.filter(a => a.currentHp > 0);
+        const targets = skill.target === "self" ? [ally] : bs.allies.filter(a => a.currentHp > 0);
         for (const t of targets) {
           if (!t.tempModifiers) {
             t.tempModifiers = { maxHp: 1, physAtk: 1, specAtk: 1, physDef: 1, specDef: 1, speed: 1 };
@@ -412,7 +411,6 @@ export function executeBattleTurn() {
           if (dmgResult.isEnemyHeal) {
             const healAmt = dmgResult.healAmount;
             enemy.currentHp = Math.min(enemy.maxHp, enemy.currentHp + healAmt);
-
             const msg = `💚【攻撃力マイナス反転】${ally.name} の「${skill.name}」▶ ${enemy.name} のHPが ${healAmt} 回復してしまった！`;
             bs.logs.push({ type: "heal", text: msg });
             turnFeed.push(msg);
@@ -428,7 +426,6 @@ export function executeBattleTurn() {
           } else {
             const dmg = dmgResult.damage;
             enemy.currentHp = Math.max(0, enemy.currentHp - dmg);
-
             const isCrit = elemMult > 1.0;
             const msg = `⚔️ ${ally.name} の「${skill.name}」▶ ${enemy.name} に ${dmg} ダメージ！${
               elemMult > 1 ? "（弱点！）" : ""
@@ -516,11 +513,20 @@ export function advanceToNextWave() {
   bs.enemies = generateWaveEnemies(bs.waveNumber, runState.isEndless, bs.maxTurns);
 
   for (const ally of bs.allies) {
-    if (ally.currentHp > 0) {
-      const eff = computeAllyEffectiveStats(ally, []);
-      ally.maxHp = eff.maxHp;
+    const eff = computeAllyEffectiveStats(ally, []);
+    ally.maxHp = eff.maxHp;
+
+    if (ally.currentHp <= 0) {
+      // 1WAVEクリア時に死亡キャラクターを復活（最大HPの50%で蘇生）
+      ally.currentHp = Math.max(1, Math.round(ally.maxHp * 0.5));
+      bs.logs.push({
+        type: "heal",
+        text: `✨ WAVEクリアの加護により ${ally.name} が復活した！（HP: ${ally.currentHp}/${ally.maxHp}）`
+      });
+    } else {
       ally.currentHp = Math.min(ally.maxHp, ally.currentHp + Math.round(ally.maxHp * 0.25));
     }
+
     const plan = runState.plannedActions[ally.allyId];
     if (plan) {
       plan.targetEnemyUid = bs.enemies[0]?.uid || null;
