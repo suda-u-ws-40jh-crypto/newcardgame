@@ -1,5 +1,5 @@
 // ==========================================
-// js/ui/view_home.js : 拠点画面（倉庫2列×6行レイアウト・全軸検索バー・エンドレス戦闘用10枚選択）
+// js/ui/view_home.js : 拠点画面（倉庫2列×6行・全軸検索バー・9段階レアリティ対応）
 // ==========================================
 
 import {
@@ -16,6 +16,7 @@ import {
 import {
   STAGES,
   ALLIES,
+  RARITIES,
   findCharacterMaster
 } from "../core/masters.js";
 
@@ -50,6 +51,14 @@ const warehouseState = {
 let selectedFusionBaseUid = null;
 let selectedFusionMatUid = null;
 let homeInitialized = false;
+
+function buildRarityOptionsHtml(selectedVal = "all", prefix = "レア度: 全て") {
+  const opts = [`<option value="all" ${selectedVal === "all" ? "selected" : ""}>${prefix}</option>`];
+  for (const r of RARITIES) {
+    opts.push(`<option value="${r}" ${selectedVal === r ? "selected" : ""}>${r}</option>`);
+  }
+  return opts.join("");
+}
 
 function ensureHomeWarehouseStyles() {
   if (document.getElementById("warehouse-2x6-layout-style")) return;
@@ -224,11 +233,7 @@ function ensureWarehouseFilterToolbar() {
       <option value="battle">⚔️ 戦闘消費</option>
     </select>
     <select id="wh-search-rarity">
-      <option value="all">レア度: 全て</option>
-      <option value="UR">UR</option>
-      <option value="SR">SR</option>
-      <option value="R">R</option>
-      <option value="N">N</option>
+      ${buildRarityOptionsHtml(warehouseState.rarity, "レア度: 全て")}
     </select>
     <select id="wh-search-element">
       <option value="all">属性: 全て</option>
@@ -257,7 +262,7 @@ function ensureWarehouseFilterToolbar() {
       <option value="specDef">▼ 特防</option>
       <option value="speed">▼ 速度</option>
       <option value="percent">▼ 割合弱体化(%)</option>
-      <option value="mult">▼ 負の乗算(×)</option>
+      <option value="mult">▼ 負の乗算(✕-% / ×)</option>
     </select>
     <button type="button" id="wh-search-reset" class="btn btn-small btn-secondary">リセット</button>
   `;
@@ -342,7 +347,7 @@ function openEndlessDeckSelectionModal(callbacks) {
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px; padding:10px; background:rgba(15,23,42,0.75); border-radius:8px; border:1px solid rgba(56,189,248,0.4);">
           <div>
             <strong>持ち込み選択中: <span style="color:#38bdf8; font-size:1.15rem;">${selectedUids.size}</span> / ${MAX_DECK_CARDS} 枚</strong>
-            <div class="sub-text" style="margin:2px 0 0 0;">※エンドレスモード終了時に持ち帰ることができる獲得カードは最大 <strong>${ENDLESS_CARRYOVER_CARD_LIMIT} 枚</strong> です。</div>
+            <div class="sub-text" style="margin:2px 0 0 0;">※終了時に持ち帰ることができる獲得カードは最大 <strong>${ENDLESS_CARRYOVER_CARD_LIMIT} 枚</strong> です。</div>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button type="button" id="btn-endless-auto-pick" class="btn btn-small btn-secondary">上位10枚自動選択</button>
@@ -355,11 +360,7 @@ function openEndlessDeckSelectionModal(callbacks) {
         <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
           <input type="text" id="endless-deck-kw" placeholder="カード名・効果検索" value="${filterKeyword}" style="padding:5px 8px; border-radius:6px; border:1px solid #475569; background:#0f172a; color:#f8fafc;" />
           <select id="endless-deck-rarity" style="padding:5px 8px; border-radius:6px; border:1px solid #475569; background:#0f172a; color:#f8fafc;">
-            <option value="all" ${filterRarity === "all" ? "selected" : ""}>レアリティ: 全て</option>
-            <option value="UR" ${filterRarity === "UR" ? "selected" : ""}>UR</option>
-            <option value="SR" ${filterRarity === "SR" ? "selected" : ""}>SR</option>
-            <option value="R" ${filterRarity === "R" ? "selected" : ""}>R</option>
-            <option value="N" ${filterRarity === "N" ? "selected" : ""}>N</option>
+            ${buildRarityOptionsHtml(filterRarity, "レアリティ: 全て")}
           </select>
           <select id="endless-deck-elem" style="padding:5px 8px; border-radius:6px; border:1px solid #475569; background:#0f172a; color:#f8fafc;">
             <option value="all" ${filterElement === "all" ? "selected" : ""}>属性: 全て</option>
@@ -380,13 +381,9 @@ function openEndlessDeckSelectionModal(callbacks) {
       } else {
         for (const c of filtered) {
           const isPicked = selectedUids.has(c.uid);
-          const cardEl = createCardElement(c, {
-            statusLabel: isPicked ? "持ち込み選択中 ✓" : ""
-          });
+          const cardEl = createCardElement(c, { statusLabel: isPicked ? "持ち込み選択中 ✓" : "" });
           cardEl.style.cursor = "pointer";
-          if (isPicked) {
-            cardEl.style.outline = "2px solid #38bdf8";
-          }
+          if (isPicked) cardEl.style.outline = "2px solid #38bdf8";
           cardEl.addEventListener("click", () => {
             if (selectedUids.has(c.uid)) {
               selectedUids.delete(c.uid);
@@ -417,14 +414,11 @@ function openEndlessDeckSelectionModal(callbacks) {
       });
 
       bodyEl.querySelector("#btn-endless-auto-pick")?.addEventListener("click", () => {
-        const rarityRank = { UR: 4, SR: 3, R: 2, N: 1 };
         const sorted = [...freeBattleCards].sort(
-          (a, b) => (rarityRank[b.rarity] || 0) - (rarityRank[a.rarity] || 0)
+          (a, b) => RARITIES.indexOf(b.rarity || "N") - RARITIES.indexOf(a.rarity || "N")
         );
         selectedUids.clear();
-        for (const item of sorted.slice(0, MAX_DECK_CARDS)) {
-          selectedUids.add(item.uid);
-        }
+        for (const item of sorted.slice(0, MAX_DECK_CARDS)) selectedUids.add(item.uid);
         renderModalContent();
       });
 
@@ -436,9 +430,7 @@ function openEndlessDeckSelectionModal(callbacks) {
       bodyEl.querySelector("#btn-endless-confirm-launch")?.addEventListener("click", () => {
         const chosen = Array.from(selectedUids);
         close();
-        if (callbacks.onStartEndless) {
-          callbacks.onStartEndless(chosen);
-        }
+        if (callbacks.onStartEndless) callbacks.onStartEndless(chosen);
       });
     };
 
@@ -455,8 +447,7 @@ function bindHomeStaticEvents(callbacks) {
       document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
       document.querySelectorAll(".tab-content").forEach(c => c.classList.remove("active"));
       btn.classList.add("active");
-      const targetId = btn.dataset.tab;
-      document.getElementById(targetId)?.classList.add("active");
+      document.getElementById(btn.dataset.tab)?.classList.add("active");
     });
   });
 
@@ -530,9 +521,7 @@ function renderAllyRosterTab(callbacks) {
       }
       saveData.gold -= cost;
       saveData.unlockedAllyIds.push(id);
-      if (saveData.partyAllyIds.length < 3) {
-        saveData.partyAllyIds.push(id);
-      }
+      if (saveData.partyAllyIds.length < 3) saveData.partyAllyIds.push(id);
       persistSaveData();
       renderHomeScreen(callbacks);
     });
@@ -581,11 +570,9 @@ function renderWarehouseTab() {
   for (const st of paged.slice) {
     const equippedCount = st.items.filter(it => equippedSet.has(it.uid)).length;
     const statusLabel = equippedCount > 0 ? `装着中: ${equippedCount}/${st.items.length}枚` : "";
-    const cardEl = createCardElement(st.representative, {
-      stackCount: st.items.length,
-      statusLabel
-    });
-    gridEl.appendChild(cardEl);
+    gridEl.appendChild(
+      createCardElement(st.representative, { stackCount: st.items.length, statusLabel })
+    );
   }
 }
 
@@ -615,20 +602,11 @@ function renderSynthesisTab(callbacks) {
   container.innerHTML = `
     <div class="fusion-workbench">
       <div class="fusion-slots-row">
-        <div class="fusion-slot-box">
-          <div class="sub-text">① 強化ベースカード</div>
-          <div id="fusion-base-slot"></div>
-        </div>
+        <div class="fusion-slot-box"><div class="sub-text">① 強化ベースカード</div><div id="fusion-base-slot"></div></div>
         <div class="fusion-plus-sign">＋</div>
-        <div class="fusion-slot-box">
-          <div class="sub-text">② 素材カード（同種のみ）</div>
-          <div id="fusion-mat-slot"></div>
-        </div>
+        <div class="fusion-slot-box"><div class="sub-text">② 素材カード（同種のみ）</div><div id="fusion-mat-slot"></div></div>
         <div class="fusion-plus-sign">＝</div>
-        <div class="fusion-slot-box">
-          <div class="sub-text">③ 合成結果プレビュー</div>
-          <div id="fusion-preview-slot"></div>
-        </div>
+        <div class="fusion-slot-box"><div class="sub-text">③ 合成結果プレビュー</div><div id="fusion-preview-slot"></div></div>
       </div>
       <div style="display:flex; justify-content:space-between; align-items:center; margin-top:10px;">
         <span>合成費用: <strong>${baseCard ? `${cost} G` : "-"}</strong></span>
@@ -668,15 +646,10 @@ function renderSynthesisTab(callbacks) {
       const cardEl = createCardElement(c, { statusLabel });
       cardEl.style.cursor = "pointer";
       cardEl.addEventListener("click", () => {
-        if (isBase) {
-          selectedFusionBaseUid = null;
-        } else if (isMat) {
-          selectedFusionMatUid = null;
-        } else if (!selectedFusionBaseUid) {
-          selectedFusionBaseUid = c.uid;
-        } else {
-          selectedFusionMatUid = c.uid;
-        }
+        if (isBase) selectedFusionBaseUid = null;
+        else if (isMat) selectedFusionMatUid = null;
+        else if (!selectedFusionBaseUid) selectedFusionBaseUid = c.uid;
+        else selectedFusionMatUid = c.uid;
         renderSynthesisTab(callbacks);
       });
       poolGrid.appendChild(cardEl);
