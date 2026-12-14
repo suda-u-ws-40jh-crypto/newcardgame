@@ -1,5 +1,5 @@
 // ==========================================
-// js/core/synthesis.js : カード合成強化システム（2種分離・レア度順テーブル連動）
+// js/core/synthesis.js : カード合成強化システム（9段階レアリティ対応）
 // ==========================================
 
 import { appState, persistSaveData, getAllEquippedCardUids } from "./state.js";
