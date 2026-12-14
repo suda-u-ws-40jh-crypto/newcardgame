@@ -1,57 +1,60 @@
 // ==========================================
-// js/core/synthesis.js : カード合成強化システム（乗算専用化対応）
+// js/core/synthesis.js : カード合成強化システム（2種分離・レア度順テーブル連動）
 // ==========================================
 
 import { appState, persistSaveData, getAllEquippedCardUids } from "./state.js";
-import { RARITIES, formatPlusEffectText, formatMinusEffectText } from "./masters.js";
+import {
+  RARITIES,
+  RARITY_EFFECT_TABLES,
+  formatPlusEffectText,
+  formatMinusEffectText
+} from "./masters.js";
 
 export function getFusionCost(baseCard) {
   if (!baseCard) return 0;
   const rank = RARITIES.indexOf(baseCard.rarity || "N");
-  return 80 + Math.max(0, rank) * 70;
+  return 120 + Math.max(0, rank) * 110;
 }
 
 export function buildFusedCardInstance(baseCard, matCard) {
   if (!baseCard || !matCard) return null;
 
+  const cardType = baseCard.cardType === "equip" ? "equip" : "battle";
   const curIdx = Math.max(0, RARITIES.indexOf(baseCard.rarity || "N"));
   const nextRarity = RARITIES[Math.min(RARITIES.length - 1, curIdx + 1)];
+  const table = RARITY_EFFECT_TABLES[cardType];
 
   const newPlus = { ...(baseCard.plus || {}) };
   for (const [stat, val] of Object.entries(newPlus)) {
     if (typeof val !== "number") continue;
     if (val > 0) {
-      // 通常プラス乗算は倍率強化
-      newPlus[stat] = Number((val + 0.12).toFixed(2));
+      newPlus[stat] = table.posMult[nextRarity];
     } else if (val <= -1) {
-      // プラス枠の1超負乗算はさらに大きな負乗算に強化（マイナス枠1超と掛けたときの爆発力アップ）
-      newPlus[stat] = Number((val - 0.15).toFixed(2));
+      newPlus[stat] = table.largeNeg[nextRarity];
     } else {
-      // プラス枠の小数負乗算は絶対値を少し抑える
-      newPlus[stat] = Number(Math.min(-0.5, val + 0.05).toFixed(2));
+      newPlus[stat] = table.smallNeg[nextRarity];
     }
   }
 
   const newMinus = baseCard.minus ? { ...baseCard.minus } : null;
   if (newMinus && typeof newMinus.value === "number") {
     if (newMinus.type === "percent") {
-      newMinus.value = Math.min(-5, newMinus.value + 5);
+      newMinus.value = table.percentWeak[nextRarity];
     } else if (newMinus.value <= -1) {
-      // マイナス枠の1超負乗算は相殺コンボ時の倍率をさらに伸ばす
-      newMinus.value = Number((newMinus.value - 0.1).toFixed(2));
+      newMinus.value = table.largeNeg[nextRarity];
     } else {
-      // マイナス枠の小数負乗算は緩和後の数値を大きくする（例: -0.9 -> -0.92）
-      newMinus.value = Number(Math.max(-0.95, newMinus.value - 0.02).toFixed(2));
+      newMinus.value = table.smallNeg[nextRarity];
     }
   }
 
-  const baseName = (baseCard.name || "紋章").replace(/\+\d+$/, "").trim();
+  const baseName = (baseCard.name || "札").replace(/\+\d+$/, "").trim();
   const prevLvMatch = (baseCard.name || "").match(/\+(\d+)$/);
   const nextLv = prevLvMatch ? Number(prevLvMatch[1]) + 1 : 1;
 
   return {
     ...baseCard,
     uid: `card_fused_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    cardType,
     name: `${baseName} +${nextLv}`,
     rarity: nextRarity,
     plus: newPlus,
@@ -77,6 +80,10 @@ export function executeCardFusion(baseUid, matUid) {
   const matCard = saveData.ownedCards.find(c => c.uid === matUid);
   if (!baseCard || !matCard) {
     return { ok: false, reason: "選択されたカードが見つかりません。" };
+  }
+
+  if ((baseCard.cardType || "battle") !== (matCard.cardType || "battle")) {
+    return { ok: false, reason: "「装備専用」と「戦闘消費」は異なる種類のため合成できません。" };
   }
 
   const cost = getFusionCost(baseCard);
