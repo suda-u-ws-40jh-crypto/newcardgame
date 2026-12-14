@@ -1,5 +1,5 @@
 // ==========================================
-// js/core/masters.js : マスターデータ・2種カード分離（装備専用／戦闘消費）・レア度順効果スケーリング
+// js/core/masters.js : マスターデータ・9段階レアリティ・効果表記フォーマット
 // ==========================================
 
 export const ELEMENT_NAMES = {
@@ -34,7 +34,7 @@ export const STAT_LABELS = {
   speed: "速度"
 };
 
-const ALL_STAT_KEYS = ["maxHp", "physAtk", "specAtk", "physDef", "specDef", "speed"];
+export const ALL_STAT_KEYS = ["maxHp", "physAtk", "specAtk", "physDef", "specDef", "speed"];
 
 export const ROLES = {
   tank: { id: "tank", name: "前衛・盾", isBacklineProtected: false },
@@ -43,25 +43,49 @@ export const ROLES = {
   support: { id: "support", name: "後衛・支援", isBacklineProtected: true }
 };
 
-export const RARITIES = ["N", "R", "SR", "UR"];
+// 既存4種 ＋ 追加5種（LR, MR, XR, GR, GOD）の全9段階
+export const RARITIES = ["N", "R", "SR", "UR", "LR", "MR", "XR", "GR", "GOD"];
 
 /**
- * レア度順（N < R < SR < UR）に強くなる効果テーブル
- * ・equip（装備専用）：常時発動のため特に低い倍率に抑制
- * ・battle（戦闘消費）：1ターン消費のため装備用より高めだが全体的に控えめ
+ * レア度順（N < R < SR < UR < LR < MR < XR < GR < GOD）効果テーブル
+ * ・割合弱体化(percentWeak)と小数負の乗算(smallNeg)もレアリティが上がるほどデバフ効果が大きくなる
  */
 export const RARITY_EFFECT_TABLES = {
   equip: {
-    posMult: { N: 1.03, R: 1.06, SR: 1.10, UR: 1.15 },
-    largeNeg: { N: -1.04, R: -1.07, SR: -1.10, UR: -1.14 },
-    smallNeg: { N: -0.75, R: -0.82, SR: -0.88, UR: -0.94 },
-    percentWeak: { N: -22, R: -17, SR: -12, UR: -7 }
+    posMult: {
+      N: 1.02, R: 1.04, SR: 1.06, UR: 1.08,
+      LR: 1.10, MR: 1.12, XR: 1.14, GR: 1.16, GOD: 1.18
+    },
+    largeNeg: {
+      N: -1.02, R: -1.04, SR: -1.06, UR: -1.08,
+      LR: -1.10, MR: -1.12, XR: -1.14, GR: -1.16, GOD: -1.18
+    },
+    smallNeg: {
+      N: -0.20, R: -0.28, SR: -0.36, UR: -0.44,
+      LR: -0.52, MR: -0.60, XR: -0.68, GR: -0.76, GOD: -0.85
+    },
+    percentWeak: {
+      N: -6, R: -10, SR: -14, UR: -18,
+      LR: -22, MR: -26, XR: -30, GR: -35, GOD: -40
+    }
   },
   battle: {
-    posMult: { N: 1.12, R: 1.20, SR: 1.30, UR: 1.42 },
-    largeNeg: { N: -1.15, R: -1.25, SR: -1.35, UR: -1.50 },
-    smallNeg: { N: -0.60, R: -0.70, SR: -0.80, UR: -0.90 },
-    percentWeak: { N: -35, R: -28, SR: -20, UR: -12 }
+    posMult: {
+      N: 1.08, R: 1.14, SR: 1.20, UR: 1.26,
+      LR: 1.32, MR: 1.38, XR: 1.44, GR: 1.50, GOD: 1.58
+    },
+    largeNeg: {
+      N: -1.10, R: -1.16, SR: -1.22, UR: -1.28,
+      LR: -1.35, MR: -1.42, XR: -1.50, GR: -1.58, GOD: -1.68
+    },
+    smallNeg: {
+      N: -0.25, R: -0.34, SR: -0.43, UR: -0.52,
+      LR: -0.61, MR: -0.70, XR: -0.79, GR: -0.87, GOD: -0.95
+    },
+    percentWeak: {
+      N: -12, R: -18, SR: -24, UR: -30,
+      LR: -36, MR: -42, XR: -48, GR: -55, GOD: -62
+    }
   }
 };
 
@@ -178,14 +202,7 @@ export const ALLIES = [
     role: "attack",
     unlockedByDefault: true,
     unlockCost: 0,
-    baseStats: {
-      maxHp: 240,
-      physAtk: 68,
-      specAtk: 28,
-      physDef: 38,
-      specDef: 30,
-      speed: 42
-    },
+    baseStats: { maxHp: 240, physAtk: 68, specAtk: 28, physDef: 38, specDef: 30, speed: 42 },
     defaultSkills: ["sk_slash", "sk_flame_blade", "sk_whirlwind", "sk_war_cry"],
     learnableSkills: ["sk_slash", "sk_flame_blade", "sk_whirlwind", "sk_war_cry", "sk_iron_wall"]
   },
@@ -196,14 +213,7 @@ export const ALLIES = [
     role: "magic",
     unlockedByDefault: true,
     unlockCost: 0,
-    baseStats: {
-      maxHp: 195,
-      physAtk: 24,
-      specAtk: 74,
-      physDef: 28,
-      specDef: 48,
-      speed: 38
-    },
+    baseStats: { maxHp: 195, physAtk: 24, specAtk: 74, physDef: 28, specDef: 48, speed: 38 },
     defaultSkills: ["sk_aqua_lance", "sk_meteor", "sk_heal_light", "sk_iron_wall"],
     learnableSkills: ["sk_aqua_lance", "sk_meteor", "sk_dark_nova", "sk_heal_light", "sk_iron_wall"]
   },
@@ -214,14 +224,7 @@ export const ALLIES = [
     role: "support",
     unlockedByDefault: true,
     unlockCost: 0,
-    baseStats: {
-      maxHp: 210,
-      physAtk: 32,
-      specAtk: 62,
-      physDef: 32,
-      specDef: 44,
-      speed: 48
-    },
+    baseStats: { maxHp: 210, physAtk: 32, specAtk: 62, physDef: 32, specDef: 44, speed: 48 },
     defaultSkills: ["sk_heal_light", "sk_heal_all", "sk_tailwind", "sk_whirlwind"],
     learnableSkills: ["sk_heal_light", "sk_heal_all", "sk_tailwind", "sk_whirlwind", "sk_war_cry"]
   },
@@ -232,14 +235,7 @@ export const ALLIES = [
     role: "tank",
     unlockedByDefault: false,
     unlockCost: 450,
-    baseStats: {
-      maxHp: 320,
-      physAtk: 52,
-      specAtk: 25,
-      physDef: 64,
-      specDef: 56,
-      speed: 26
-    },
+    baseStats: { maxHp: 320, physAtk: 52, specAtk: 25, physDef: 64, specDef: 56, speed: 26 },
     defaultSkills: ["sk_slash", "sk_iron_wall", "sk_war_cry", "sk_heal_light"],
     learnableSkills: ["sk_slash", "sk_flame_blade", "sk_iron_wall", "sk_war_cry", "sk_heal_light"]
   },
@@ -250,14 +246,7 @@ export const ALLIES = [
     role: "attack",
     unlockedByDefault: false,
     unlockCost: 650,
-    baseStats: {
-      maxHp: 215,
-      physAtk: 76,
-      specAtk: 58,
-      physDef: 30,
-      specDef: 34,
-      speed: 58
-    },
+    baseStats: { maxHp: 215, physAtk: 76, specAtk: 58, physDef: 30, specDef: 34, speed: 58 },
     defaultSkills: ["sk_dark_nova", "sk_flame_blade", "sk_tailwind", "sk_whirlwind"],
     learnableSkills: ["sk_dark_nova", "sk_flame_blade", "sk_tailwind", "sk_whirlwind", "sk_slash"]
   }
@@ -350,6 +339,11 @@ export function formatMinusEffectText(minusObj) {
   if (minusObj.type === "percent") {
     return `${label} ${minusObj.value}%`;
   }
+  // 小数負の乗算（-1 < value < 0）は ✕-% 表示
+  if (minusObj.value > -1 && minusObj.value < 0) {
+    const pct = Math.round(Math.abs(minusObj.value) * 100);
+    return `${label} ✕-${pct}%`;
+  }
   return `${label} × ${minusObj.value}`;
 }
 
@@ -406,12 +400,17 @@ export function generateRandomCardInstance(options = {}) {
       ? "equip"
       : "battle";
 
-  let rarity = options.forceMinRarity || "N";
-  if (!options.forceMinRarity) {
-    const roll = Math.random() * 100 + luckLv * 3.0;
-    if (roll >= 94) rarity = "UR";
-    else if (roll >= 76) rarity = "SR";
-    else if (roll >= 46) rarity = "R";
+  let rarity = options.forceRarity || options.forceMinRarity || "N";
+  if (!options.forceRarity && !options.forceMinRarity) {
+    const roll = Math.random() * 100 + luckLv * 3.5;
+    if (roll >= 118) rarity = "GOD";
+    else if (roll >= 111) rarity = "GR";
+    else if (roll >= 103) rarity = "XR";
+    else if (roll >= 95) rarity = "MR";
+    else if (roll >= 86) rarity = "LR";
+    else if (roll >= 74) rarity = "UR";
+    else if (roll >= 56) rarity = "SR";
+    else if (roll >= 32) rarity = "R";
     else rarity = "N";
   }
 
@@ -428,7 +427,7 @@ export function generateRandomCardInstance(options = {}) {
 
   let plusValue = table.posMult[rarity];
   if (options.forcePlusValue !== undefined) {
-    plusValue = options.forcePlusValue;
+    plusValue = Number(options.forcePlusValue);
   } else if (plusKind === "neg_large") {
     plusValue = table.largeNeg[rarity];
   } else if (plusKind === "neg_small") {
@@ -469,7 +468,7 @@ export function generateRandomCardInstance(options = {}) {
       : element !== "none"
       ? `${ELEMENT_NAMES[element]}霊の`
       : "古の";
-  const name = `${prefix}${STAT_LABELS[plusStat]}${typeTag}`;
+  const name = options.forceName || `${prefix}${STAT_LABELS[plusStat]}${typeTag}`;
 
   return {
     uid: `card_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
@@ -493,7 +492,7 @@ export function generateDropEquipment(options = {}) {
   const tpl = pool[Math.floor(Math.random() * pool.length)] || EQUIPMENT_TEMPLATES[0];
 
   const scale = 1 + (wave - 1) * 0.18 + luckLv * 0.05 + (options.isStageClear ? 0.25 : 0);
-  const rarity = wave >= 5 || options.isStageClear ? "SR" : wave >= 3 ? "R" : "N";
+  const rarity = wave >= 8 ? "LR" : wave >= 5 || options.isStageClear ? "SR" : wave >= 3 ? "R" : "N";
 
   return {
     uid: `eq_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
