@@ -1,10 +1,10 @@
 // ==========================================
-// js/core/state.js : グローバル状態・セーブ永続化・エンドレス最高到達WAVE記録
+// js/core/state.js : グローバル状態・初期パック5枚・急上昇ショップコスト・エンドレス記録
 // ==========================================
 
 import { generateRandomCardInstance, ALLIES, resolveCard } from "./masters.js";
 
-const STORAGE_KEY = "tcg_roguelike_rpg_save_v7";
+const STORAGE_KEY = "tcg_roguelike_rpg_save_v8";
 
 export const EQUIP_SLOT_KEYS = ["weapon", "helmet", "necklace", "ring"];
 
@@ -18,16 +18,43 @@ export const EQUIP_SLOT_LABELS = {
 export const ENDLESS_CARRYOVER_CARD_LIMIT = 4;
 
 export const SHOP_UPGRADE_CONFIG = {
-  consumeLimitLevel: { label: "1ターンカード消費上限 +1", baseCost: 650, stepCost: 550 },
-  packCountLevel: { label: "パック開封枚数 +1", baseCost: 550, stepCost: 480 },
-  socketLevel: { label: "装備・キャラ専用枠 +1", baseCost: 850, stepCost: 750 },
-  luckLevel: { label: "運気レベル +1（高レア率UP）", baseCost: 500, stepCost: 420 }
+  consumeLimitLevel: {
+    label: "1ターンカード消費上限 +1",
+    desc: "1人あたり毎ターン消費できるカード上限が増えます。",
+    baseCost: 800,
+    growth: 2.8,
+    mode: "exp"
+  },
+  packCountLevel: {
+    label: "パック開封枚数 +1",
+    desc: "1パックから排出されるカード枚数が増えます（初期5枚）。",
+    baseCost: 700,
+    growth: 2.6,
+    mode: "exp"
+  },
+  socketLevel: {
+    label: "装備・キャラ専用枠 +1",
+    desc: "各装備スロットとキャラ専用枠の上限が増えます。",
+    baseCost: 1000,
+    growth: 3.0,
+    mode: "exp"
+  },
+  luckLevel: {
+    label: "運気レベル +1（Lv10ごとに新レア解放）",
+    desc: "10上がるたびに次のレアリティが解放（初回5%）され、低レアが消えていきます。",
+    baseCost: 300,
+    growth: 1.15,
+    mode: "luck"
+  }
 };
 
 export function getShopUpgradeCost(upgradeKey) {
-  const cfg = SHOP_UPGRADE_CONFIG[upgradeKey] || { baseCost: 600, stepCost: 500 };
-  const lv = Number(appState.saveData?.upgrades?.[upgradeKey] || 0);
-  return cfg.baseCost + lv * cfg.stepCost;
+  const cfg = SHOP_UPGRADE_CONFIG[upgradeKey] || { baseCost: 800, growth: 2.5, mode: "exp" };
+  const lv = Math.max(0, Number(appState.saveData?.upgrades?.[upgradeKey] || 0));
+  if (cfg.mode === "luck") {
+    return Math.round(cfg.baseCost * Math.pow(cfg.growth, lv) + lv * lv * 80);
+  }
+  return Math.round(cfg.baseCost * Math.pow(cfg.growth, lv));
 }
 
 export const appState = { saveData: null, runState: null };
@@ -36,7 +63,7 @@ export function createInitialSaveData() {
   const starterCards = [
     generateRandomCardInstance({
       forceCardType: "equip", forceRarity: "N", forcePlusStat: "physAtk", forcePlusType: "pos_mult",
-      forceMinusObj: { stat: "specDef", type: "percent", value: -6 }
+      forceMinusObj: { stat: "specDef", type: "percent", value: -10 }
     }),
     generateRandomCardInstance({
       forceCardType: "char_exclusive", forceRarity: "R", element: "fire", forcePlusStat: "physAtk",
@@ -48,39 +75,39 @@ export function createInitialSaveData() {
     }),
     generateRandomCardInstance({
       forceCardType: "battle", forceRarity: "R", forcePlusStat: "physAtk", forcePlusType: "neg_large",
-      forceMinusObj: { stat: "specDef", type: "percent", value: -18 }
+      forceMinusObj: { stat: "specDef", type: "percent", value: -22 }
     }),
     generateRandomCardInstance({
       forceCardType: "battle", forceRarity: "R", forcePlusStat: "speed", forcePlusType: "pos_mult",
-      forceMinusObj: { stat: "physAtk", type: "mult", value: -1.16 }
+      forceMinusObj: { stat: "physAtk", type: "mult", value: -3.8 }
     }),
     generateRandomCardInstance({
       forceCardType: "battle", forceRarity: "N", forcePlusStat: "physDef", forcePlusType: "pos_mult",
-      forceMinusObj: { stat: "specAtk", type: "mult", value: -0.25 }
+      forceMinusObj: { stat: "specAtk", type: "mult", value: -0.30 }
     }),
     generateRandomCardInstance({
       forceCardType: "skill_attack", forceRarity: "R", element: "fire", forceSkillCategory: "physical",
-      forceTargetType: "single_enemy", forceSpecialEffect: "burn", forceName: "紅蓮烈火斬"
+      forceTargetType: "single_enemy", forceName: "紅蓮烈火斬"
     }),
     generateRandomCardInstance({
       forceCardType: "skill_attack", forceRarity: "R", element: "water", forceSkillCategory: "special",
-      forceTargetType: "all_enemies", forceSpecialEffect: "armor_break", forceName: "蒼氷砕波"
+      forceTargetType: "all_enemies", forceName: "蒼氷砕波"
     }),
     generateRandomCardInstance({
       forceCardType: "skill_attack", forceRarity: "N", element: "wind", forceSkillCategory: "physical",
-      forceTargetType: "single_enemy", forceSpecialEffect: "delay", forceName: "疾風突き"
+      forceTargetType: "single_enemy", forceName: "疾風突き"
     }),
     generateRandomCardInstance({
       forceCardType: "skill_attack", forceRarity: "R", element: "dark", forceSkillCategory: "special",
-      forceTargetType: "single_enemy", forceSpecialEffect: "drain", forceName: "影喰いの波動"
+      forceTargetType: "single_enemy", forceName: "影喰いの波動"
     }),
     generateRandomCardInstance({
       forceCardType: "skill_heal", forceRarity: "R", element: "light", forceTargetType: "ally",
-      forceSpecialEffect: "heal_cleanse", forceName: "聖光の浄化癒し"
+      forceName: "聖光の癒し"
     }),
     generateRandomCardInstance({
       forceCardType: "skill_heal", forceRarity: "N", element: "wind", forceTargetType: "all_allies",
-      forceSpecialEffect: "heal_shield", forceName: "翠風の護り歌"
+      forceName: "翠風の大癒し"
     })
   ];
 
@@ -110,7 +137,7 @@ export function createInitialSaveData() {
   }
 
   return {
-    gold: 500,
+    gold: 800,
     unlockedAllyIds: [...defaultUnlocked],
     partyAllyIds: defaultUnlocked.slice(0, 3),
     clearedStageIds: [],
@@ -128,7 +155,7 @@ export function ensureSaveDataDefaults(data) {
   const base = createInitialSaveData();
   const merged = { ...base, ...(data || {}) };
 
-  merged.gold = Number(merged.gold ?? 500);
+  merged.gold = Number(merged.gold ?? 800);
   merged.endlessMaxMajorWave = Math.max(1, Number(merged.endlessMaxMajorWave || 1));
   merged.endlessMaxMinorWave = Math.max(1, Number(merged.endlessMaxMinorWave || 1));
 
@@ -153,7 +180,9 @@ export function ensureSaveDataDefaults(data) {
     merged.ownedCards = merged.ownedCards.map(c => {
       const m = String(c.name || "").match(/\+(\d+)$/);
       const fusionCount = c.fusionCount !== undefined ? Number(c.fusionCount) : m ? Number(m[1]) : 0;
-      return resolveCard({ ...c, fusionCount });
+      const cleaned = { ...c, fusionCount };
+      delete cleaned.specialEffect;
+      return resolveCard(cleaned);
     });
   }
 
@@ -186,13 +215,14 @@ export function ensureSaveDataDefaults(data) {
 
 export function loadSaveData() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem("tcg_roguelike_rpg_save_v7");
     if (!raw) {
       appState.saveData = createInitialSaveData();
       persistSaveData();
       return appState.saveData;
     }
     appState.saveData = ensureSaveDataDefaults(JSON.parse(raw));
+    persistSaveData();
     return appState.saveData;
   } catch {
     appState.saveData = createInitialSaveData();
@@ -235,8 +265,9 @@ export function getCurrentTurnConsumeLimit() {
   return 3 + Number(appState.saveData?.upgrades?.consumeLimitLevel || 0);
 }
 
+// 初期パック排出枚数：5枚
 export function getCurrentPackDrawCount() {
-  return 3 + Number(appState.saveData?.upgrades?.packCountLevel || 0);
+  return 5 + Number(appState.saveData?.upgrades?.packCountLevel || 0);
 }
 
 export function getMaxSocketsPerEquipment() {

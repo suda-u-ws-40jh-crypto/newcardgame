@@ -1,5 +1,5 @@
 // ==========================================
-// js/ui/battle_modals.js : WAVEクリア時の5種パック選択＆エンドレス手動持ち帰り選択
+// js/ui/battle_modals.js : WAVEクリア5種パック選択（排出率付き）＆エンドレス持ち帰り手動選択
 // ==========================================
 
 import {
@@ -8,7 +8,7 @@ import {
 
 import { CARD_PACKS, openCardPack } from "../core/card_packs.js";
 import { finalizeEndlessCarryoverCards } from "../battle/battle_engine.js";
-import { createCardElement, openModal } from "./components.js";
+import { createCardElement, createRarityRatesHtml, openModal } from "./components.js";
 
 export function openWavePackSelectionModal({ isFinalWave = false, onProceed }) {
   const { saveData, runState } = appState;
@@ -18,26 +18,38 @@ export function openWavePackSelectionModal({ isFinalWave = false, onProceed }) {
   const drawCount = getCurrentPackDrawCount() + Number(runState.cardBonusDraw || 0);
   const luckLevel = Number(saveData.upgrades?.luckLevel || 0) + Number(runState.luckBonus || 0);
   const waveTitle = `WAVE ${bs.majorWave}-${bs.minorWave}`;
+  let showRates = false;
 
   openModal(`🎉 ${waveTitle} クリア！引くカードパックを1つ選択`, (bodyEl, close) => {
     let opened = false;
 
     const renderPackChoices = () => {
       bodyEl.innerHTML = `
-        <p class="sub-text" style="margin-bottom:12px;">
-          ${isFinalWave ? "ステージクリア報酬！" : "次のWAVEへ進む前に、"}開封するパックを1つ選んでください（<strong>${drawCount}枚排出</strong>）。
-        </p>
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+          <p class="sub-text" style="margin:0;">
+            ${isFinalWave ? "ステージクリア報酬！" : "次のWAVEへ進む前に、"}開封するパックを1つ選んでください（<strong>${drawCount}枚排出</strong>）。
+          </p>
+          <button type="button" id="btn-toggle-pack-rates" class="btn btn-small btn-secondary">
+            ${showRates ? "排出率を閉じる" : "📊 現在の排出率を見る"}
+          </button>
+        </div>
+        ${showRates ? `<div style="margin-bottom:12px;">${createRarityRatesHtml(luckLevel)}</div>` : ""}
+        <div class="shop-packs-grid">
           ${CARD_PACKS.map(p => `
             <button type="button" class="btn-pick-wave-pack" data-pack-id="${p.id}"
               style="text-align:left; padding:12px; border-radius:10px; border:2px solid ${p.color}; background:rgba(15,23,42,0.92); color:#f8fafc; cursor:pointer;">
-              <div style="font-size:1.05rem; font-weight:800; color:${p.color};">${p.icon} ${p.name}</div>
+              <div style="font-size:1.05rem; font-weight:800; color:${p.color};">${p.icon}${p.name}</div>
               <div style="font-size:0.78rem; color:#cbd5e1; margin-top:4px;">${p.description}</div>
               <div style="font-size:0.75rem; color:#fde047; margin-top:6px; font-weight:700;">▶ このパックを開く (${drawCount}枚)</div>
             </button>
           `).join("")}
         </div>
       `;
+
+      bodyEl.querySelector("#btn-toggle-pack-rates")?.addEventListener("click", () => {
+        showRates = !showRates;
+        renderPackChoices();
+      });
 
       bodyEl.querySelectorAll(".btn-pick-wave-pack").forEach(btn => {
         btn.addEventListener("click", () => {
@@ -51,12 +63,16 @@ export function openWavePackSelectionModal({ isFinalWave = false, onProceed }) {
             saveData.ownedCards.push(c);
             if (!Array.isArray(runState.runObtainedCards)) runState.runObtainedCards = [];
             runState.runObtainedCards.push(c);
+            // エンドレス中も新しく引いた消費系カードをそのまま手札で使用可能にする
+            if (runState.isEndless && Array.isArray(runState.endlessDeckCardUids)) {
+              runState.endlessDeckCardUids.push(c.uid);
+            }
           }
           persistSaveData();
 
           bodyEl.innerHTML = `
-            <h4 style="margin:0 0 8px 0; color:${packInfo?.color || "#fff"};">${packInfo?.icon || "🎁"} ${packInfo?.name || "パック"} 開封結果！</h4>
-            <div id="wave-pack-drawn-grid" class="card-grid" style="max-height:380px; overflow-y:auto; margin-bottom:14px;"></div>
+            <h4 style="margin:0 0 8px 0; color:${packInfo?.color || "#fff"};">${packInfo?.icon || "🎁"} ${packInfo?.name || "パック"} 開封結果！（${drawn.length}枚）</h4>
+            <div id="wave-pack-drawn-grid" class="card-grid" style="max-height:400px; overflow-y:auto; margin-bottom:14px;"></div>
             <div style="text-align:right;">
               <button type="button" id="btn-wave-pack-continue" class="btn btn-primary">
                 ${isFinalWave ? "✨ 報酬を受け取ってリザルトへ" : "▶ 次のWAVEへ進む（死亡キャラ復活）"}
@@ -79,8 +95,11 @@ export function openWavePackSelectionModal({ isFinalWave = false, onProceed }) {
 }
 
 export function openEndlessCarryoverModal(titleLabel, onDone) {
-  const { runState } = appState;
-  const obtained = Array.isArray(runState?.runObtainedCards) ? runState.runObtainedCards : [];
+  const { saveData, runState } = appState;
+  const ownedSet = new Set((saveData?.ownedCards || []).map(c => c.uid));
+  // 戦闘で消費されず手元に残っている獲得カードのみ表示
+  const obtained = (Array.isArray(runState?.runObtainedCards) ? runState.runObtainedCards : [])
+    .filter(c => ownedSet.has(c.uid));
 
   if (obtained.length === 0) {
     if (typeof onDone === "function") onDone();

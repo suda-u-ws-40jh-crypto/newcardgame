@@ -1,5 +1,5 @@
 // ==========================================
-// js/core/masters.js : マスターデータ・5種カード・9段階レアリティ・特殊効果・周回ステージ
+// js/core/masters.js : マスターデータ・急上昇レアリティ倍率・運気連動排出率・敵防御差別化
 // ==========================================
 
 export const ELEMENT_NAMES = {
@@ -48,45 +48,71 @@ export const ROLES = {
 
 export const RARITIES = ["N", "R", "SR", "UR", "LR", "MR", "XR", "GR", "GOD"];
 
-export const SKILL_SPECIAL_EFFECTS = {
-  none: { id: "none", name: "なし", icon: "", desc: "追加効果なし" },
-  burn: { id: "burn", name: "やけど", icon: "🔥", desc: "2T継続ダメージ(最大HP6%)" },
-  poison: { id: "poison", name: "猛毒", icon: "☠️", desc: "3T継続ダメージ(最大HP5%)" },
-  armor_break: { id: "armor_break", name: "防具砕き", icon: "🛡️", desc: "2T防御25%低下" },
-  pierce: { id: "pierce", name: "貫通", icon: "🗡️", desc: "防御力を50%無視" },
-  drain: { id: "drain", name: "吸血", icon: "🩸", desc: "与ダメの30%HP回復" },
-  stun: { id: "stun", name: "気絶", icon: "💫", desc: "40%(ボス20%)で1T行動不能" },
-  delay: { id: "delay", name: "遅延", icon: "❄️", desc: "2T速度25%低下" },
-  crit_boost: { id: "crit_boost", name: "急所撃ち", icon: "💥", desc: "35%で1.5倍ダメージ" },
-  flip_catalyst: { id: "flip_catalyst", name: "反転触媒", icon: "⚡", desc: "負の攻撃力を絶対値変換" },
-  heal_cleanse: { id: "heal_cleanse", name: "浄化", icon: "✨", desc: "弱体化状態を全解除" },
-  heal_shield: { id: "heal_shield", name: "護壁", icon: "🔰", desc: "2T物防・特防1.15倍" }
-};
-
+// N=1.5 → R=3(×2) → SR=12(×4) → UR=72(×6) → LR=576(×8) → MR=6912(×12) → XR=110592(×16) → GR=2654208(×24) → GOD=84934656(×32)
 export const RARITY_EFFECT_TABLES = {
   equip: {
-    posMult: { N: 1.02, R: 1.04, SR: 1.06, UR: 1.08, LR: 1.10, MR: 1.12, XR: 1.14, GR: 1.16, GOD: 1.18 },
-    largeNeg: { N: -1.02, R: -1.04, SR: -1.06, UR: -1.08, LR: -1.10, MR: -1.12, XR: -1.14, GR: -1.16, GOD: -1.18 },
-    smallNeg: { N: -0.20, R: -0.28, SR: -0.36, UR: -0.44, LR: -0.52, MR: -0.60, XR: -0.68, GR: -0.76, GOD: -0.85 },
-    percentWeak: { N: -6, R: -10, SR: -14, UR: -18, LR: -22, MR: -26, XR: -30, GR: -35, GOD: -40 }
+    posMult: {
+      N: 1.5, R: 3.0, SR: 12.0, UR: 72.0, LR: 576,
+      MR: 6912, XR: 110592, GR: 2654208, GOD: 84934656
+    },
+    largeNeg: {
+      N: -1.5, R: -3.0, SR: -12.0, UR: -72.0, LR: -576,
+      MR: -6912, XR: -110592, GR: -2654208, GOD: -84934656
+    },
+    smallNeg: {
+      N: -0.25, R: -0.38, SR: -0.50, UR: -0.62, LR: -0.72,
+      MR: -0.80, XR: -0.86, GR: -0.91, GOD: -0.96
+    },
+    percentWeak: {
+      N: -10, R: -16, SR: -22, UR: -28, LR: -34,
+      MR: -40, XR: -46, GR: -52, GOD: -60
+    }
   },
   char_exclusive: {
-    // 属性一致限定・マイナス効果なし・大幅強化
-    posMult: { N: 1.18, R: 1.24, SR: 1.32, UR: 1.40, LR: 1.48, MR: 1.56, XR: 1.66, GR: 1.76, GOD: 1.90 }
+    // 属性一致限定・マイナス効果なし・大幅強化（装備専用の約1.5倍）
+    posMult: {
+      N: 2.25, R: 4.5, SR: 18.0, UR: 108.0, LR: 864,
+      MR: 10368, XR: 165888, GR: 3981312, GOD: 127401984
+    }
   },
   battle: {
-    posMult: { N: 1.08, R: 1.14, SR: 1.20, UR: 1.26, LR: 1.32, MR: 1.38, XR: 1.44, GR: 1.50, GOD: 1.58 },
-    largeNeg: { N: -1.10, R: -1.16, SR: -1.22, UR: -1.28, LR: -1.35, MR: -1.42, XR: -1.50, GR: -1.58, GOD: -1.68 },
-    smallNeg: { N: -0.25, R: -0.34, SR: -0.43, UR: -0.52, LR: -0.61, MR: -0.70, XR: -0.79, GR: -0.87, GOD: -0.95 },
-    percentWeak: { N: -12, R: -18, SR: -24, UR: -30, LR: -36, MR: -42, XR: -48, GR: -55, GOD: -62 }
+    // 1ターン消費バフ（装備専用の約1.25倍）
+    posMult: {
+      N: 1.85, R: 3.8, SR: 15.0, UR: 90.0, LR: 720,
+      MR: 8640, XR: 138240, GR: 3317760, GOD: 106168320
+    },
+    largeNeg: {
+      N: -1.85, R: -3.8, SR: -15.0, UR: -90.0, LR: -720,
+      MR: -8640, XR: -138240, GR: -3317760, GOD: -106168320
+    },
+    smallNeg: {
+      N: -0.30, R: -0.42, SR: -0.55, UR: -0.66, LR: -0.76,
+      MR: -0.84, XR: -0.90, GR: -0.94, GOD: -0.98
+    },
+    percentWeak: {
+      N: -15, R: -22, SR: -30, UR: -38, LR: -45,
+      MR: -52, XR: -58, GR: -64, GOD: -70
+    }
   },
   skill_attack: {
-    singlePower: { N: 1.25, R: 1.40, SR: 1.55, UR: 1.75, LR: 1.95, MR: 2.15, XR: 2.38, GR: 2.60, GOD: 2.90 },
-    allPower: { N: 0.90, R: 1.02, SR: 1.14, UR: 1.28, LR: 1.42, MR: 1.56, XR: 1.72, GR: 1.88, GOD: 2.10 }
+    singlePower: {
+      N: 1.6, R: 3.2, SR: 12.8, UR: 76.8, LR: 614,
+      MR: 7372, XR: 117964, GR: 2831155, GOD: 90596966
+    },
+    allPower: {
+      N: 1.2, R: 2.4, SR: 9.6, UR: 57.6, LR: 460,
+      MR: 5529, XR: 88473, GR: 2123366, GOD: 67947724
+    }
   },
   skill_heal: {
-    singlePower: { N: 1.15, R: 1.30, SR: 1.45, UR: 1.62, LR: 1.80, MR: 1.98, XR: 2.18, GR: 2.38, GOD: 2.65 },
-    allPower: { N: 0.78, R: 0.88, SR: 1.00, UR: 1.12, LR: 1.26, MR: 1.40, XR: 1.55, GR: 1.70, GOD: 1.90 }
+    singlePower: {
+      N: 1.5, R: 3.0, SR: 12.0, UR: 72.0, LR: 576,
+      MR: 6912, XR: 110592, GR: 2654208, GOD: 84934656
+    },
+    allPower: {
+      N: 1.05, R: 2.1, SR: 8.4, UR: 50.4, LR: 403,
+      MR: 4838, XR: 77414, GR: 1857945, GOD: 59454259
+    }
   }
 };
 
@@ -121,45 +147,49 @@ export const ALLIES = [
 export const STAGES = [
   {
     id: "stage_1", name: "Ⅰ. 始まりの草原遺跡",
-    majorWaves: 2, minorWavesPerMajor: 2, totalWaves: 4, maxTurns: 5,
+    majorWaves: 2, minorWavesPerMajor: 2, totalWaves: 4, maxTurns: 3,
     goldMultiplier: 1.0, cardBonusDraw: 0, luckBonus: 0, category: "normal",
-    description: "WAVE 1-1〜2-2（全4戦）。2-2でボスが登場する基本遺跡ステージ。"
+    enemyScaleMult: 1.0,
+    description: "WAVE 1-1〜2-2（全4戦・制限3T）。高倍率カードで一気に吹き飛ばす基本遺跡。"
   },
   {
     id: "stage_2", name: "Ⅱ. 灼熱と氷結の渓谷",
-    majorWaves: 2, minorWavesPerMajor: 3, totalWaves: 6, maxTurns: 5,
-    goldMultiplier: 1.25, cardBonusDraw: 0, luckBonus: 2, category: "normal",
-    description: "WAVE 1-1〜2-3（全6戦）。技カードと属性相性が鍵を握る渓谷。"
+    majorWaves: 2, minorWavesPerMajor: 3, totalWaves: 6, maxTurns: 3,
+    goldMultiplier: 1.45, cardBonusDraw: 0, luckBonus: 3, category: "normal",
+    enemyScaleMult: 1.85,
+    description: "WAVE 1-1〜2-3（全6戦・制限3T）。敵のHP・火力・速度が大きく跳ね上がる渓谷。"
   },
   {
     id: "stage_3", name: "Ⅲ. 虚無の星霊神殿",
-    majorWaves: 3, minorWavesPerMajor: 2, totalWaves: 6, maxTurns: 4,
-    goldMultiplier: 1.6, cardBonusDraw: 1, luckBonus: 5, category: "normal",
-    description: "WAVE 1-1〜3-2（全6戦）。制限4T以内に強敵ボスを討伐する神殿。"
+    majorWaves: 3, minorWavesPerMajor: 2, totalWaves: 6, maxTurns: 3,
+    goldMultiplier: 2.2, cardBonusDraw: 1, luckBonus: 6, category: "normal",
+    enemyScaleMult: 3.4,
+    description: "WAVE 1-1〜3-2（全6戦・制限3T）。UR以上の高倍率戦が必須となる最難関神殿。"
   },
   {
     id: "stage_farm_gold", name: "💰 黄金の鉱脈（ゴールド周回）",
-    majorWaves: 2, minorWavesPerMajor: 2, totalWaves: 4, maxTurns: 5,
+    majorWaves: 2, minorWavesPerMajor: 2, totalWaves: 4, maxTurns: 3,
     goldMultiplier: 3.2, cardBonusDraw: 0, luckBonus: 0, category: "farm_gold",
     enemyScaleMult: 0.78,
-    description: "ゴールド獲得量3.2倍！敵も控えめで周回に最適な金策専用ステージ。"
+    description: "ゴールド獲得量3.2倍！敵も控えめで周回に最適な金策専用ステージ（制限3T）。"
   },
   {
     id: "stage_farm_card", name: "🃏 秘蔵の書庫（カード周回）",
-    majorWaves: 2, minorWavesPerMajor: 2, totalWaves: 4, maxTurns: 5,
-    goldMultiplier: 0.75, cardBonusDraw: 2, luckBonus: 10, category: "farm_card",
+    majorWaves: 2, minorWavesPerMajor: 2, totalWaves: 4, maxTurns: 3,
+    goldMultiplier: 0.75, cardBonusDraw: 2, luckBonus: 5, category: "farm_card",
     enemyScaleMult: 0.85,
-    description: "パック排出枚数+2＆高レア率大幅UP！カード収集・合成素材集め向け。"
+    description: "パック排出枚数+2＆運気+5！カード収集・合成素材集め向け（制限3T）。"
   }
 ];
 
+// 各敵に異なる物防/特防比率と性格（速度・火力差）を設定
 export const ENEMY_TEMPLATES = [
-  { id: "enm_wolf", name: "魔狼フェンリル", element: "wind" },
-  { id: "enm_golem", name: "黒曜の巨兵", element: "fire" },
-  { id: "enm_siren", name: "深海の歌姫", element: "water" },
-  { id: "enm_knight", name: "堕天の聖騎士", element: "light" },
-  { id: "enm_reaper", name: "虚空の死神", element: "dark" },
-  { id: "enm_chimera", name: "双頭の煉獄獣", element: "fire" }
+  { id: "enm_wolf", name: "魔狼フェンリル", element: "wind", hpRatio: 0.85, physAtkRatio: 1.25, specAtkRatio: 0.70, physDefRatio: 0.65, specDefRatio: 1.15, speedBonus: 14 },
+  { id: "enm_golem", name: "黒曜の巨兵", element: "fire", hpRatio: 1.35, physAtkRatio: 1.18, specAtkRatio: 0.62, physDefRatio: 1.65, specDefRatio: 0.55, speedBonus: -4 },
+  { id: "enm_siren", name: "深海の歌姫", element: "water", hpRatio: 0.90, physAtkRatio: 0.62, specAtkRatio: 1.32, physDefRatio: 0.58, specDefRatio: 1.62, speedBonus: 8 },
+  { id: "enm_knight", name: "堕天の聖騎士", element: "light", hpRatio: 1.15, physAtkRatio: 1.12, specAtkRatio: 0.95, physDefRatio: 1.38, specDefRatio: 0.82, speedBonus: 3 },
+  { id: "enm_reaper", name: "虚空の死神", element: "dark", hpRatio: 0.95, physAtkRatio: 0.68, specAtkRatio: 1.36, physDefRatio: 0.52, specDefRatio: 1.48, speedBonus: 11 },
+  { id: "enm_chimera", name: "双頭の煉獄獣", element: "fire", hpRatio: 1.25, physAtkRatio: 1.22, specAtkRatio: 1.10, physDefRatio: 1.22, specDefRatio: 0.74, speedBonus: 6 }
 ];
 
 export const EQUIPMENT_TEMPLATES = [
@@ -174,7 +204,6 @@ export const EQUIPMENT_TEMPLATES = [
   { slot: "ring", name: "翠風の指輪", element: "wind", physAtk: 12, specAtk: 16, physDef: 8, specDef: 12, speed: 14, maxHp: 30 }
 ];
 
-// 互換用ダミー（他ファイルからの参照エラー防止）
 export const SKILLS = {};
 export function getSkillMaster() {
   return { id: "basic_attack", name: "基本攻撃", element: "none", category: "physical", target: "single_enemy", power: 0.7, description: "技カード未選択時の基本攻撃" };
@@ -186,10 +215,6 @@ export function findCharacterMaster(allyId) {
 
 export function getRoleMaster(roleId) {
   return ROLES[roleId] || ROLES.attack;
-}
-
-export function getSpecialEffectMaster(effectId) {
-  return SKILL_SPECIAL_EFFECTS[effectId] || SKILL_SPECIAL_EFFECTS.none;
 }
 
 export function getElementMultiplier(atkElem, defElem) {
@@ -205,12 +230,28 @@ export function getElementMultiplier(atkElem, defElem) {
   return 1.0;
 }
 
+export function formatCompactNumber(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return String(value);
+  const sign = num < 0 ? "-" : "";
+  const abs = Math.abs(num);
+  if (abs === 0) return "0";
+  if (abs < 10000) {
+    if (abs < 100 && !Number.isInteger(abs)) return `${sign}${Number(abs.toFixed(2))}`;
+    return `${sign}${Math.round(abs).toLocaleString("ja-JP")}`;
+  }
+  if (abs < 1e8) return `${sign}${(abs / 1e4).toFixed(abs >= 1e6 ? 0 : 1)}万`;
+  if (abs < 1e12) return `${sign}${(abs / 1e8).toFixed(abs >= 1e10 ? 0 : 1)}億`;
+  if (abs < 1e16) return `${sign}${(abs / 1e12).toFixed(abs >= 1e14 ? 0 : 1)}兆`;
+  return `${sign}${abs.toExponential(2)}`;
+}
+
 export function formatPlusEffectText(plusObj) {
   if (!plusObj || typeof plusObj !== "object") return "なし";
   const parts = [];
   for (const [stat, val] of Object.entries(plusObj)) {
     if (typeof val !== "number") continue;
-    parts.push(`${STAT_LABELS[stat] || stat} × ${val}`);
+    parts.push(`${STAT_LABELS[stat] || stat} × ${formatCompactNumber(val)}`);
   }
   return parts.length > 0 ? parts.join(" / ") : "なし";
 }
@@ -222,7 +263,7 @@ export function formatMinusEffectText(minusObj) {
   if (minusObj.value > -1 && minusObj.value < 0) {
     return `${label} ✕-${Math.round(Math.abs(minusObj.value) * 100)}%`;
   }
-  return `${label} × ${minusObj.value}`;
+  return `${label} × ${formatCompactNumber(minusObj.value)}`;
 }
 
 export function resolveCard(cardInst) {
@@ -235,13 +276,11 @@ export function resolveCard(cardInst) {
     const isHeal = cardType === "skill_heal";
     const skillCat = isHeal ? "heal" : cardInst.skillCategory === "special" ? "special" : "physical";
     const targetType = cardInst.targetType || (isHeal ? "ally" : "single_enemy");
-    const power = Number(cardInst.power || (isHeal ? 1.15 : 1.25));
-    const spEff = getSpecialEffectMaster(cardInst.specialEffect || "none");
+    const power = Number(cardInst.power || (isHeal ? 1.5 : 1.6));
     const tgtLabel =
       targetType === "all_enemies" ? "敵全体" : targetType === "all_allies" ? "味方全体" : targetType === "ally" ? "味方単体" : "敵単体";
     const catLabel = isHeal ? "回復(特攻依存)" : skillCat === "special" ? "特殊(特攻依存)" : "物理(物攻依存)";
-    const plusText = `${catLabel} / ${tgtLabel} / 倍率×${power.toFixed(2)}`;
-    const minusText = spEff.id !== "none" ? `${spEff.icon}${spEff.name}: ${spEff.desc}` : "特殊効果なし";
+    const plusText = `${catLabel} / ${tgtLabel} / 倍率×${formatCompactNumber(power)}`;
 
     return {
       ...cardInst,
@@ -251,11 +290,10 @@ export function resolveCard(cardInst) {
       skillCategory: skillCat,
       targetType,
       power,
-      specialEffect: spEff.id,
       plus: cardInst.plus || {},
       minus: null,
       plusText,
-      minusText
+      minusText: isHeal ? "味方のHPを回復" : "属性相性・防御で威力変動"
     };
   }
 
@@ -290,17 +328,70 @@ export function formatWeaponStats(eq) {
   return parts.length > 0 ? parts.join(" / ") : "補正なし";
 }
 
+// 運気レベルに応じた解放済み最大レアリティ index (0=N, 1=R, 2=SR, ... 8=GOD)
+export function getMaxUnlockedRarityIndex(luckLv = 0) {
+  const lv = Math.max(0, Math.floor(Number(luckLv) || 0));
+  return Math.min(RARITIES.length - 1, 1 + Math.floor(lv / 10));
+}
+
+// 運気レベルごとの正確な排出率(%)テーブルを返す（合計100.0%）
+export function getRarityDropRates(luckLv = 0) {
+  const lv = Math.max(0, Math.floor(Number(luckLv) || 0));
+  const rates = {};
+  for (const r of RARITIES) rates[r] = 0;
+
+  if (lv < 10) {
+    const rShare = 30 + lv * 3.5; // Lv0: N70%/R30% → Lv9: N38.5%/R61.5%
+    rates.N = 100 - rShare;
+    rates.R = rShare;
+    return rates;
+  }
+
+  const maxIdx = getMaxUnlockedRarityIndex(lv);
+  const center = lv / 10;
+
+  let topShare = 5.0;
+  if (lv < 80) {
+    const progress = lv - (maxIdx - 1) * 10; // 解放直後=0 → ぴったり5.0%
+    topShare = 5 + progress * 2.5; // 5.0% 〜 27.5%
+  } else {
+    // Lv80以降はGODが30% → Lv100で100%へ収束
+    topShare = Math.min(100, 30 + (lv - 80) * 3.5);
+  }
+
+  rates[RARITIES[maxIdx]] = topShare;
+  const rem = 100 - topShare;
+
+  if (rem > 0) {
+    const weights = [];
+    let totalW = 0;
+    for (let i = 0; i < maxIdx; i++) {
+      const dist = center - i;
+      const w = dist >= 2.2 ? 0 : Math.pow(Math.max(0, 2.2 - dist), 2.2);
+      weights.push({ i, w });
+      totalW += w;
+    }
+    if (totalW <= 0) {
+      rates[RARITIES[maxIdx - 1]] = rem;
+    } else {
+      for (const item of weights) {
+        rates[RARITIES[item.i]] = (rem * item.w) / totalW;
+      }
+    }
+  }
+
+  return rates;
+}
+
 export function rollCardRarity(luckLv = 0) {
-  const roll = Math.random() * 100 + Number(luckLv || 0) * 3.5;
-  if (roll >= 118) return "GOD";
-  if (roll >= 111) return "GR";
-  if (roll >= 103) return "XR";
-  if (roll >= 95) return "MR";
-  if (roll >= 86) return "LR";
-  if (roll >= 74) return "UR";
-  if (roll >= 56) return "SR";
-  if (roll >= 32) return "R";
-  return "N";
+  const rates = getRarityDropRates(luckLv);
+  const roll = Math.random() * 100;
+  let acc = 0;
+  for (const r of RARITIES) {
+    acc += rates[r] || 0;
+    if (roll <= acc) return r;
+  }
+  return RARITIES[getMaxUnlockedRarityIndex(luckLv)];
 }
 
 export function generateRandomCardInstance(options = {}) {
@@ -334,12 +425,10 @@ export function generateRandomCardInstance(options = {}) {
     const power = options.forcePower !== undefined
       ? Number(options.forcePower)
       : targetType === "all_enemies" ? table.allPower[rarity] : table.singlePower[rarity];
-    const atkEffects = ["none", "burn", "poison", "armor_break", "pierce", "drain", "stun", "delay", "crit_boost", "flip_catalyst"];
-    const specialEffect = options.forceSpecialEffect || atkEffects[Math.floor(Math.random() * atkEffects.length)];
     const catName = skillCategory === "special" ? "魔導" : "武技";
     const tgtName = targetType === "all_enemies" ? "全体撃" : "連斬";
     const name = options.forceName || `${ELEMENT_NAMES[element]}の${catName}${tgtName}`;
-    return resolveCard({ uid, cardType, name, rarity, element, skillCategory, targetType, power, specialEffect, fusionCount: 0 });
+    return resolveCard({ uid, cardType, name, rarity, element, skillCategory, targetType, power, fusionCount: 0 });
   }
 
   if (cardType === "skill_heal") {
@@ -348,10 +437,8 @@ export function generateRandomCardInstance(options = {}) {
     const power = options.forcePower !== undefined
       ? Number(options.forcePower)
       : targetType === "all_allies" ? table.allPower[rarity] : table.singlePower[rarity];
-    const healEffects = ["none", "heal_cleanse", "heal_shield"];
-    const specialEffect = options.forceSpecialEffect || healEffects[Math.floor(Math.random() * healEffects.length)];
     const name = options.forceName || `${ELEMENT_NAMES[element]}霊の${targetType === "all_allies" ? "大癒し" : "癒し"}`;
-    return resolveCard({ uid, cardType, name, rarity, element, skillCategory: "heal", targetType, power, specialEffect, fusionCount: 0 });
+    return resolveCard({ uid, cardType, name, rarity, element, skillCategory: "heal", targetType, power, fusionCount: 0 });
   }
 
   if (cardType === "char_exclusive") {
@@ -403,14 +490,14 @@ export function generateDropEquipment(options = {}) {
   const luckLv = Number(options.luckLevel || 0);
   const pool = options.forceSlot ? EQUIPMENT_TEMPLATES.filter(t => t.slot === options.forceSlot) : EQUIPMENT_TEMPLATES;
   const tpl = pool[Math.floor(Math.random() * pool.length)] || EQUIPMENT_TEMPLATES[0];
-  const scale = 1 + (wave - 1) * 0.18 + luckLv * 0.05 + (options.isStageClear ? 0.25 : 0);
-  const rarity = wave >= 8 ? "LR" : wave >= 5 || options.isStageClear ? "SR" : wave >= 3 ? "R" : "N";
+  const scale = 1 + (wave - 1) * 0.28 + luckLv * 0.08 + (options.isStageClear ? 0.35 : 0);
+  const rarity = rollCardRarity(luckLv);
   return {
     uid: `eq_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    equipId: `tpl_${tpl.slot}`, slot: tpl.slot, name: `${tpl.name} +${wave}`, rarity, element: tpl.element,
+    equipId: `tpl_${tpl.slot}`, slot: tpl.slot, name: `${tpl.name} +${Math.max(1, wave)}`, rarity, element: tpl.element,
     maxHp: Math.round((tpl.maxHp || 0) * scale), physAtk: Math.round((tpl.physAtk || 0) * scale),
     specAtk: Math.round((tpl.specAtk || 0) * scale), physDef: Math.round((tpl.physDef || 0) * scale),
-    specDef: Math.round((tpl.specDef || 0) * scale), speed: Math.round((tpl.speed || 0) * (1 + (wave - 1) * 0.08)),
+    specDef: Math.round((tpl.specDef || 0) * scale), speed: Math.round((tpl.speed || 0) * (1 + (wave - 1) * 0.12)),
     socketedCardUids: []
   };
 }

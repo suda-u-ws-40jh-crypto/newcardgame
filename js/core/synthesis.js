@@ -1,15 +1,19 @@
 // ==========================================
-// js/core/synthesis.js : カード合成（レア度据え置き・ステータス上昇・fusionCount +1）
+// js/core/synthesis.js : カード合成（レア度据え置き・倍率比例強化・fusionCount +1）
 // ==========================================
 
 import { appState, persistSaveData, getAllEquippedCardUids } from "./state.js";
 import { RARITIES, resolveCard } from "./masters.js";
 
+function roundScaled(val) {
+  return Math.abs(val) < 100 ? Number(val.toFixed(2)) : Math.round(val);
+}
+
 export function getFusionCost(baseCard) {
   if (!baseCard) return 0;
   const rank = Math.max(0, RARITIES.indexOf(baseCard.rarity || "N"));
   const cnt = Math.max(0, Number(baseCard.fusionCount || 0));
-  return 100 + rank * 80 + cnt * 60;
+  return Math.round(150 * Math.pow(2.2, rank) + cnt * (120 + rank * 150));
 }
 
 export function buildFusedCardInstance(baseCard, matCard) {
@@ -17,12 +21,13 @@ export function buildFusedCardInstance(baseCard, matCard) {
 
   const base = resolveCard(baseCard);
   const nextCount = Number(base.fusionCount || 0) + 1;
-  const matBonus = 1 + Math.max(0, RARITIES.indexOf(matCard.rarity || "N")) * 0.15;
+  const matRank = Math.max(0, RARITIES.indexOf(matCard.rarity || "N"));
+  const baseRatio =
+    base.cardType === "char_exclusive" ? 0.16 : base.cardType === "equip" ? 0.08 : 0.12;
+  const gainRatio = baseRatio * (1 + matRank * 0.25);
 
-  // レア度は据え置き、種類に応じてステータス／倍率を上昇
   if (base.cardType === "skill_attack" || base.cardType === "skill_heal") {
-    const step = (base.targetType === "all_enemies" || base.targetType === "all_allies" ? 0.08 : 0.12) * matBonus;
-    const newPower = Number((base.power + step).toFixed(2));
+    const newPower = roundScaled(base.power * (1 + gainRatio));
     return resolveCard({
       ...base,
       uid: `card_fused_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -35,14 +40,8 @@ export function buildFusedCardInstance(baseCard, matCard) {
   const newPlus = { ...(base.plus || {}) };
   for (const [stat, val] of Object.entries(newPlus)) {
     if (typeof val !== "number") continue;
-    let delta = 0.04 * matBonus;
-    if (base.cardType === "equip") delta = 0.02 * matBonus;
-    else if (base.cardType === "char_exclusive") delta = 0.06 * matBonus;
-
-    if (val > 0) {
-      newPlus[stat] = Number((val + delta).toFixed(2));
-    } else if (val <= -1) {
-      newPlus[stat] = Number((val - delta).toFixed(2));
+    if (val > 0 || val <= -1) {
+      newPlus[stat] = roundScaled(val * (1 + gainRatio));
     } else {
       newPlus[stat] = Number(val.toFixed(2));
     }
@@ -80,7 +79,7 @@ export function executeCardFusion(baseUid, matUid) {
 
   const cost = getFusionCost(baseCard);
   if ((saveData.gold || 0) < cost) {
-    return { ok: false, reason: `合成費用（${cost} G）が足りません。` };
+    return { ok: false, reason: `合成費用（${cost.toLocaleString("ja-JP")} G）が足りません。` };
   }
 
   const fusedCard = buildFusedCardInstance(baseCard, matCard);

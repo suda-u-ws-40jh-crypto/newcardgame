@@ -1,5 +1,5 @@
 // ==========================================
-// js/ui/components.js : 共通カード生成（5種バッジ・+合成数・効果別5色・キャラ専用属性チェック）
+// js/ui/components.js : 共通カードUI・排出率表・装備枠編集（スタイルはcss/base.css & css/cards.cssへ分離）
 // ==========================================
 
 import {
@@ -8,58 +8,19 @@ import {
 } from "../core/state.js";
 
 import {
-  ELEMENT_NAMES, ELEMENT_ICONS, CARD_TYPE_LABELS, ROLES,
-  findCharacterMaster, resolveCard, resolveEquipment, formatWeaponStats
+  ELEMENT_NAMES, ELEMENT_ICONS, CARD_TYPE_LABELS, ROLES, RARITIES,
+  findCharacterMaster, resolveCard, resolveEquipment, formatWeaponStats,
+  getRarityDropRates, getMaxUnlockedRarityIndex
 } from "../core/masters.js";
 
 import "./debug_cheat.js";
-
-function ensureCommonCardStyles() {
-  if (document.getElementById("tcg-card-uniform-height-style")) return;
-  const style = document.createElement("style");
-  style.id = "tcg-card-uniform-height-style";
-  style.textContent = `
-    .tcg-card {
-      min-height: 238px !important; height: 238px !important;
-      display: flex !important; flex-direction: column !important;
-      justify-content: space-between !important; box-sizing: border-box !important; overflow: hidden !important;
-    }
-    .tcg-card .tcg-card-effects { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: space-between; gap: 4px; }
-    .card-type-pill { display: inline-block; font-size: 0.65rem; font-weight: 800; padding: 2px 6px; border-radius: 4px; margin-bottom: 3px; }
-    .card-type-pill.type-equip { background: rgba(16,185,129,0.22); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.55); }
-    .card-type-pill.type-char_exclusive { background: rgba(56,189,248,0.22); color: #7dd3fc; border: 1px solid #38bdf8; }
-    .card-type-pill.type-battle { background: rgba(245,158,11,0.22); color: #fcd34d; border: 1px solid rgba(245,158,11,0.55); }
-    .card-type-pill.type-skill_attack { background: rgba(244,63,94,0.24); color: #fda4af; border: 1px solid rgba(244,63,94,0.6); }
-    .card-type-pill.type-skill_heal { background: rgba(52,211,153,0.22); color: #86efac; border: 1px solid rgba(52,211,153,0.6); }
-    .card-fusion-badge { color: #fde047; font-weight: 900; margin-left: 4px; font-size: 0.88em; }
-    .fx-color-plus-normal { color: #4ade80 !important; font-weight: 700; }
-    .fx-color-plus-neg    { color: #93b84c !important; font-weight: 700; }
-    .fx-color-minus-pct   { color: #f9a8d4 !important; font-weight: 700; }
-    .fx-color-minus-small { color: #e83e8c !important; font-weight: 700; }
-    .fx-color-minus-large { color: #c85a32 !important; font-weight: 700; }
-    .fx-color-skill-info  { color: #fca5a5 !important; font-weight: 700; }
-    .fx-color-heal-info   { color: #6ee7b7 !important; font-weight: 700; }
-    .fx-color-char-ex     { color: #7dd3fc !important; font-weight: 700; }
-    .card-rarity-badge.rarity-LR  { background: linear-gradient(135deg,#f59e0b,#ef4444); color:#fff; }
-    .card-rarity-badge.rarity-MR  { background: linear-gradient(135deg,#ec4899,#8b5cf6); color:#fff; }
-    .card-rarity-badge.rarity-XR  { background: linear-gradient(135deg,#06b6d4,#3b82f6); color:#fff; }
-    .card-rarity-badge.rarity-GR  { background: linear-gradient(135deg,#fde047,#f97316); color:#111827; font-weight:900; }
-    .card-rarity-badge.rarity-GOD { background: linear-gradient(135deg,#ff4d4d,#facc15,#34d399,#60a5fa,#c084fc); color:#0f172a; font-weight:900; }
-    .tcg-card.rarity-LR  { border-color:#f97316 !important; box-shadow:0 0 10px rgba(249,115,22,0.35); }
-    .tcg-card.rarity-MR  { border-color:#d946ef !important; box-shadow:0 0 12px rgba(217,70,239,0.4); }
-    .tcg-card.rarity-XR  { border-color:#38bdf8 !important; box-shadow:0 0 14px rgba(56,189,248,0.45); }
-    .tcg-card.rarity-GR  { border-color:#fde047 !important; box-shadow:0 0 16px rgba(253,224,71,0.55); }
-    .tcg-card.rarity-GOD { border-color:#f472b6 !important; box-shadow:0 0 18px rgba(244,114,182,0.65); }
-  `;
-  document.head.appendChild(style);
-}
 
 export function syncGlobalHeaderStats() {
   const { saveData } = appState;
   if (!saveData) return;
   const goldEl = document.getElementById("player-gold");
   const cardsEl = document.getElementById("total-cards-count");
-  if (goldEl) goldEl.textContent = String(Number(saveData.gold || 0));
+  if (goldEl) goldEl.textContent = Number(saveData.gold || 0).toLocaleString("ja-JP");
   if (cardsEl) cardsEl.textContent = String((saveData.ownedCards || []).length);
 }
 
@@ -73,8 +34,51 @@ export function getRoleBadgeHtml(roleId) {
   return `<span class="role-badge role-${r.id}">${r.name}</span>`;
 }
 
+export function createRarityRatesHtml(luckLv = 0) {
+  const lv = Math.max(0, Math.floor(Number(luckLv) || 0));
+  const rates = getRarityDropRates(lv);
+  const maxIdx = getMaxUnlockedRarityIndex(lv);
+  const nextRarity = maxIdx < RARITIES.length - 1 ? RARITIES[maxIdx + 1] : null;
+  const nextUnlockLv = nextRarity ? maxIdx * 10 : null;
+
+  const rowsHtml = RARITIES.map((r, idx) => {
+    const pct = Number(rates[r] || 0);
+    const locked = idx > maxIdx;
+    const pctText = locked ? `Lv.${(idx - 1) * 10}解放` : pct === 0 ? "0.0%" : `${pct.toFixed(1)}%`;
+    return `
+      <div class="rate-bar-row ${locked ? "is-locked" : ""}">
+        <span class="card-rarity-badge rarity-${r}" style="text-align:center;">${r}</span>
+        <div class="rate-bar-track"><div class="rate-bar-fill" style="width:${Math.min(100, pct)}%;"></div></div>
+        <strong style="text-align:right; color:${pct > 0 ? "#fde047" : "#64748b"};">${pctText}</strong>
+      </div>
+    `;
+  }).join("");
+
+  return `
+    <div class="rate-table-box">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+        <strong>📊 レアリティ排出率（運気 Lv.${lv}）</strong>
+        <span class="sub-text" style="margin:0; color:#7dd3fc;">
+          ${nextRarity ? `次解放: ${nextRarity}（運気 Lv.${nextUnlockLv} で 5.0%〜）` : "全レアリティ解放済み！（Lv.100でGOD 100%）"}
+        </span>
+      </div>
+      ${rowsHtml}
+    </div>
+  `;
+}
+
+export function openRarityRatesModal(luckLv = 0, subtitle = "") {
+  openModal(`📊 レアリティ排出率${subtitle}`, bodyEl => {
+    bodyEl.innerHTML = `
+      ${createRarityRatesHtml(luckLv)}
+      <p class="sub-text" style="margin-top:10px;">
+        ※ 初期状態（運気Lv.0〜9）は <strong>N</strong> と <strong>R</strong> のみ排出されます。運気を10上げるごとに次のレアリティが <strong>5.0%</strong> から解放され、さらに上がると低レアリティの排出率が0%になっていきます。
+      </p>
+    `;
+  });
+}
+
 export function createCardElement(cardInst, options = {}) {
-  ensureCommonCardStyles();
   const rc = resolveCard(cardInst);
   const el = document.createElement("div");
   if (!rc) return el;
@@ -88,6 +92,7 @@ export function createCardElement(cardInst, options = {}) {
   const fusionHtml = rc.fusionCount > 0 ? `<span class="card-fusion-badge">+${rc.fusionCount}</span>` : "";
   const stackBadge = options.stackCount > 1 ? `<span class="card-stack-badge">×${options.stackCount}</span>` : "";
   const statusBadge = options.statusLabel ? `<div class="card-status-ribbon">${options.statusLabel}</div>` : "";
+  const foilTag = ["LR", "MR", "XR", "GR", "GOD"].includes(rarity) ? `<span style="font-size:0.6rem; color:#fef08a; margin-left:3px;">✦</span>` : "";
 
   let effectHtml = "";
   if (rc.cardType === "skill_attack" || rc.cardType === "skill_heal") {
@@ -121,17 +126,19 @@ export function createCardElement(cardInst, options = {}) {
   }
 
   el.innerHTML = `
-    ${statusBadge}
-    <div>
-      <div class="tcg-card-top">
-        <span class="card-rarity-badge rarity-${rarity}">${rarity}</span>
-        ${getElementBadgeHtml(rc.element)}
-        ${stackBadge}
+    <div class="tcg-card-content">
+      ${statusBadge}
+      <div>
+        <div class="tcg-card-top">
+          <span class="card-rarity-badge rarity-${rarity}">${rarity}${foilTag}</span>
+          ${getElementBadgeHtml(rc.element)}
+          ${stackBadge}
+        </div>
+        <div style="margin-top:3px;">${typeBadge}</div>
+        <div class="tcg-card-name">${rc.name}${fusionHtml}</div>
       </div>
-      <div style="margin-top:3px;">${typeBadge}</div>
-      <div class="tcg-card-name">${rc.name}${fusionHtml}</div>
+      <div class="tcg-card-effects">${effectHtml}</div>
     </div>
-    <div class="tcg-card-effects">${effectHtml}</div>
   `;
   return el;
 }

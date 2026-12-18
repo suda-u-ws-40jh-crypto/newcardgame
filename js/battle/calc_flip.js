@@ -1,5 +1,5 @@
 // ==========================================
-// js/battle/calc_flip.js : ステータス計算・キャラ専用属性一致判定・技カード威力／回復計算
+// js/battle/calc_flip.js : ステータス計算・負の乗算反転・技カードダメージ／回復計算（特殊効果なし）
 // ==========================================
 
 import { appState, EQUIP_SLOT_KEYS, getAllyEquippedItem } from "../core/state.js";
@@ -63,19 +63,6 @@ export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
     };
   }
 
-  // デバフ反映（防具砕き・遅延・護壁）
-  if (ally.statuses?.armorBreak > 0) {
-    buckets.physDef.posMult *= 0.75;
-    buckets.specDef.posMult *= 0.75;
-  }
-  if (ally.statuses?.delay > 0) {
-    buckets.speed.posMult *= 0.75;
-  }
-  if (ally.statuses?.shield > 0) {
-    buckets.physDef.posMult *= 1.15;
-    buckets.specDef.posMult *= 1.15;
-  }
-
   for (const cUid of uniqueCardUids) {
     const rc = resolveCard(saveData?.ownedCards?.find(c => c.uid === cUid));
     if (!rc) continue;
@@ -110,18 +97,18 @@ export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
 
     const largePairs = Math.min(b.plusLargeNegs.length, b.minusLargeNegs.length);
     for (let i = 0; i < largePairs; i++) {
-      const comboMult = Number((b.plusLargeNegs[i] * b.minusLargeNegs[i]).toFixed(4));
+      const comboMult = b.plusLargeNegs[i] * b.minusLargeNegs[i];
       posMult *= comboMult;
-      flippedDetails.push({ stat: k, label, mult: Number(comboMult.toFixed(2)) });
+      flippedDetails.push({ stat: k, label, mult: comboMult });
     }
     unpairedNegs.push(...b.plusLargeNegs.slice(largePairs));
     unpairedNegs.push(...b.minusLargeNegs.slice(largePairs));
 
     const smallPairs = Math.floor(b.minusSmallNegs.length / 2);
     for (let i = 0; i < smallPairs; i++) {
-      const easedMult = Number((b.minusSmallNegs[i * 2] * b.minusSmallNegs[i * 2 + 1]).toFixed(4));
+      const easedMult = b.minusSmallNegs[i * 2] * b.minusSmallNegs[i * 2 + 1];
       posMult *= easedMult;
-      mitigatedDetails.push({ stat: k, label, mult: Number(easedMult.toFixed(2)) });
+      mitigatedDetails.push({ stat: k, label, mult: easedMult });
     }
     if (b.minusSmallNegs.length % 2 === 1) unpairedNegs.push(b.minusSmallNegs[b.minusSmallNegs.length - 1]);
     unpairedNegs.push(...b.plusSmallNegs);
@@ -151,37 +138,32 @@ export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
   };
 }
 
-export function calculateSkillCardDamage(attackerEffStats, actionInfo, targetDefStats, targetStatuses = {}, elemMult = 1.0) {
+export function calculateSkillCardDamage(attackerEffStats, actionInfo, targetDefStats, elemMult = 1.0) {
   const isSpecial = actionInfo.skillCategory === "special";
-  let atkVal = isSpecial ? attackerEffStats.specAtk : attackerEffStats.physAtk;
-  let defVal = isSpecial ? targetDefStats.specDef : targetDefStats.physDef;
+  const atkVal = isSpecial ? attackerEffStats.specAtk : attackerEffStats.physAtk;
+  const defVal = isSpecial ? targetDefStats.specDef : targetDefStats.physDef;
   const power = Number(actionInfo.power || 0.7);
-  const spEff = actionInfo.specialEffect || "none";
-
-  if (targetStatuses?.armorBreak > 0) defVal *= 0.75;
-  if (spEff === "pierce") defVal *= 0.5;
 
   if (atkVal < 0) {
-    if (spEff === "flip_catalyst") {
-      atkVal = Math.abs(atkVal);
-    } else {
-      return { damage: 0, isEnemyHeal: true, healAmount: Math.max(1, Math.round(Math.abs(atkVal) * power)), isCrit: false };
-    }
+    return {
+      damage: 0,
+      isEnemyHeal: true,
+      healAmount: Math.max(1, Math.round(Math.abs(atkVal) * power)),
+      isCrit: false
+    };
   }
 
-  let critMult = 1.0;
-  let isCrit = elemMult > 1.0;
-  if (spEff === "crit_boost" && Math.random() < 0.35) {
-    critMult = 1.5;
-    isCrit = true;
-  }
-
-  const raw = (atkVal * power - defVal * 0.42) * elemMult * critMult;
-  return { damage: Math.max(5, Math.round(raw)), isEnemyHeal: false, healAmount: 0, isCrit };
+  const raw = (atkVal * power - defVal * 0.42) * elemMult;
+  return {
+    damage: Math.max(5, Math.round(raw)),
+    isEnemyHeal: false,
+    healAmount: 0,
+    isCrit: elemMult > 1.0
+  };
 }
 
 export function calculateHealCardAmount(healerEffStats, actionInfo) {
-  const power = Number(actionInfo.power || 1.15);
+  const power = Number(actionInfo.power || 1.5);
   if (healerEffStats.specAtk < 0) return 0;
   return Math.max(18, Math.round(healerEffStats.specAtk * power));
 }

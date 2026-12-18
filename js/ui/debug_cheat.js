@@ -1,19 +1,19 @@
 // ==========================================
-// js/ui/debug_cheat.js : テストプレイ用チート（ゴールド・5種無料パック・アップグレード・エンドレスWAVE・カスタムカード）
+// js/ui/debug_cheat.js : テストプレイ用チート（ゴールド・5種無料パック・強化+10・排出率・到達WAVE・カスタムカード）
 // ==========================================
 
 import { appState, persistSaveData, SHOP_UPGRADE_CONFIG, getCurrentPackDrawCount } from "../core/state.js";
 import {
   RARITIES, CARD_TYPE_LABELS, ELEMENT_NAMES, STAT_LABELS, ALL_STAT_KEYS,
-  SKILL_SPECIAL_EFFECTS, generateRandomCardInstance
+  generateRandomCardInstance
 } from "../core/masters.js";
 import { CARD_PACKS, openCardPack } from "../core/card_packs.js";
-import { syncGlobalHeaderStats, createCardElement, openModal } from "./components.js";
+import { syncGlobalHeaderStats, createCardElement, createRarityRatesHtml, openModal } from "./components.js";
 
 function refreshActiveScreenView() {
   syncGlobalHeaderStats();
-  if (document.getElementById("screen-home")?.classList.contains("active")) {
-    document.querySelector(".tab-btn.active")?.click();
+  if (typeof window !== "undefined" && typeof window.__refreshGameViews === "function") {
+    window.__refreshGameViews();
   }
 }
 
@@ -41,9 +41,8 @@ export function openDebugCheatModal() {
   let lastOpened = [];
   const form = {
     cardType: "skill_attack", rarity: "UR", element: "fire", name: "",
-    skillCategory: "physical", targetType: "single_enemy", power: 1.75, specialEffect: "burn",
-    plusStat: "physAtk", plusValue: 1.26, minusStat: "specDef", minusKind: "small_mult", minusValue: -0.52,
-    amount: 1
+    skillCategory: "physical", targetType: "single_enemy", power: 76.8,
+    plusStat: "physAtk", plusValue: 90, minusStat: "specDef", minusKind: "small_mult", minusValue: -0.66
   };
 
   const buildCustomCard = () => {
@@ -51,7 +50,7 @@ export function openDebugCheatModal() {
       return generateRandomCardInstance({
         forceCardType: form.cardType, forceRarity: form.rarity, element: form.element,
         forceName: form.name.trim() || undefined, forceSkillCategory: form.skillCategory,
-        forceTargetType: form.targetType, forcePower: Number(form.power), forceSpecialEffect: form.specialEffect
+        forceTargetType: form.targetType, forcePower: Number(form.power)
       });
     }
     const minusObj = form.cardType === "char_exclusive" ? null
@@ -69,7 +68,7 @@ export function openDebugCheatModal() {
       bodyEl.innerHTML = `
         <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px;">
           <button type="button" class="btn btn-small ${activeTab === "gold_pack" ? "btn-primary" : "btn-secondary"}" data-ct="gold_pack">💰 ゴールド＆5種無料パック</button>
-          <button type="button" class="btn btn-small ${activeTab === "upgrades" ? "btn-primary" : "btn-secondary"}" data-ct="upgrades">⬆️ 強化＆到達WAVE</button>
+          <button type="button" class="btn btn-small ${activeTab === "upgrades" ? "btn-primary" : "btn-secondary"}" data-ct="upgrades">⬆️ 強化・排出率・到達WAVE</button>
           <button type="button" class="btn btn-small ${activeTab === "custom" ? "btn-primary" : "btn-secondary"}" data-ct="custom">🃏 カスタムカード作成</button>
         </div>
         <div id="ct-body"></div>
@@ -81,12 +80,12 @@ export function openDebugCheatModal() {
         const cnt = getCurrentPackDrawCount();
         ct.innerHTML = `
           <div style="padding:10px; background:rgba(15,23,42,0.8); border:1px solid #475569; border-radius:8px; margin-bottom:12px;">
-            <div>現在ゴールド: <strong style="color:#fde047;">${saveData.gold} G</strong></div>
+            <div>現在ゴールド: <strong style="color:#fde047;">${Number(saveData.gold || 0).toLocaleString("ja-JP")} G</strong></div>
             <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
-              <button type="button" class="btn btn-small btn-primary" data-gd="1000">+1,000G</button>
-              <button type="button" class="btn btn-small btn-primary" data-gd="10000">+10,000G</button>
-              <button type="button" class="btn btn-small btn-danger" data-gd="-1000">-1,000G</button>
-              <input type="number" id="c-gold-in" value="${saveData.gold}" style="width:110px; padding:4px; background:#020617; color:#fff; border:1px solid #64748b;" />
+              <button type="button" class="btn btn-small btn-primary" data-gd="10000">+1万G</button>
+              <button type="button" class="btn btn-small btn-primary" data-gd="1000000">+100万G</button>
+              <button type="button" class="btn btn-small btn-danger" data-gd="-10000">-1万G</button>
+              <input type="number" id="c-gold-in" value="${saveData.gold}" style="width:120px; padding:4px; background:#020617; color:#fff; border:1px solid #64748b;" />
               <button type="button" id="c-gold-set" class="btn btn-small btn-accent">設定</button>
             </div>
           </div>
@@ -109,16 +108,18 @@ export function openDebugCheatModal() {
         lastOpened.forEach(c => resGrid.appendChild(createCardElement(c, { statusLabel: "NEW" })));
       } else if (activeTab === "upgrades") {
         ct.innerHTML = Object.entries(SHOP_UPGRADE_CONFIG).map(([k, cfg]) => `
-          <div style="display:flex; justify-content:space-between; padding:8px; border:1px solid #475569; border-radius:6px; margin-bottom:6px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; padding:8px; border:1px solid #475569; border-radius:6px; margin-bottom:6px;">
             <span>${cfg.label} (Lv.${saveData.upgrades[k] || 0})</span>
             <div style="display:flex; gap:4px;">
+              <button type="button" class="btn btn-small btn-danger" data-uk="${k}" data-ud="-10">-10</button>
               <button type="button" class="btn btn-small btn-danger" data-uk="${k}" data-ud="-1">-1</button>
               <button type="button" class="btn btn-small btn-primary" data-uk="${k}" data-ud="1">+1</button>
-              <button type="button" class="btn btn-small btn-accent" data-uk="${k}" data-ud="5">+5</button>
+              <button type="button" class="btn btn-small btn-accent" data-uk="${k}" data-ud="10">+10</button>
             </div>
           </div>
         `).join("") + `
-          <div style="padding:10px; border:1px solid #facc15; border-radius:6px; margin-top:10px;">
+          <div style="margin:10px 0;">${createRarityRatesHtml(saveData.upgrades?.luckLevel || 0)}</div>
+          <div style="padding:10px; border:1px solid #facc15; border-radius:6px;">
             <strong>♾️ エンドレス最高到達WAVE設定:</strong>
             現在 WAVE ${saveData.endlessMaxMajorWave || 1}-1
             <div style="display:flex; gap:6px; margin-top:6px;">
@@ -153,14 +154,13 @@ export function openDebugCheatModal() {
                     : `<option value="single_enemy" ${form.targetType === "single_enemy" ? "selected" : ""}>敵単体</option><option value="all_enemies" ${form.targetType === "all_enemies" ? "selected" : ""}>敵全体</option>`}
                 </select>
                 ${form.cardType === "skill_attack" ? `<select id="cc-scat"><option value="physical" ${form.skillCategory === "physical" ? "selected" : ""}>物理(物攻依存)</option><option value="special" ${form.skillCategory === "special" ? "selected" : ""}>特殊(特攻依存)</option></select>` : ""}
-                <label>倍率: <input id="cc-pow" type="number" step="0.05" value="${form.power}" style="width:70px; background:#020617; color:#fff;" /></label>
-                <select id="cc-sp">${Object.values(SKILL_SPECIAL_EFFECTS).map(s => `<option value="${s.id}" ${form.specialEffect === s.id ? "selected" : ""}>${s.icon}${s.name}(${s.desc})</option>`).join("")}</select>
+                <label>倍率: <input id="cc-pow" type="number" step="0.1" value="${form.power}" style="width:110px; background:#020617; color:#fff;" /></label>
               ` : `
                 <div style="display:flex; gap:6px;"><select id="cc-ps">${ALL_STAT_KEYS.map(k => `<option value="${k}" ${form.plusStat === k ? "selected" : ""}>${STAT_LABELS[k]}</option>`).join("")}</select>
-                <input id="cc-pv" type="number" step="0.01" value="${form.plusValue}" style="width:75px; background:#020617; color:#fff;" /></div>
+                <input id="cc-pv" type="number" step="0.1" value="${form.plusValue}" style="width:110px; background:#020617; color:#fff;" /></div>
                 ${form.cardType !== "char_exclusive" ? `<div style="display:flex; gap:6px;"><select id="cc-ms">${ALL_STAT_KEYS.map(k => `<option value="${k}" ${form.minusStat === k ? "selected" : ""}>${STAT_LABELS[k]}</option>`).join("")}</select>
                 <select id="cc-mk"><option value="percent" ${form.minusKind === "percent" ? "selected" : ""}>割合(%)</option><option value="small_mult" ${form.minusKind === "small_mult" ? "selected" : ""}>小数負乗算</option><option value="large_mult" ${form.minusKind === "large_mult" ? "selected" : ""}>1超負乗算</option></select>
-                <input id="cc-mv" type="number" step="0.01" value="${form.minusValue}" style="width:75px; background:#020617; color:#fff;" /></div>` : ""}
+                <input id="cc-mv" type="number" step="0.1" value="${form.minusValue}" style="width:100px; background:#020617; color:#fff;" /></div>` : ""}
               `}
               <button type="button" id="cc-go" class="btn btn-primary">✨ 作成して入手</button>
             </div>
@@ -176,7 +176,6 @@ export function openDebugCheatModal() {
         ct.querySelector("#cc-tgt")?.addEventListener("change", e => { form.targetType = e.target.value; updPrev(); });
         ct.querySelector("#cc-scat")?.addEventListener("change", e => { form.skillCategory = e.target.value; updPrev(); });
         ct.querySelector("#cc-pow")?.addEventListener("input", e => { form.power = Number(e.target.value); updPrev(); });
-        ct.querySelector("#cc-sp")?.addEventListener("change", e => { form.specialEffect = e.target.value; updPrev(); });
         ct.querySelector("#cc-ps")?.addEventListener("change", e => { form.plusStat = e.target.value; updPrev(); });
         ct.querySelector("#cc-pv")?.addEventListener("input", e => { form.plusValue = Number(e.target.value); updPrev(); });
         ct.querySelector("#cc-ms")?.addEventListener("change", e => { form.minusStat = e.target.value; updPrev(); });

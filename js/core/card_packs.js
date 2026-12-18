@@ -1,5 +1,5 @@
 // ==========================================
-// js/core/card_packs.js : 5種カードパック定義と排出ロジック
+// js/core/card_packs.js : 5種カードパック定義と開封ロジック（初期5枚）
 // ==========================================
 
 import { generateRandomCardInstance } from "./masters.js";
@@ -10,6 +10,7 @@ export const CARD_PACKS = [
     name: "装備カードパック",
     icon: "🛡️",
     color: "#10b981",
+    shopCost: 400,
     description: "装備スロット・キャラ枠に装着できる「装備専用カード」のみ排出。"
   },
   {
@@ -17,6 +18,7 @@ export const CARD_PACKS = [
     name: "補助カードパック",
     icon: "👑",
     color: "#38bdf8",
+    shopCost: 520,
     description: "属性一致・マイナス効果なしの「キャラ専用カード」と「回復技カード」が排出。"
   },
   {
@@ -24,6 +26,7 @@ export const CARD_PACKS = [
     name: "バフカードパック",
     icon: "⚡",
     color: "#f59e0b",
+    shopCost: 350,
     description: "味方に付与してステータスを増減・負乗算強化する「バフカード」のみ排出。"
   },
   {
@@ -31,13 +34,15 @@ export const CARD_PACKS = [
     name: "技カードパック",
     icon: "⚔️",
     color: "#f43f5e",
-    description: "特殊効果付きの「攻撃技カード」と「回復技カード」が排出。"
+    shopCost: 420,
+    description: "高倍率の「攻撃技カード」と「回復技カード」が排出。"
   },
   {
     id: "battle_pack",
     name: "戦闘消費パック",
     icon: "🎒",
     color: "#a855f7",
+    shopCost: 320,
     description: "バフ・攻撃技・回復技をバランスよく含む戦闘用の総合パック。"
   }
 ];
@@ -65,9 +70,9 @@ export function pickCardTypeFromPack(packId) {
   }
 }
 
-export function openCardPack(packId, drawCount = 3, options = {}) {
+export function openCardPack(packId, drawCount = 5, options = {}) {
   const luckLevel = Number(options.luckLevel || 0);
-  const count = Math.max(1, Math.floor(Number(drawCount) || 3));
+  const count = Math.max(1, Math.floor(Number(drawCount) || 5));
   const cards = [];
 
   for (let i = 0; i < count; i++) {

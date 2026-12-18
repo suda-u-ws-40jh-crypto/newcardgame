@@ -15,14 +15,8 @@
       --accent: #38bdf8;
       --gold: #facc15;
       --danger: #fb7185;
-      --success: #34d399;
-      --purple: #c084fc;
     }
-
-    * {
-      box-sizing: border-box;
-    }
-
+    * { box-sizing: border-box; }
     body {
       margin: 0;
       font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif;
@@ -30,249 +24,62 @@
       color: var(--text);
       line-height: 1.65;
     }
-
-    a {
-      color: var(--accent);
-      text-decoration: none;
-    }
-
-    a:hover {
-      text-decoration: underline;
-    }
-
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
     .help-header {
-      position: sticky;
-      top: 0;
-      z-index: 20;
-      background: rgba(9, 13, 26, 0.92);
-      backdrop-filter: blur(8px);
-      border-bottom: 1px solid var(--border);
-      padding: 12px 20px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      flex-wrap: wrap;
+      position: sticky; top: 0; z-index: 20;
+      background: rgba(9, 13, 26, 0.92); backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border); padding: 12px 20px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
     }
-
-    .help-header h1 {
-      margin: 0;
-      font-size: 1.2rem;
-      color: #f8fafc;
-    }
-
+    .help-header h1 { margin: 0; font-size: 1.2rem; color: #f8fafc; }
     .back-btn {
-      display: inline-block;
-      padding: 7px 14px;
-      border-radius: 8px;
-      background: linear-gradient(135deg, #0284c7, #2563eb);
-      color: #fff;
-      font-weight: 700;
-      font-size: 0.9rem;
-      text-decoration: none;
-      border: 1px solid rgba(56, 189, 248, 0.5);
+      display: inline-block; padding: 7px 14px; border-radius: 8px;
+      background: linear-gradient(135deg, #0284c7, #2563eb); color: #fff;
+      font-weight: 700; font-size: 0.9rem; border: 1px solid rgba(56, 189, 248, 0.5);
     }
-
-    .back-btn:hover {
-      text-decoration: none;
-      filter: brightness(1.1);
-    }
-
-    .container {
-      max-width: 1020px;
-      margin: 0 auto;
-      padding: 20px 16px 60px;
-    }
-
+    .container { max-width: 1020px; margin: 0 auto; padding: 20px 16px 60px; }
     .toc {
-      background: var(--bg-panel);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 14px 18px;
-      margin-bottom: 24px;
+      background: var(--bg-panel); border: 1px solid var(--border);
+      border-radius: 12px; padding: 14px 18px; margin-bottom: 24px;
     }
-
-    .toc-title {
-      font-weight: 800;
-      font-size: 0.95rem;
-      color: var(--gold);
-      margin-bottom: 8px;
-    }
-
-    .toc-links {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px 14px;
-      font-size: 0.88rem;
-    }
-
+    .toc-title { font-weight: 800; font-size: 0.95rem; color: var(--gold); margin-bottom: 8px; }
+    .toc-links { display: flex; flex-wrap: wrap; gap: 8px 12px; font-size: 0.88rem; }
     .toc-links a {
-      background: rgba(56, 189, 248, 0.1);
-      border: 1px solid rgba(56, 189, 248, 0.35);
-      padding: 4px 10px;
-      border-radius: 999px;
-      color: #bae6fd;
+      background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.35);
+      padding: 4px 10px; border-radius: 999px; color: #bae6fd;
     }
-
     section {
-      background: var(--bg-panel);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 20px;
-      margin-bottom: 20px;
-      scroll-margin-top: 76px;
+      background: var(--bg-panel); border: 1px solid var(--border);
+      border-radius: 12px; padding: 20px; margin-bottom: 20px; scroll-margin-top: 76px;
     }
-
     h2 {
-      margin: 0 0 12px;
-      font-size: 1.18rem;
-      color: var(--accent);
-      border-bottom: 2px solid rgba(56, 189, 248, 0.35);
-      padding-bottom: 6px;
+      margin: 0 0 12px; font-size: 1.18rem; color: var(--accent);
+      border-bottom: 2px solid rgba(56, 189, 248, 0.35); padding-bottom: 6px;
     }
-
-    h3 {
-      margin: 16px 0 8px;
-      font-size: 1rem;
-      color: #f8fafc;
-    }
-
-    p {
-      margin: 6px 0 10px;
-    }
-
-    ul, ol {
-      margin: 6px 0 12px;
-      padding-left: 22px;
-    }
-
-    li {
-      margin-bottom: 5px;
-    }
-
-    .grid-2 {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 12px;
-    }
-
-    .info-card {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 12px 14px;
-    }
-
-    .info-card strong {
-      color: #f8fafc;
-    }
-
-    .table-wrap {
-      overflow-x: auto;
-      margin: 10px 0;
-    }
-
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 0.9rem;
-      min-width: 520px;
-    }
-
-    th, td {
-      padding: 8px 10px;
-      border: 1px solid var(--border);
-      text-align: left;
-      vertical-align: top;
-    }
-
-    th {
-      background: rgba(30, 41, 59, 0.95);
-      color: var(--gold);
-      font-weight: 800;
-      white-space: nowrap;
-    }
-
-    tr:nth-child(even) td {
-      background: rgba(15, 23, 42, 0.45);
-    }
-
-    .pill {
-      display: inline-block;
-      font-size: 0.78rem;
-      font-weight: 800;
-      padding: 2px 8px;
-      border-radius: 5px;
-      margin-right: 4px;
-      white-space: nowrap;
-    }
-
+    ul { margin: 6px 0 12px; padding-left: 22px; }
+    li { margin-bottom: 5px; }
+    .table-wrap { overflow-x: auto; margin: 10px 0; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; min-width: 520px; }
+    th, td { padding: 8px 10px; border: 1px solid var(--border); text-align: left; vertical-align: top; }
+    th { background: rgba(30, 41, 59, 0.95); color: var(--gold); font-weight: 800; white-space: nowrap; }
+    tr:nth-child(even) td { background: rgba(15, 23, 42, 0.45); }
+    .pill { display: inline-block; font-size: 0.78rem; font-weight: 800; padding: 2px 8px; border-radius: 5px; white-space: nowrap; }
     .pill-equip { background: rgba(16, 185, 129, 0.22); color: #6ee7b7; border: 1px solid #10b981; }
     .pill-char  { background: rgba(56, 189, 248, 0.22); color: #7dd3fc; border: 1px solid #38bdf8; }
     .pill-buff  { background: rgba(245, 158, 11, 0.22); color: #fcd34d; border: 1px solid #f59e0b; }
     .pill-atk   { background: rgba(244, 63, 94, 0.24); color: #fda4af; border: 1px solid #f43f5e; }
     .pill-heal  { background: rgba(52, 211, 153, 0.22); color: #86efac; border: 1px solid #34d399; }
-
-    .fx-green  { color: #4ade80; font-weight: 700; }
-    .fx-olive  { color: #93b84c; font-weight: 700; }
-    .fx-pink   { color: #f9a8d4; font-weight: 700; }
-    .fx-magen  { color: #e83e8c; font-weight: 700; }
-    .fx-rust   { color: #e07a5f; font-weight: 700; }
-
-    .rarity-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      align-items: center;
-      margin: 8px 0;
-    }
-
-    .rarity-badge {
-      padding: 3px 10px;
-      border-radius: 6px;
-      font-weight: 800;
-      font-size: 0.82rem;
-      border: 1px solid rgba(255,255,255,0.2);
-      background: #1e293b;
-    }
+    .rarity-badge { padding: 2px 8px; border-radius: 6px; font-weight: 800; font-size: 0.8rem; background: #1e293b; border: 1px solid rgba(255,255,255,0.2); }
     .r-LR  { background: linear-gradient(135deg, #f59e0b, #ef4444); color: #fff; }
     .r-MR  { background: linear-gradient(135deg, #ec4899, #8b5cf6); color: #fff; }
     .r-XR  { background: linear-gradient(135deg, #06b6d4, #3b82f6); color: #fff; }
     .r-GR  { background: linear-gradient(135deg, #fde047, #f97316); color: #0f172a; }
     .r-GOD { background: linear-gradient(135deg, #ff4d4d, #facc15, #34d399, #60a5fa, #c084fc); color: #0f172a; }
-
-    .callout {
-      border-left: 4px solid var(--gold);
-      background: rgba(250, 204, 21, 0.08);
-      padding: 10px 14px;
-      border-radius: 0 8px 8px 0;
-      margin: 12px 0;
-      font-size: 0.92rem;
-    }
-
-    .callout-info {
-      border-left-color: var(--accent);
-      background: rgba(56, 189, 248, 0.08);
-    }
-
-    .callout-danger {
-      border-left-color: var(--danger);
-      background: rgba(244, 63, 94, 0.08);
-    }
-
-    .note {
-      font-size: 0.84rem;
-      color: var(--text-sub);
-    }
-
-    kbd {
-      background: #1e293b;
-      border: 1px solid #64748b;
-      border-radius: 4px;
-      padding: 1px 6px;
-      font-size: 0.82rem;
-      color: #f8fafc;
-    }
+    .callout { border-left: 4px solid var(--gold); background: rgba(250, 204, 21, 0.08); padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 12px 0; font-size: 0.92rem; }
+    .callout-danger { border-left-color: var(--danger); background: rgba(244, 63, 94, 0.08); }
+    .note { font-size: 0.84rem; color: var(--text-sub); }
+    kbd { background: #1e293b; border: 1px solid #64748b; border-radius: 4px; padding: 1px 6px; font-size: 0.82rem; color: #f8fafc; }
   </style>
 </head>
 <body>
@@ -287,285 +94,148 @@
     <nav class="toc">
       <div class="toc-title">目次</div>
       <div class="toc-links">
-        <a href="#sec-overview">基本の流れ</a>
-        <a href="#sec-cards">5種のカード＆レアリティ</a>
-        <a href="#sec-skills">技カード＆特殊効果</a>
+        <a href="#sec-cards">5種のカード</a>
+        <a href="#sec-rarity">レアリティ倍率・加工・排出率</a>
         <a href="#sec-packs">5種のカードパック</a>
         <a href="#sec-flip">負の乗算（反転強化）</a>
-        <a href="#sec-battle">戦闘・WAVE・ボス・操作</a>
+        <a href="#sec-battle">戦闘・3T固定・ボス・操作</a>
         <a href="#sec-stages">ステージ・周回</a>
         <a href="#sec-endless">エンドレス深淵モード</a>
-        <a href="#sec-fusion">カード合成</a>
-        <a href="#sec-party">キャラ・装備・強化</a>
+        <a href="#sec-shop">ショップ＆強化コスト</a>
+        <a href="#sec-fusion">カード合成（+強化）</a>
       </div>
     </nav>
 
-    <!-- 1. 基本の流れ -->
-    <section id="sec-overview">
-      <h2>1. 基本の流れと主な変更点</h2>
-      <p>最大3人のパーティーを組み、装備・キャラ専用カードで基礎能力を高めつつ、バトル中に<strong>技カード</strong>や<strong>バフカード</strong>を駆使してWAVEを攻略するカードRPGです。</p>
-      <div class="callout callout-info">
-        <strong>最新アップデートの主なポイント：</strong><br />
-        固定の「技」が廃止され、手札の<strong>攻撃技カード・回復技カード・バフカード</strong>を使って戦う方式に変更されました。あわせて<strong>キャラ専用カード</strong>、<strong>5種のカードパック</strong>、<strong>周回専用ステージ</strong>、<strong>大WAVE・小WAVE制とボス演出強化</strong>、<strong>合成時の+強化</strong>、<strong>エンドレス途中撤退＆到達WAVEから開始</strong>が追加されています。
-      </div>
-      <ol>
-        <li>拠点でパーティー（最大3人）と装備・装備専用カード・キャラ専用カードをセットします。</li>
-        <li>通常ステージ・周回ステージ・エンドレスモードから選んで出撃します。</li>
-        <li>毎ターン、手札から<strong>バフカード（付与先を選択）</strong>と<strong>技カード（1人1枚）</strong>を選んで行動します。</li>
-        <li>WAVEをクリアすると<strong>5種類のカードパックから1つ</strong>選んで開封できます。</li>
-        <li>集めたカードは合成（同じ種類同士）でステータスや倍率を<strong>+強化</strong>できます。</li>
-      </ol>
-    </section>
-
-    <!-- 2. 5種のカード＆レアリティ -->
     <section id="sec-cards">
-      <h2>2. カードの5種類とレアリティ</h2>
+      <h2>1. カードの5種類（技カードはシンプル仕様・特殊効果なし）</h2>
+      <div class="callout">
+        固定の「技」は廃止され、手札の<strong>攻撃技カード・回復技カード・バフカード</strong>で戦います。<strong>技カードの特殊効果（状態異常など）は廃止</strong>され、シンプルな高倍率インフレバトルに調整されています。
+      </div>
       <div class="table-wrap">
         <table>
-          <thead>
-            <tr>
-              <th>種類</th>
-              <th>使える場所</th>
-              <th>特徴</th>
-            </tr>
-          </thead>
+          <thead><tr><th>種類</th><th>使える場所</th><th>特徴</th></tr></thead>
           <tbody>
-            <tr>
-              <td><span class="pill pill-equip">装備専用</span></td>
-              <td>装備スロット／キャラ枠</td>
-              <td>装着している間、永続的にステータス補正を与えます。プラス効果とマイナス効果を併せ持ちます。</td>
-            </tr>
-            <tr>
-              <td><span class="pill pill-char">キャラ専用</span></td>
-              <td>キャラ枠のみ（属性一致）</td>
-              <td><strong>同じ属性のキャラ</strong>にのみ装着できます。<strong>マイナス効果はなく</strong>、ステータスを大幅に強化します。</td>
-            </tr>
-            <tr>
-              <td><span class="pill pill-buff">バフ</span></td>
-              <td>戦闘中に消費</td>
-              <td><strong>付与する味方キャラを選んで</strong>そのターン中だけステータスを増減させます。複数枚重ねて使用できます。</td>
-            </tr>
-            <tr>
-              <td><span class="pill pill-atk">攻撃技</span></td>
-              <td>戦闘中に消費（1人1枚）</td>
-              <td>物理（物攻依存）または特殊（特攻依存）の攻撃を実行します。単体・全体・属性・倍率・特殊効果を持ちます。</td>
-            </tr>
-            <tr>
-              <td><span class="pill pill-heal">回復技</span></td>
-              <td>戦闘中に消費（1人1枚）</td>
-              <td>使用キャラの<strong>特攻</strong>に応じて味方単体または全体のHPを回復します。浄化や護壁が付くこともあります。</td>
-            </tr>
+            <tr><td><span class="pill pill-equip">装備専用</span></td><td>装備スロット／キャラ枠</td><td>装着中に永続補正。プラス効果とマイナス効果を併せ持ちます。</td></tr>
+            <tr><td><span class="pill pill-char">キャラ専用</span></td><td>キャラ枠のみ（属性一致）</td><td>同属性キャラ限定。<strong>マイナス効果なし</strong>で装備専用の約1.5倍の大幅強化。</td></tr>
+            <tr><td><span class="pill pill-buff">バフ</span></td><td>戦闘中に消費</td><td>付与する味方を選んで1ターン強化。複数枚重ねて使用可能。</td></tr>
+            <tr><td><span class="pill pill-atk">攻撃技</span></td><td>戦闘中に消費（1人1枚）</td><td>物理（物攻依存）または特殊（特攻依存）の単体・全体攻撃。</td></tr>
+            <tr><td><span class="pill pill-heal">回復技</span></td><td>戦闘中に消費（1人1枚）</td><td>使用キャラの特攻に応じて味方単体／全体のHPを回復。</td></tr>
           </tbody>
         </table>
       </div>
-
-      <h3>レアリティ（9段階）</h3>
-      <div class="rarity-row">
-        <span class="rarity-badge">N</span>
-        <span class="rarity-badge">R</span>
-        <span class="rarity-badge">SR</span>
-        <span class="rarity-badge">UR</span>
-        <span class="rarity-badge r-LR">LR</span>
-        <span class="rarity-badge r-MR">MR</span>
-        <span class="rarity-badge r-XR">XR</span>
-        <span class="rarity-badge r-GR">GR</span>
-        <span class="rarity-badge r-GOD">GOD</span>
-      </div>
-      <p class="note">運気レベルやカード周回ステージのボーナスが高いほど上位レアリティが排出されやすくなります。</p>
-
-      <h3>効果テキストの色分け（装備専用・バフ）</h3>
-      <ul>
-        <li><span class="fx-green">緑色</span>：通常のプラス乗算（例：×1.14）</li>
-        <li><span class="fx-olive">黄緑色</span>：プラス枠に入った負の乗算（反転パーツとして活用可能）</li>
-        <li><span class="fx-pink">ピンク色</span>：割合弱体化（例：-18%）</li>
-        <li><span class="fx-magen">マゼンタ色</span>：小数負乗算（-0.25など）</li>
-        <li><span class="fx-rust">レンガ色</span>：1超負乗算（-1.16など）</li>
-      </ul>
+      <p class="note">技カードを使わない場合は「基本攻撃（0.7倍・消費なし）」または「防御（被ダメージ35%軽減）」を選べます。</p>
     </section>
 
-    <!-- 3. 技カード＆特殊効果 -->
-    <section id="sec-skills">
-      <h2>3. 技カードと特殊効果一覧</h2>
-      <p>技カードを使わなかったキャラは、<strong>基本攻撃</strong>（倍率0.7倍・消費なし）または<strong>防御</strong>（そのターン被ダメージ35%軽減）を選べます。手札が尽きても進行可能です。</p>
-      <ul>
-        <li><strong>攻撃技（物理）</strong>：使用者の「物攻」× 倍率 で威力を計算し、敵の「物防」で軽減されます。</li>
-        <li><strong>攻撃技（特殊）</strong>：使用者の「特攻」× 倍率 で威力を計算し、敵の「特防」で軽減されます。</li>
-        <li><strong>回復技</strong>：使用者の「特攻」× 倍率 で味方HPを回復します（特攻がマイナスの場合は0回復）。</li>
-      </ul>
-
+    <section id="sec-rarity">
+      <h2>2. レアリティ急上昇倍率・LR〜GOD加工・運気排出率</h2>
+      <p>レアリティが1段階上がるたびに伸び幅が大きく膨らみ、超インフレの強化を楽しめます。</p>
       <div class="table-wrap">
         <table>
-          <thead>
-            <tr>
-              <th>特殊効果</th>
-              <th>対象</th>
-              <th>効果内容</th>
-            </tr>
-          </thead>
+          <thead><tr><th>レアリティ</th><th>装備専用の倍率目安</th><th>前段階からの倍率比</th><th>解放される運気Lv</th><th>特殊加工</th></tr></thead>
           <tbody>
-            <tr><td>🔥 やけど</td><td>攻撃技</td><td>2ターンの間、対象に毎ターン最大HPの6%の継続ダメージ。</td></tr>
-            <tr><td>☠️ 猛毒</td><td>攻撃技</td><td>3ターンの間、対象に毎ターン最大HPの5%の継続ダメージ。</td></tr>
-            <tr><td>🛡️ 防具砕き</td><td>攻撃技</td><td>2ターンの間、対象の物防・特防を25%低下。</td></tr>
-            <tr><td>🗡️ 貫通</td><td>攻撃技</td><td>対象の防御力を50%無視してダメージ計算。</td></tr>
-            <tr><td>🩸 吸血</td><td>攻撃技</td><td>与えたダメージの30%分、自分のHPを回復。</td></tr>
-            <tr><td>💫 気絶</td><td>攻撃技</td><td>40%の確率（ボスには20%）で次回行動を1ターン封じる。</td></tr>
-            <tr><td>❄️ 遅延</td><td>攻撃技</td><td>2ターンの間、対象の速度を25%低下。</td></tr>
-            <tr><td>💥 急所撃ち</td><td>攻撃技</td><td>35%の確率でダメージが1.5倍になる。</td></tr>
-            <tr><td>⚡ 反転触媒</td><td>攻撃技</td><td>攻撃力がマイナスになっていても絶対値に変換してダメージを与える。</td></tr>
-            <tr><td>✨ 浄化</td><td>回復技</td><td>HP回復と同時に弱体化デバフをすべて解除（護壁は残る）。</td></tr>
-            <tr><td>🔰 護壁</td><td>回復技</td><td>HP回復と同時に2ターンの間、物防・特防を1.15倍。</td></tr>
+            <tr><td><span class="rarity-badge">N</span></td><td>× 1.5</td><td>—</td><td>初期（Lv.0〜）</td><td>なし</td></tr>
+            <tr><td><span class="rarity-badge">R</span></td><td>× 3.0</td><td>× 2倍</td><td>初期（Lv.0〜）</td><td>なし</td></tr>
+            <tr><td><span class="rarity-badge">SR</span></td><td>× 12.0</td><td>× 4倍</td><td>Lv.10（初回5.0%）</td><td>なし</td></tr>
+            <tr><td><span class="rarity-badge">UR</span></td><td>× 72.0</td><td>× 6倍</td><td>Lv.20（初回5.0%）</td><td>なし</td></tr>
+            <tr><td><span class="rarity-badge r-LR">LR</span></td><td>× 576</td><td>× 8倍</td><td>Lv.30（初回5.0%）</td><td>灼熱金紅フォイル光沢</td></tr>
+            <tr><td><span class="rarity-badge r-MR">MR</span></td><td>× 6,912</td><td>× 12倍</td><td>Lv.40（初回5.0%）</td><td>プリズム紫ホログラム</td></tr>
+            <tr><td><span class="rarity-badge r-XR">XR</span></td><td>× 11.1万</td><td>× 16倍</td><td>Lv.50（初回5.0%）</td><td>サイバー青斜めホロ</td></tr>
+            <tr><td><span class="rarity-badge r-GR">GR</span></td><td>× 265万</td><td>× 24倍</td><td>Lv.60（初回5.0%）</td><td>黄金スターダスト煌めき</td></tr>
+            <tr><td><span class="rarity-badge r-GOD">GOD</span></td><td>× 8,493万</td><td>× 32倍</td><td>Lv.70（初回5.0%）</td><td>虹色回転ホロ＋星光</td></tr>
           </tbody>
         </table>
       </div>
+      <ul>
+        <li><strong>バフ・キャラ専用</strong>は上記よりさらに高倍率になります（キャラ専用は約1.5倍、バフは約1.25倍）。</li>
+        <li>初期状態（運気Lv.0〜9）は <strong>N</strong> と <strong>R</strong> のみ排出されます（Lv.0で N 70% / R 30%）。</li>
+        <li>運気が10上がるたびに次のレアリティが <strong>5.0%</strong> から解放され、運気がさらに上がると低レアリティの排出率が <strong>0%</strong> へ消滅します（Lv.100で GOD 100%）。</li>
+        <li>正確な排出率は <strong>ショップ画面・WAVEパック選択画面・拠点の「📊 排出率を見る」・チートメニュー</strong> でいつでも確認できます。</li>
+      </ul>
     </section>
 
-    <!-- 4. 5種のカードパック -->
     <section id="sec-packs">
-      <h2>4. 5種類のカードパック</h2>
-      <p>WAVEをクリアするたびに、以下5つのパックから<strong>1つを選んで開封</strong>できます。基本排出数は3枚（強化や周回ステージ効果で増加）です。</p>
+      <h2>3. 5種類のカードパック（初期5枚排出）</h2>
+      <p>1パックの排出枚数は<strong>初期状態から5枚</strong>です（ショップ強化やカード周回ステージ効果でさらに増加）。</p>
       <div class="table-wrap">
         <table>
-          <thead>
-            <tr>
-              <th>パック名</th>
-              <th>排出されるカードと割合</th>
-            </tr>
-          </thead>
+          <thead><tr><th>パック名</th><th>ショップ価格</th><th>排出内容</th></tr></thead>
           <tbody>
-            <tr><td>🛡️ 装備カードパック</td><td>装備専用カード 100%</td></tr>
-            <tr><td>👑 補助カードパック</td><td>キャラ専用カード 60% ／ 回復技カード 40%</td></tr>
-            <tr><td>⚡ バフカードパック</td><td>バフカード 100%</td></tr>
-            <tr><td>⚔️ 技カードパック</td><td>攻撃技カード 75% ／ 回復技カード 25%</td></tr>
-            <tr><td>🎒 戦闘消費パック</td><td>バフカード 44% ／ 攻撃技カード 36% ／ 回復技カード 20%</td></tr>
+            <tr><td>🛡️ 装備カードパック</td><td>400 G</td><td>装備専用カード 100%</td></tr>
+            <tr><td>👑 補助カードパック</td><td>520 G</td><td>キャラ専用カード 60% ／ 回復技カード 40%</td></tr>
+            <tr><td>⚡ バフカードパック</td><td>350 G</td><td>バフカード 100%</td></tr>
+            <tr><td>⚔️ 技カードパック</td><td>420 G</td><td>攻撃技カード 75% ／ 回復技カード 25%</td></tr>
+            <tr><td>🎒 戦闘消費パック</td><td>320 G</td><td>バフ 44% ／ 攻撃技 36% ／ 回復技 20%</td></tr>
           </tbody>
         </table>
       </div>
     </section>
 
-    <!-- 5. 負の乗算（反転強化） -->
     <section id="sec-flip">
-      <h2>5. 負の乗算（反転強化）のしくみ</h2>
-      <p>装備専用カードやバフカードには、マイナス値（負の乗算）を持つものがあります。同じステータスに対して負の乗算を組み合わせると、マイナス同士が掛け合わされて<strong>大きなプラス倍率に反転</strong>します。</p>
-      <div class="grid-2">
-        <div class="info-card">
-          <strong>1超の負乗算（プラス側 × マイナス側）</strong>
-          <p class="note" style="margin-bottom:0;">例：「物攻 × -1.16」と「物攻 × -1.22」が同じキャラでペアになると、<strong>+1.42倍</strong>の強化に反転します。</p>
-        </div>
-        <div class="info-card">
-          <strong>小数負乗算（マイナス側 × マイナス側）</strong>
-          <p class="note" style="margin-bottom:0;">-1より大きく0未満の数値（例：-0.34）がマイナス側で2つ揃うと掛け合わされてプラス側に軽減されます。</p>
-        </div>
-      </div>
+      <h2>4. 負の乗算（反転強化）</h2>
+      <p>同じステータスに対して負の乗算をペアで組み合わせると、マイナス同士が掛け合わされて巨大なプラス倍率に反転します。</p>
       <div class="callout callout-danger">
-        <strong>注意：</strong>攻撃力（物攻・特攻）がマイナスのまま攻撃技を使うと、ダメージを与える代わりに<strong>敵のHPを回復</strong>してしまいます（特殊効果「⚡ 反転触媒」付きの技カードであれば絶対値化してダメージを与えられます）。
+        <strong>注意：</strong>攻撃力（物攻・特攻）がマイナスのまま攻撃技を使うと、ダメージを与える代わりに<strong>敵のHPを回復</strong>してしまいます。
       </div>
     </section>
 
-    <!-- 6. 戦闘・WAVE・ボス・操作 -->
     <section id="sec-battle">
-      <h2>6. 戦闘ルール・大小WAVE・ボス・操作</h2>
-      <h3>大WAVE・小WAVE制とボス演出</h3>
+      <h2>5. 戦闘ルール・3ターン固定・ボス演出・操作</h2>
       <ul>
-        <li>戦闘は <code>WAVE 1-1 → 1-2 → 1-3（BOSS） → 2-1…</code> の階層で進行します。</li>
-        <li>各大WAVEの最後の小WAVEには<strong>【大ボス】</strong>が登場します。ボスは横幅いっぱいの専用枠・王冠バッジ・金と深紅のオーラ・大型HPバーで表示され、高いHPと攻撃力・多めのゴールド報酬を持ちます。</li>
-        <li>制限ターンを超過するか、味方が全員倒れると敗北になります。</li>
-        <li>WAVEクリア時、倒れた味方はHP50%で復活し、生存中の味方はHP25%回復します。</li>
-      </ul>
-
-      <h3>演出とテンポ</h3>
-      <p>ターン実行時、攻撃の踏み込み演出と<strong>エフェクト・ダメージ数値ポップアップ・HPバー減少が同時に発生</strong>するよう同期されています。</p>
-
-      <h3>属性相性と役割</h3>
-      <ul>
-        <li><strong>火 ＞ 風 ＞ 水 ＞ 火</strong>（有利：<strong>1.35倍</strong> ／ 不利：<strong>0.75倍</strong>）</li>
-        <li><strong>光 ⇔ 闇</strong>（互いに <strong>1.35倍</strong>） ／ <strong>無属性</strong>（常に等倍）</li>
-        <li><strong>前衛（盾・アタッカー）</strong>が生きている間、<strong>後衛（魔導・支援）</strong>は敵に狙われにくくなります。</li>
-      </ul>
-
-      <h3>手札・キーボード操作</h3>
-      <ul>
-        <li>バフカードはチェックボックスと <code>−</code>／<code>＋</code> で枚数を決め、ドロップダウンから<strong>付与先キャラ</strong>を選べます。</li>
-        <li>技カードは現在操作中の味方に1枚セットできます（敵または味方カードをクリックで対象変更）。</li>
-        <li><kbd>←</kbd> <kbd>→</kbd> キー：手札移動 ／ <kbd>Enter</kbd> キー：カード詳細表示 ／ <kbd>Esc</kbd> キー：詳細を閉じる</li>
-        <li>戦闘中の「中断」ボタンで状態をセーブし、後から拠点のバナーで再開できます。</li>
+        <li><strong>全ステージ・エンドレスとも制限 3ターン固定</strong> です。</li>
+        <li><strong>大WAVE・小WAVE制</strong>：<code>WAVE 1-1 → 1-2 → 1-3(BOSS) → 2-1…</code> の階層で進行。各大WAVEの最終戦に<strong>【大ボス】</strong>（王冠バッジ・金紅オーラ・大型HPバー）が登場します。</li>
+        <li><strong>敵ステータス設計</strong>：敵の種類ごとに<strong>物防と特防が異なる値</strong>（物理に硬い／魔法に硬い等）になります。1WAVEごとにHP・物攻・特攻・速度が大きく上昇します。</li>
+        <li><strong>同時エフェクト演出</strong>：攻撃の踏み込みとインパクト瞬間に、エフェクト・ダメージ数値・HPバー減少が同時に更新されます。</li>
+        <li><strong>手札操作</strong>：カードにカーソルを合わせても位置がガクガクせず滑らかに浮きます。<strong>カードをクリックすると詳細画面が開き、「✅ このカードを使う」／「✖ 使わない（解除）」</strong>と対象・枚数を直接選べます。</li>
+        <li><kbd>←</kbd> <kbd>→</kbd> キー：手札移動 ／ <kbd>Enter</kbd> キー：詳細・使用選択 ／ <kbd>Esc</kbd> キー：閉じる</li>
+        <li>属性相性：火＞風＞水＞火（有利1.35倍 / 不利0.75倍）、光⇔闇（1.35倍）、無（等倍）。</li>
       </ul>
     </section>
 
-    <!-- 7. ステージ・周回 -->
     <section id="sec-stages">
-      <h2>7. ステージと周回専用ステージ</h2>
+      <h2>6. ステージ・周回専用ステージ（すべて3T固定）</h2>
       <div class="table-wrap">
         <table>
-          <thead>
-            <tr>
-              <th>ステージ名</th>
-              <th>WAVE構成</th>
-              <th>制限T</th>
-              <th>報酬・特徴</th>
-            </tr>
-          </thead>
+          <thead><tr><th>ステージ名</th><th>WAVE構成</th><th>報酬・特徴</th></tr></thead>
           <tbody>
-            <tr><td>Ⅰ. 始まりの草原遺跡</td><td>1-1〜2-2（全4戦）</td><td>5T</td><td>ゴールド 1.0倍。基本ステージ。</td></tr>
-            <tr><td>Ⅱ. 灼熱と氷結の渓谷</td><td>1-1〜2-3（全6戦）</td><td>5T</td><td>ゴールド 1.25倍 ／ 運気+2。</td></tr>
-            <tr><td>Ⅲ. 虚無の星霊神殿</td><td>1-1〜3-2（全6戦）</td><td>4T</td><td>ゴールド 1.6倍 ／ 排出+1枚 ／ 運気+5。</td></tr>
-            <tr><td>💰 黄金の鉱脈（ゴールド周回）</td><td>1-1〜2-2（全4戦）</td><td>5T</td><td><strong>ゴールド 3.2倍</strong> ／ 敵の強さ0.78倍の金策向けステージ。</td></tr>
-            <tr><td>🃏 秘蔵の書庫（カード周回）</td><td>1-1〜2-2（全4戦）</td><td>5T</td><td><strong>パック排出+2枚 ／ 運気+10</strong> ／ 敵0.85倍（ゴールド0.75倍）。</td></tr>
+            <tr><td>Ⅰ. 始まりの草原遺跡</td><td>1-1〜2-2（全4戦）</td><td>ゴールド1.0倍 ／ 敵基準1.0倍。</td></tr>
+            <tr><td>Ⅱ. 灼熱と氷結の渓谷</td><td>1-1〜2-3（全6戦）</td><td>ゴールド1.45倍 ／ 運気+3 ／ 敵1.85倍。</td></tr>
+            <tr><td>Ⅲ. 虚無の星霊神殿</td><td>1-1〜3-2（全6戦）</td><td>ゴールド2.2倍 ／ 排出+1枚 ／ 運気+6 ／ 敵3.4倍。</td></tr>
+            <tr><td>💰 黄金の鉱脈（ゴールド周回）</td><td>1-1〜2-2（全4戦）</td><td><strong>ゴールド3.2倍</strong> ／ 敵0.78倍。</td></tr>
+            <tr><td>🃏 秘蔵の書庫（カード周回）</td><td>1-1〜2-2（全4戦）</td><td><strong>排出+2枚 ／ 運気+5</strong> ／ 敵0.85倍（ゴールド0.75倍）。</td></tr>
           </tbody>
         </table>
       </div>
     </section>
 
-    <!-- 8. エンドレス深淵モード -->
     <section id="sec-endless">
-      <h2>8. エンドレス深淵モード</h2>
+      <h2>7. エンドレス深淵モード</h2>
       <ul>
-        <li><strong>構成</strong>：終わりなく続くモードです。各大WAVEは3つの小WAVEで構成され、3戦目がボス戦です。</li>
-        <li><strong>最高到達WAVEから開始</strong>：到達した最大の大WAVE・小WAVEが自動記録され、次回出撃時に<code>WAVE 1-1</code>〜到達済み大WAVEの中から好きな開始地点を選べます。</li>
-        <li><strong>持ち込み制限</strong>：出撃前に消費系カード（バフ・攻撃技・回復技）を<strong>最大12枚</strong>選んで持ち込めます。</li>
-        <li><strong>途中撤退と持ち帰り</strong>：戦闘中の<strong>「⏹ 途中撤退(持ち帰り選択)」</strong>または敗北時に、その回のパックで獲得したカードの中から<strong>最大4枚</strong>を手動で選んで倉庫へ持ち帰れます（選ばなかった獲得カードは破棄されます）。</li>
+        <li>1WAVE進むごとに敵の<strong>HP・物攻・特攻・速度</strong>が爆発的に上昇する高難度モードです（各大WAVEは3小WAVE構成、3戦目がボス）。</li>
+        <li>最高到達WAVEが自動記録され、次回から <code>WAVE 1-1</code>〜到達済み大WAVEの中から好きな開始地点を選べます。</li>
+        <li>出撃前に消費系カードを<strong>最大12枚</strong>持ち込めます。道中のパックで引いたカードもそのまま手札で使えます。</li>
+        <li><strong>「⏹ 途中撤退(持ち帰り選択)」</strong>または敗北時に、手元に残っている獲得カードから<strong>最大4枚</strong>を選んで倉庫へ持ち帰れます。</li>
       </ul>
     </section>
 
-    <!-- 9. カード合成 -->
+    <section id="sec-shop">
+      <h2>8. ショップ＆アップグレード</h2>
+      <p>拠点の<strong>「🛒 ショップ」タブ</strong>から5種カードパック購入・装備品購入・4種の永続強化・リアルタイム排出率の確認が行えます。</p>
+      <ul>
+        <li><strong>1ターンカード消費上限 +1</strong>（初期3枚/人）：<code>800 × 2.8^Lv</code> G</li>
+        <li><strong>パック開封枚数 +1</strong>（初期5枚）：<code>700 × 2.6^Lv</code> G</li>
+        <li><strong>装備・キャラ専用枠 +1</strong>（初期2枠）：<code>1,000 × 3.0^Lv</code> G</li>
+        <li><strong>運気レベル +1</strong>（Lv.10ごとに新レア解放）：<code>300 × 1.15^Lv + Lv² × 80</code> G</li>
+      </ul>
+    </section>
+
     <section id="sec-fusion">
-      <h2>9. カード合成（+強化）</h2>
+      <h2>9. カード合成（レア度据え置き・+強化）</h2>
       <ul>
-        <li><strong>同じ種類のカード同士</strong>をベースと素材に選んで合成できます（装着中のカードは合成不可）。</li>
-        <li>合成しても<strong>レア度は変わらず</strong>、ベースカードの倍率やステータスが上昇します。</li>
-        <li>合成した回数はカード名の横に <code>+1</code>、<code>+2</code>… と表示されます。</li>
-        <li>素材のレア度が高いほど強化幅が大きくなります。</li>
-        <li><strong>合成費用</strong>：<code>100 + レア度ランク(N=0〜GOD=8) × 80 + 現在の合成数 × 60</code> G</li>
+        <li>同じ種類のカード同士を合成すると、レア度は変わらずに倍率・ステータスが比例上昇し、カード名の横に <code>+1</code>、<code>+2</code>… と表示されます。</li>
+        <li>素材のレア度が高いほど強化幅が大きくなります（装備専用8%〜／バフ・技12%〜／キャラ専用16%〜）。</li>
+        <li>合成費用：<code>150 × 2.2^レアランク(0〜8) + 合成数 × (120 + レアランク × 150)</code> G</li>
       </ul>
-    </section>
-
-    <!-- 10. キャラ・装備・強化 -->
-    <section id="sec-party">
-      <h2>10. キャラクター・装備・強化ステータス</h2>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>キャラクター</th>
-              <th>属性</th>
-              <th>役割</th>
-              <th>解放条件</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr><td>レオン・紅蓮の剣士</td><td>🔥 火</td><td>前衛・アタッカー</td><td>初期</td></tr>
-            <tr><td>セラ・蒼海の魔導師</td><td>💧 水</td><td>後衛・魔導</td><td>初期</td></tr>
-            <tr><td>ライラ・翠風の聖女</td><td>🍃 風</td><td>後衛・支援</td><td>初期</td></tr>
-            <tr><td>ガリック・重装の守護者</td><td>✨ 光</td><td>前衛・盾</td><td>450G</td></tr>
-            <tr><td>ノクス・夜影の暗殺者</td><td>🌙 闇</td><td>前衛・アタッカー</td><td>650G</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <ul>
-        <li><strong>装備部位（4種）</strong>：武器・兜・首飾り・指輪。装備スロットには「装備専用カード」のみ装着できます。</li>
-        <li><strong>キャラ枠</strong>：「装備専用カード」および<strong>そのキャラと同属性の「キャラ専用カード」</strong>を装着できます。</li>
-        <li><strong>ショップ強化項目（初期値）</strong>：消費上限（3枚/人・650G〜）、パック開封枚数（3枚・550G〜）、装備・キャラ枠（2枠・850G〜）、運気レベル（Lv.0・500G〜）。</li>
-      </ul>
-      <p class="note">※ テストプレイ時は画面右下の「🛠️ チート」ボタンからゴールド調整・5種無料パック開封・強化レベルやエンドレス到達WAVE変更・カスタムカード作成が行えます。</p>
+      <p class="note">※ テストプレイ時は右下の「🛠️ チート」ボタンからゴールド操作・5種パック無料開封・+10単位の強化・排出率確認・カスタムカード作成ができます。</p>
     </section>
 
   </main>
