@@ -47,10 +47,10 @@ function goToHome() {
       startStageRun(stageId);
       goToBattle();
     },
-    onStartEndless: selectedCardUids => {
-      startEndlessRun(selectedCardUids);
-      goToBattle();
-    },
+    onStartEndless: (selectedCardUids, startMajorWave = 1) => {
+    startEndlessRun(selectedCardUids, startMajorWave);
+    // 画面をバトルへ切り替え
+    }
     onResumeSuspended: () => {
       if (resumeSuspendedRun()) {
         goToBattle();

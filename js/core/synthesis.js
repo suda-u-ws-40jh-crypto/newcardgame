@@ -1,67 +1,61 @@
 // ==========================================
-// js/core/synthesis.js : カード合成強化システム（9段階レアリティ対応）
+// js/core/synthesis.js : カード合成（レア度据え置き・ステータス上昇・fusionCount +1）
 // ==========================================
 
 import { appState, persistSaveData, getAllEquippedCardUids } from "./state.js";
-import {
-  RARITIES,
-  RARITY_EFFECT_TABLES,
-  formatPlusEffectText,
-  formatMinusEffectText
-} from "./masters.js";
+import { RARITIES, resolveCard } from "./masters.js";
 
 export function getFusionCost(baseCard) {
   if (!baseCard) return 0;
-  const rank = RARITIES.indexOf(baseCard.rarity || "N");
-  return 120 + Math.max(0, rank) * 110;
+  const rank = Math.max(0, RARITIES.indexOf(baseCard.rarity || "N"));
+  const cnt = Math.max(0, Number(baseCard.fusionCount || 0));
+  return 100 + rank * 80 + cnt * 60;
 }
 
 export function buildFusedCardInstance(baseCard, matCard) {
   if (!baseCard || !matCard) return null;
 
-  const cardType = baseCard.cardType === "equip" ? "equip" : "battle";
-  const curIdx = Math.max(0, RARITIES.indexOf(baseCard.rarity || "N"));
-  const nextRarity = RARITIES[Math.min(RARITIES.length - 1, curIdx + 1)];
-  const table = RARITY_EFFECT_TABLES[cardType];
+  const base = resolveCard(baseCard);
+  const nextCount = Number(base.fusionCount || 0) + 1;
+  const matBonus = 1 + Math.max(0, RARITIES.indexOf(matCard.rarity || "N")) * 0.15;
 
-  const newPlus = { ...(baseCard.plus || {}) };
+  // レア度は据え置き、種類に応じてステータス／倍率を上昇
+  if (base.cardType === "skill_attack" || base.cardType === "skill_heal") {
+    const step = (base.targetType === "all_enemies" || base.targetType === "all_allies" ? 0.08 : 0.12) * matBonus;
+    const newPower = Number((base.power + step).toFixed(2));
+    return resolveCard({
+      ...base,
+      uid: `card_fused_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      power: newPower,
+      rarity: base.rarity,
+      fusionCount: nextCount
+    });
+  }
+
+  const newPlus = { ...(base.plus || {}) };
   for (const [stat, val] of Object.entries(newPlus)) {
     if (typeof val !== "number") continue;
+    let delta = 0.04 * matBonus;
+    if (base.cardType === "equip") delta = 0.02 * matBonus;
+    else if (base.cardType === "char_exclusive") delta = 0.06 * matBonus;
+
     if (val > 0) {
-      newPlus[stat] = table.posMult[nextRarity];
+      newPlus[stat] = Number((val + delta).toFixed(2));
     } else if (val <= -1) {
-      newPlus[stat] = table.largeNeg[nextRarity];
+      newPlus[stat] = Number((val - delta).toFixed(2));
     } else {
-      newPlus[stat] = table.smallNeg[nextRarity];
+      newPlus[stat] = Number(val.toFixed(2));
     }
   }
 
-  const newMinus = baseCard.minus ? { ...baseCard.minus } : null;
-  if (newMinus && typeof newMinus.value === "number") {
-    if (newMinus.type === "percent") {
-      newMinus.value = table.percentWeak[nextRarity];
-    } else if (newMinus.value <= -1) {
-      newMinus.value = table.largeNeg[nextRarity];
-    } else {
-      newMinus.value = table.smallNeg[nextRarity];
-    }
-  }
-
-  const baseName = (baseCard.name || "札").replace(/\+\d+$/, "").trim();
-  const prevLvMatch = (baseCard.name || "").match(/\+(\d+)$/);
-  const nextLv = prevLvMatch ? Number(prevLvMatch[1]) + 1 : 1;
-
-  return {
-    ...baseCard,
+  return resolveCard({
+    ...base,
     uid: `card_fused_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    cardType,
-    name: `${baseName} +${nextLv}`,
-    rarity: nextRarity,
+    rarity: base.rarity,
     plus: newPlus,
-    minus: newMinus,
-    plusText: formatPlusEffectText(newPlus),
-    minusText: formatMinusEffectText(newMinus)
-  };
+    minus: base.minus ? { ...base.minus } : null,
+    fusionCount: nextCount
+  });
 }
 
 export function executeCardFusion(baseUid, matUid) {
@@ -78,12 +72,10 @@ export function executeCardFusion(baseUid, matUid) {
 
   const baseCard = saveData.ownedCards.find(c => c.uid === baseUid);
   const matCard = saveData.ownedCards.find(c => c.uid === matUid);
-  if (!baseCard || !matCard) {
-    return { ok: false, reason: "選択されたカードが見つかりません。" };
-  }
+  if (!baseCard || !matCard) return { ok: false, reason: "カードが見つかりません。" };
 
   if ((baseCard.cardType || "battle") !== (matCard.cardType || "battle")) {
-    return { ok: false, reason: "「装備専用」と「戦闘消費」は異なる種類のため合成できません。" };
+    return { ok: false, reason: "同じ種類のカード同士のみ合成できます。" };
   }
 
   const cost = getFusionCost(baseCard);

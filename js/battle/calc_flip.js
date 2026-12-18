@@ -1,22 +1,13 @@
 // ==========================================
-// js/battle/calc_flip.js : {基礎＋装備}乗算・負乗算2系統判定・攻撃力マイナス時敵HP回復計算
+// js/battle/calc_flip.js : ステータス計算・キャラ専用属性一致判定・技カード威力／回復計算
 // ==========================================
 
-import {
-  appState,
-  EQUIP_SLOT_KEYS,
-  getAllyEquippedItem
-} from "../core/state.js";
-
-import {
-  resolveCard,
-  resolveEquipment,
-  STAT_LABELS
-} from "../core/masters.js";
+import { appState, EQUIP_SLOT_KEYS, getAllyEquippedItem } from "../core/state.js";
+import { resolveCard, resolveEquipment, STAT_LABELS } from "../core/masters.js";
 
 const STAT_KEYS = ["maxHp", "physAtk", "specAtk", "physDef", "specDef", "speed"];
 
-export function computeAllyEffectiveStats(ally, tempCardUids = []) {
+export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
   const { saveData } = appState;
 
   const baseAndEquip = {
@@ -35,12 +26,13 @@ export function computeAllyEffectiveStats(ally, tempCardUids = []) {
     if (Array.isArray(loadout.charCardUids)) {
       for (const uid of loadout.charCardUids) {
         const c = saveData?.ownedCards?.find(item => item.uid === uid);
-        if (c && c.cardType === "equip") uniqueCardUids.add(uid);
+        if (!c) continue;
+        if (c.cardType === "equip") uniqueCardUids.add(uid);
+        else if (c.cardType === "char_exclusive" && c.element === ally.element) uniqueCardUids.add(uid);
       }
     }
     for (const slotKey of EQUIP_SLOT_KEYS) {
-      const eqInst = getAllyEquippedItem(ally.allyId, slotKey);
-      const resEq = resolveEquipment(eqInst);
+      const resEq = resolveEquipment(getAllyEquippedItem(ally.allyId, slotKey));
       if (!resEq) continue;
       baseAndEquip.maxHp += Number(resEq.maxHp || 0);
       baseAndEquip.physAtk += Number(resEq.physAtk || 0);
@@ -55,11 +47,9 @@ export function computeAllyEffectiveStats(ally, tempCardUids = []) {
     }
   }
 
-  for (const uid of tempCardUids) {
+  for (const uid of tempBuffCardUids) {
     const c = saveData?.ownedCards?.find(item => item.uid === uid);
-    if (c && (c.cardType || "battle") === "battle") {
-      uniqueCardUids.add(uid);
-    }
+    if (c && (c.cardType || "battle") === "battle") uniqueCardUids.add(uid);
   }
 
   const buckets = {};
@@ -73,34 +63,37 @@ export function computeAllyEffectiveStats(ally, tempCardUids = []) {
     };
   }
 
+  // デバフ反映（防具砕き・遅延・護壁）
+  if (ally.statuses?.armorBreak > 0) {
+    buckets.physDef.posMult *= 0.75;
+    buckets.specDef.posMult *= 0.75;
+  }
+  if (ally.statuses?.delay > 0) {
+    buckets.speed.posMult *= 0.75;
+  }
+  if (ally.statuses?.shield > 0) {
+    buckets.physDef.posMult *= 1.15;
+    buckets.specDef.posMult *= 1.15;
+  }
+
   for (const cUid of uniqueCardUids) {
-    const cInst = saveData?.ownedCards?.find(c => c.uid === cUid);
-    const rc = resolveCard(cInst);
+    const rc = resolveCard(saveData?.ownedCards?.find(c => c.uid === cUid));
     if (!rc) continue;
 
     for (const [k, v] of Object.entries(rc.plus || {})) {
       if (typeof v !== "number" || !buckets[k]) continue;
-      if (v > 0) {
-        buckets[k].posMult *= v;
-      } else if (v <= -1) {
-        buckets[k].plusLargeNegs.push(v);
-      } else if (v < 0) {
-        buckets[k].plusSmallNegs.push(v);
-      }
+      if (v > 0) buckets[k].posMult *= v;
+      else if (v <= -1) buckets[k].plusLargeNegs.push(v);
+      else if (v < 0) buckets[k].plusSmallNegs.push(v);
     }
 
     const m = rc.minus;
     if (!m || !m.stat || typeof m.value !== "number" || !buckets[m.stat]) continue;
-
     if (m.type === "percent") {
-      const ratio = Math.max(0.05, 1 + m.value / 100);
-      buckets[m.stat].posMult *= ratio;
+      buckets[m.stat].posMult *= Math.max(0.05, 1 + m.value / 100);
     } else if (m.type === "mult") {
-      if (m.value <= -1) {
-        buckets[m.stat].minusLargeNegs.push(m.value);
-      } else if (m.value < 0) {
-        buckets[m.stat].minusSmallNegs.push(m.value);
-      }
+      if (m.value <= -1) buckets[m.stat].minusLargeNegs.push(m.value);
+      else if (m.value < 0) buckets[m.stat].minusSmallNegs.push(m.value);
     }
   }
 
@@ -124,17 +117,13 @@ export function computeAllyEffectiveStats(ally, tempCardUids = []) {
     unpairedNegs.push(...b.plusLargeNegs.slice(largePairs));
     unpairedNegs.push(...b.minusLargeNegs.slice(largePairs));
 
-    const smallPairCount = Math.floor(b.minusSmallNegs.length / 2);
-    for (let i = 0; i < smallPairCount; i++) {
-      const a = b.minusSmallNegs[i * 2];
-      const c = b.minusSmallNegs[i * 2 + 1];
-      const easedMult = Number((a * c).toFixed(4));
+    const smallPairs = Math.floor(b.minusSmallNegs.length / 2);
+    for (let i = 0; i < smallPairs; i++) {
+      const easedMult = Number((b.minusSmallNegs[i * 2] * b.minusSmallNegs[i * 2 + 1]).toFixed(4));
       posMult *= easedMult;
       mitigatedDetails.push({ stat: k, label, mult: Number(easedMult.toFixed(2)) });
     }
-    if (b.minusSmallNegs.length % 2 === 1) {
-      unpairedNegs.push(b.minusSmallNegs[b.minusSmallNegs.length - 1]);
-    }
+    if (b.minusSmallNegs.length % 2 === 1) unpairedNegs.push(b.minusSmallNegs[b.minusSmallNegs.length - 1]);
     unpairedNegs.push(...b.plusSmallNegs);
 
     const effectiveBase = baseAndEquip[k] * posMult;
@@ -143,12 +132,7 @@ export function computeAllyEffectiveStats(ally, tempCardUids = []) {
     } else {
       const negSum = unpairedNegs.reduce((acc, v) => acc + v, 0);
       results[k] = Math.round(effectiveBase * negSum);
-      activeNegDetails.push({
-        stat: k,
-        label,
-        negFactor: Number(negSum.toFixed(2)),
-        finalVal: results[k]
-      });
+      activeNegDetails.push({ stat: k, label, negFactor: Number(negSum.toFixed(2)), finalVal: results[k] });
     }
   }
 
@@ -167,23 +151,37 @@ export function computeAllyEffectiveStats(ally, tempCardUids = []) {
   };
 }
 
-export function calculateSkillDamage(attackerEffStats, skill, targetDefStats, elemMult = 1.0) {
-  const isPhys = skill.category === "physical";
-  const atkVal = isPhys ? attackerEffStats.physAtk : attackerEffStats.specAtk;
-  const defVal = isPhys ? targetDefStats.physDef : targetDefStats.specDef;
-  const power = Number(skill.power || 1.2);
+export function calculateSkillCardDamage(attackerEffStats, actionInfo, targetDefStats, targetStatuses = {}, elemMult = 1.0) {
+  const isSpecial = actionInfo.skillCategory === "special";
+  let atkVal = isSpecial ? attackerEffStats.specAtk : attackerEffStats.physAtk;
+  let defVal = isSpecial ? targetDefStats.specDef : targetDefStats.physDef;
+  const power = Number(actionInfo.power || 0.7);
+  const spEff = actionInfo.specialEffect || "none";
+
+  if (targetStatuses?.armorBreak > 0) defVal *= 0.75;
+  if (spEff === "pierce") defVal *= 0.5;
 
   if (atkVal < 0) {
-    const healAmount = Math.max(1, Math.round(Math.abs(atkVal) * power));
-    return { damage: 0, isEnemyHeal: true, healAmount };
+    if (spEff === "flip_catalyst") {
+      atkVal = Math.abs(atkVal);
+    } else {
+      return { damage: 0, isEnemyHeal: true, healAmount: Math.max(1, Math.round(Math.abs(atkVal) * power)), isCrit: false };
+    }
   }
 
-  const raw = (atkVal * power - defVal * 0.42) * elemMult;
-  return { damage: Math.max(5, Math.round(raw)), isEnemyHeal: false, healAmount: 0 };
+  let critMult = 1.0;
+  let isCrit = elemMult > 1.0;
+  if (spEff === "crit_boost" && Math.random() < 0.35) {
+    critMult = 1.5;
+    isCrit = true;
+  }
+
+  const raw = (atkVal * power - defVal * 0.42) * elemMult * critMult;
+  return { damage: Math.max(5, Math.round(raw)), isEnemyHeal: false, healAmount: 0, isCrit };
 }
 
-export function calculateHealAmount(healerEffStats, skill) {
-  const power = Number(skill.power || 1.1);
+export function calculateHealCardAmount(healerEffStats, actionInfo) {
+  const power = Number(actionInfo.power || 1.15);
   if (healerEffStats.specAtk < 0) return 0;
-  return Math.max(12, Math.round(healerEffStats.specAtk * power));
+  return Math.max(18, Math.round(healerEffStats.specAtk * power));
 }

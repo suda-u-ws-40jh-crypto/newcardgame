@@ -1,10 +1,10 @@
 // ==========================================
-// js/core/state.js : グローバル状態・セーブデータ永続化・アップグレード・エンドレス定数
+// js/core/state.js : グローバル状態・セーブ永続化・エンドレス最高到達WAVE記録
 // ==========================================
 
-import { generateRandomCardInstance, ALLIES } from "./masters.js";
+import { generateRandomCardInstance, ALLIES, resolveCard } from "./masters.js";
 
-const STORAGE_KEY = "tcg_roguelike_rpg_save_v6";
+const STORAGE_KEY = "tcg_roguelike_rpg_save_v7";
 
 export const EQUIP_SLOT_KEYS = ["weapon", "helmet", "necklace", "ring"];
 
@@ -18,26 +18,10 @@ export const EQUIP_SLOT_LABELS = {
 export const ENDLESS_CARRYOVER_CARD_LIMIT = 4;
 
 export const SHOP_UPGRADE_CONFIG = {
-  consumeLimitLevel: {
-    label: "1ターンカード消費上限 +1",
-    baseCost: 650,
-    stepCost: 550
-  },
-  packCountLevel: {
-    label: "パック開封枚数 +1",
-    baseCost: 550,
-    stepCost: 480
-  },
-  socketLevel: {
-    label: "装備・キャラ専用枠 +1",
-    baseCost: 850,
-    stepCost: 750
-  },
-  luckLevel: {
-    label: "運気レベル +1（高レア率UP）",
-    baseCost: 500,
-    stepCost: 420
-  }
+  consumeLimitLevel: { label: "1ターンカード消費上限 +1", baseCost: 650, stepCost: 550 },
+  packCountLevel: { label: "パック開封枚数 +1", baseCost: 550, stepCost: 480 },
+  socketLevel: { label: "装備・キャラ専用枠 +1", baseCost: 850, stepCost: 750 },
+  luckLevel: { label: "運気レベル +1（高レア率UP）", baseCost: 500, stepCost: 420 }
 };
 
 export function getShopUpgradeCost(upgradeKey) {
@@ -46,86 +30,69 @@ export function getShopUpgradeCost(upgradeKey) {
   return cfg.baseCost + lv * cfg.stepCost;
 }
 
-export const appState = {
-  saveData: null,
-  runState: null
-};
+export const appState = { saveData: null, runState: null };
 
 export function createInitialSaveData() {
   const starterCards = [
     generateRandomCardInstance({
-      forceCardType: "equip",
-      forceRarity: "N",
-      forcePlusStat: "physAtk",
-      forcePlusType: "pos_mult",
+      forceCardType: "equip", forceRarity: "N", forcePlusStat: "physAtk", forcePlusType: "pos_mult",
       forceMinusObj: { stat: "specDef", type: "percent", value: -6 }
     }),
     generateRandomCardInstance({
-      forceCardType: "equip",
-      forceRarity: "R",
-      forcePlusStat: "specAtk",
-      forcePlusType: "pos_mult",
-      forceMinusObj: { stat: "physDef", type: "percent", value: -10 }
+      forceCardType: "char_exclusive", forceRarity: "R", element: "fire", forcePlusStat: "physAtk",
+      forceName: "紅蓮神の加護紋"
     }),
     generateRandomCardInstance({
-      forceCardType: "battle",
-      forceRarity: "R",
-      forcePlusStat: "physAtk",
-      forcePlusType: "neg_large",
+      forceCardType: "char_exclusive", forceRarity: "R", element: "water", forcePlusStat: "specAtk",
+      forceName: "蒼海神の加護紋"
+    }),
+    generateRandomCardInstance({
+      forceCardType: "battle", forceRarity: "R", forcePlusStat: "physAtk", forcePlusType: "neg_large",
       forceMinusObj: { stat: "specDef", type: "percent", value: -18 }
     }),
     generateRandomCardInstance({
-      forceCardType: "battle",
-      forceRarity: "R",
-      forcePlusStat: "speed",
-      forcePlusType: "pos_mult",
+      forceCardType: "battle", forceRarity: "R", forcePlusStat: "speed", forcePlusType: "pos_mult",
       forceMinusObj: { stat: "physAtk", type: "mult", value: -1.16 }
     }),
     generateRandomCardInstance({
-      forceCardType: "battle",
-      forceRarity: "N",
-      forcePlusStat: "physDef",
-      forcePlusType: "pos_mult",
+      forceCardType: "battle", forceRarity: "N", forcePlusStat: "physDef", forcePlusType: "pos_mult",
       forceMinusObj: { stat: "specAtk", type: "mult", value: -0.25 }
     }),
     generateRandomCardInstance({
-      forceCardType: "battle",
-      forceRarity: "N",
-      forcePlusStat: "specDef",
-      forcePlusType: "pos_mult",
-      forceMinusObj: { stat: "specAtk", type: "mult", value: -0.25 }
+      forceCardType: "skill_attack", forceRarity: "R", element: "fire", forceSkillCategory: "physical",
+      forceTargetType: "single_enemy", forceSpecialEffect: "burn", forceName: "紅蓮烈火斬"
+    }),
+    generateRandomCardInstance({
+      forceCardType: "skill_attack", forceRarity: "R", element: "water", forceSkillCategory: "special",
+      forceTargetType: "all_enemies", forceSpecialEffect: "armor_break", forceName: "蒼氷砕波"
+    }),
+    generateRandomCardInstance({
+      forceCardType: "skill_attack", forceRarity: "N", element: "wind", forceSkillCategory: "physical",
+      forceTargetType: "single_enemy", forceSpecialEffect: "delay", forceName: "疾風突き"
+    }),
+    generateRandomCardInstance({
+      forceCardType: "skill_attack", forceRarity: "R", element: "dark", forceSkillCategory: "special",
+      forceTargetType: "single_enemy", forceSpecialEffect: "drain", forceName: "影喰いの波動"
+    }),
+    generateRandomCardInstance({
+      forceCardType: "skill_heal", forceRarity: "R", element: "light", forceTargetType: "ally",
+      forceSpecialEffect: "heal_cleanse", forceName: "聖光の浄化癒し"
+    }),
+    generateRandomCardInstance({
+      forceCardType: "skill_heal", forceRarity: "N", element: "wind", forceTargetType: "all_allies",
+      forceSpecialEffect: "heal_shield", forceName: "翠風の護り歌"
     })
   ];
 
   const starterEquips = [
     {
-      uid: "eq_init_weapon_1",
-      equipId: "eq_iron_sword",
-      slot: "weapon",
-      name: "鋼鉄の戦剣",
-      rarity: "N",
-      element: "none",
-      maxHp: 30,
-      physAtk: 24,
-      specAtk: 8,
-      physDef: 0,
-      specDef: 0,
-      speed: 2,
+      uid: "eq_init_weapon_1", equipId: "eq_iron_sword", slot: "weapon", name: "鋼鉄の戦剣",
+      rarity: "N", element: "none", maxHp: 30, physAtk: 24, specAtk: 8, physDef: 0, specDef: 0, speed: 2,
       socketedCardUids: []
     },
     {
-      uid: "eq_init_helm_1",
-      equipId: "eq_leather_helm",
-      slot: "helmet",
-      name: "旅人の護り兜",
-      rarity: "N",
-      element: "none",
-      maxHp: 60,
-      physAtk: 0,
-      specAtk: 0,
-      physDef: 16,
-      specDef: 14,
-      speed: 1,
+      uid: "eq_init_helm_1", equipId: "eq_leather_helm", slot: "helmet", name: "旅人の護り兜",
+      rarity: "N", element: "none", maxHp: 60, physAtk: 0, specAtk: 0, physDef: 16, specDef: 14, speed: 1,
       socketedCardUids: []
     }
   ];
@@ -138,25 +105,21 @@ export function createInitialSaveData() {
       helmet: ally.id === "ally_leon" ? "eq_init_helm_1" : null,
       necklace: null,
       ring: null,
-      charCardUids: [],
-      selectedSkills: [...(ally.defaultSkills || ["sk_slash"])]
+      charCardUids: []
     };
   }
 
   return {
-    gold: 400,
+    gold: 500,
     unlockedAllyIds: [...defaultUnlocked],
     partyAllyIds: defaultUnlocked.slice(0, 3),
     clearedStageIds: [],
+    endlessMaxMajorWave: 1,
+    endlessMaxMinorWave: 1,
     ownedCards: starterCards,
     ownedEquipments: starterEquips,
     allyLoadouts: initialLoadouts,
-    upgrades: {
-      consumeLimitLevel: 0,
-      packCountLevel: 0,
-      socketLevel: 0,
-      luckLevel: 0
-    },
+    upgrades: { consumeLimitLevel: 0, packCountLevel: 0, socketLevel: 0, luckLevel: 0 },
     suspendedRun: null
   };
 }
@@ -165,39 +128,39 @@ export function ensureSaveDataDefaults(data) {
   const base = createInitialSaveData();
   const merged = { ...base, ...(data || {}) };
 
-  merged.gold = Number(merged.gold ?? 400);
+  merged.gold = Number(merged.gold ?? 500);
+  merged.endlessMaxMajorWave = Math.max(1, Number(merged.endlessMaxMajorWave || 1));
+  merged.endlessMaxMinorWave = Math.max(1, Number(merged.endlessMaxMinorWave || 1));
 
   const validAllyIds = new Set(ALLIES.map(a => a.id));
-  const rawUnlocked = Array.isArray(merged.unlockedAllyIds) ? merged.unlockedAllyIds : [];
-  const cleanedUnlocked = rawUnlocked.filter(id => validAllyIds.has(id));
+  const cleanedUnlocked = (Array.isArray(merged.unlockedAllyIds) ? merged.unlockedAllyIds : [])
+    .filter(id => validAllyIds.has(id));
   for (const defId of base.unlockedAllyIds) {
     if (!cleanedUnlocked.includes(defId)) cleanedUnlocked.push(defId);
   }
   merged.unlockedAllyIds = cleanedUnlocked;
 
-  const rawParty = Array.isArray(merged.partyAllyIds) ? merged.partyAllyIds : [];
-  let cleanedParty = rawParty.filter(id => validAllyIds.has(id));
+  let cleanedParty = (Array.isArray(merged.partyAllyIds) ? merged.partyAllyIds : [])
+    .filter(id => validAllyIds.has(id));
   if (cleanedParty.length === 0) cleanedParty = base.unlockedAllyIds.slice(0, 3);
   merged.partyAllyIds = cleanedParty.slice(0, 3);
 
   if (!Array.isArray(merged.clearedStageIds)) merged.clearedStageIds = [];
+
   if (!Array.isArray(merged.ownedCards)) {
     merged.ownedCards = [...base.ownedCards];
   } else {
-    merged.ownedCards = merged.ownedCards.map(c => ({
-      ...c,
-      cardType: c.cardType === "equip" ? "equip" : "battle"
-    }));
+    merged.ownedCards = merged.ownedCards.map(c => {
+      const m = String(c.name || "").match(/\+(\d+)$/);
+      const fusionCount = c.fusionCount !== undefined ? Number(c.fusionCount) : m ? Number(m[1]) : 0;
+      return resolveCard({ ...c, fusionCount });
+    });
   }
 
-  if (!Array.isArray(merged.ownedEquipments)) {
-    merged.ownedEquipments = [...base.ownedEquipments];
-  }
+  if (!Array.isArray(merged.ownedEquipments)) merged.ownedEquipments = [...base.ownedEquipments];
 
-  const savedLoadouts =
-    merged.allyLoadouts && typeof merged.allyLoadouts === "object" ? merged.allyLoadouts : {};
+  const savedLoadouts = merged.allyLoadouts && typeof merged.allyLoadouts === "object" ? merged.allyLoadouts : {};
   const normalizedLoadouts = { ...base.allyLoadouts };
-
   for (const [allyId, ld] of Object.entries(savedLoadouts)) {
     if (!ld || typeof ld !== "object" || !validAllyIds.has(allyId)) continue;
     normalizedLoadouts[allyId] = {
@@ -205,10 +168,7 @@ export function ensureSaveDataDefaults(data) {
       helmet: ld.helmet ?? null,
       necklace: ld.necklace ?? null,
       ring: ld.ring ?? null,
-      charCardUids: Array.isArray(ld.charCardUids) ? ld.charCardUids : [],
-      selectedSkills: Array.isArray(ld.selectedSkills)
-        ? ld.selectedSkills
-        : normalizedLoadouts[allyId]?.selectedSkills || ["sk_slash"]
+      charCardUids: Array.isArray(ld.charCardUids) ? ld.charCardUids : []
     };
   }
   merged.allyLoadouts = normalizedLoadouts;
@@ -259,42 +219,45 @@ export function resetSaveData() {
   return appState.saveData;
 }
 
+export function updateEndlessMaxWave(majorWave, minorWave) {
+  const { saveData } = appState;
+  if (!saveData) return;
+  const curMaj = Number(saveData.endlessMaxMajorWave || 1);
+  const curMin = Number(saveData.endlessMaxMinorWave || 1);
+  if (majorWave > curMaj || (majorWave === curMaj && minorWave > curMin)) {
+    saveData.endlessMaxMajorWave = majorWave;
+    saveData.endlessMaxMinorWave = minorWave;
+    persistSaveData();
+  }
+}
+
 export function getCurrentTurnConsumeLimit() {
-  const lv = Number(appState.saveData?.upgrades?.consumeLimitLevel || 0);
-  return 2 + lv;
+  return 3 + Number(appState.saveData?.upgrades?.consumeLimitLevel || 0);
 }
 
 export function getCurrentPackDrawCount() {
-  const lv = Number(appState.saveData?.upgrades?.packCountLevel || 0);
-  return 3 + lv;
+  return 3 + Number(appState.saveData?.upgrades?.packCountLevel || 0);
 }
 
 export function getMaxSocketsPerEquipment() {
-  const lv = Number(appState.saveData?.upgrades?.socketLevel || 0);
-  return 2 + lv;
+  return 2 + Number(appState.saveData?.upgrades?.socketLevel || 0);
 }
 
 export function getAllyEquippedItem(allyId, slotKey) {
-  const { saveData } = appState;
-  const eqUid = saveData?.allyLoadouts?.[allyId]?.[slotKey];
+  const eqUid = appState.saveData?.allyLoadouts?.[allyId]?.[slotKey];
   if (!eqUid) return null;
-  return (saveData.ownedEquipments || []).find(e => e.uid === eqUid) || null;
+  return (appState.saveData?.ownedEquipments || []).find(e => e.uid === eqUid) || null;
 }
 
 export function getAllEquippedCardUids() {
   const { saveData } = appState;
   const uids = [];
   if (!saveData) return uids;
-
   for (const loadout of Object.values(saveData.allyLoadouts || {})) {
-    if (Array.isArray(loadout?.charCardUids)) {
-      uids.push(...loadout.charCardUids);
-    }
+    if (Array.isArray(loadout?.charCardUids)) uids.push(...loadout.charCardUids);
   }
   for (const eq of saveData.ownedEquipments || []) {
-    if (Array.isArray(eq?.socketedCardUids)) {
-      uids.push(...eq.socketedCardUids);
-    }
+    if (Array.isArray(eq?.socketedCardUids)) uids.push(...eq.socketedCardUids);
   }
   return uids;
 }
