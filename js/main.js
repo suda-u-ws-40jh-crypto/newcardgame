@@ -1,5 +1,5 @@
 // ==========================================
-// js/main.js : アプリ起動エントリーポイント・全5画面遷移・WAVE進行フロー制御
+// js/main.js : アプリ起動エントリーポイント・画面遷移・リザルト制御
 // ==========================================
 
 import {
@@ -11,23 +11,12 @@ import {
 import {
   startStageRun,
   startEndlessRun,
-  resumeSuspendedRun,
-  advanceToNextWave
+  resumeSuspendedRun
 } from "./battle/battle_engine.js";
-
-import {
-  generateWavePackCards,
-  generateMidShopInventory
-} from "./battle/rewards.js";
 
 import { syncGlobalHeaderStats } from "./ui/components.js";
 import { renderHomeScreen } from "./ui/view_home.js";
 import { renderBattleScreen } from "./ui/view_battle.js";
-import {
-  renderPackScreen,
-  renderShopScreen,
-  renderResultScreen
-} from "./ui/view_screens.js";
 
 function switchScreen(screenId, badgeText) {
   document.querySelectorAll(".screen").forEach(el => el.classList.remove("active"));
@@ -48,8 +37,8 @@ function goToHome() {
       goToBattle();
     },
     onStartEndless: (selectedCardUids, startMajorWave = 1) => {
-    startEndlessRun(selectedCardUids, startMajorWave);
-    // 画面をバトルへ切り替え
+      startEndlessRun(selectedCardUids, startMajorWave);
+      goToBattle();
     },
     onResumeSuspended: () => {
       if (resumeSuspendedRun()) {
@@ -66,49 +55,74 @@ function goToBattle() {
   switchScreen("screen-battle", isEndless ? "エンドレス深淵探索中" : "ステージ攻略中");
 
   renderBattleScreen({
-    onWaveCleared: () => handleWaveClearedFlow(),
+    onWaveCleared: () => goToResult(true),
     onBattleDefeat: () => goToResult(false),
     onSuspended: () => goToHome()
   });
 }
 
-function handleWaveClearedFlow() {
-  const { runState } = appState;
-  const bs = runState?.battleState;
-  if (!bs) return;
-
-  const drawnCards = generateWavePackCards();
-  const isStageFinalWave = bs.totalWaves !== Infinity && bs.waveNumber >= bs.totalWaves;
-  const isMidShopWave = !isStageFinalWave && bs.waveNumber % 2 === 0;
-
-  switchScreen("screen-pack", "WAVEクリア報酬・パック開封");
-  renderPackScreen(drawnCards, {
-    onProceed: () => {
-      if (isStageFinalWave) {
-        goToResult(true);
-      } else if (isMidShopWave) {
-        generateMidShopInventory(bs.waveNumber);
-        switchScreen("screen-shop", "中間ショップ（2WAVE突破報酬）");
-        renderShopScreen({
-          onLeaveShop: () => {
-            advanceToNextWave();
-            goToBattle();
-          }
-        });
-      } else {
-        advanceToNextWave();
-        goToBattle();
-      }
-    }
-  });
-}
-
 function goToResult(isVictory) {
+  let resultEl = document.getElementById("screen-result");
+  if (!resultEl) {
+    resultEl = document.createElement("section");
+    resultEl.id = "screen-result";
+    resultEl.className = "screen";
+    document.body.appendChild(resultEl);
+  }
+
+  const { saveData, runState } = appState;
+  const bs = runState?.battleState;
+  const isEndless = Boolean(runState?.isEndless);
+
+  const ownedSet = new Set((saveData?.ownedCards || []).map(c => c.uid));
+  const obtainedCards = (Array.isArray(runState?.runObtainedCards) ? runState.runObtainedCards : [])
+    .filter(c => ownedSet.has(c.uid));
+
+  const titleText = isVictory
+    ? "🎉 ステージクリア！"
+    : isEndless
+      ? "♾️ エンドレス深淵 探索終了"
+      : "💀 探索終了";
+
+  const waveText = bs ? `WAVE ${bs.majorWave}-${bs.minorWave}` : "-";
+  const stageName = bs?.stageName || (isEndless ? "エンドレス深淵モード" : "探索");
+  const goldText = Number(saveData?.gold || 0).toLocaleString("ja-JP");
+
+  resultEl.innerHTML = `
+    <div class="panel" style="max-width:640px; margin:24px auto; text-align:center;">
+      <h2 style="margin:0 0 8px 0;">${titleText}</h2>
+      <p class="sub-text" style="margin:0 0 16px 0;">
+        ${stageName}
+        ${isVictory ? `<span class="badge badge-clear">CLEAR</span>` : ""}
+      </p>
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px; text-align:left; margin-bottom:20px;">
+        <div class="panel" style="margin:0;">
+          <div class="sub-text">到達WAVE</div>
+          <div style="font-size:1.15rem; font-weight:800; color:#38bdf8;">${waveText}</div>
+        </div>
+        <div class="panel" style="margin:0;">
+          <div class="sub-text">残存・持ち帰り獲得カード</div>
+          <div style="font-size:1.15rem; font-weight:800; color:#fde047;">${obtainedCards.length} 枚</div>
+        </div>
+        <div class="panel" style="margin:0;">
+          <div class="sub-text">現在の所持ゴールド</div>
+          <div style="font-size:1.15rem; font-weight:800; color:#facc15;">${goldText} G</div>
+        </div>
+        ${isEndless ? `
+          <div class="panel" style="margin:0;">
+            <div class="sub-text">エンドレス最高記録</div>
+            <div style="font-size:1.15rem; font-weight:800; color:#c084fc;">WAVE ${saveData?.endlessMaxMajorWave || 1}-${saveData?.endlessMaxMinorWave || 1}</div>
+          </div>
+        ` : ""}
+      </div>
+      <button type="button" id="btn-return-home" class="btn btn-primary" style="min-width:200px;">
+        🏠 拠点に戻る
+      </button>
+    </div>
+  `;
+
+  resultEl.querySelector("#btn-return-home")?.addEventListener("click", () => goToHome());
   switchScreen("screen-result", isVictory ? "ステージクリア" : "探索終了");
-  renderResultScreen({
-    isVictory,
-    onReturnHome: () => goToHome()
-  });
 }
 
 function initApp() {
