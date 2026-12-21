@@ -1,5 +1,5 @@
 // ==========================================
-// js/core/synthesis.js : カード合成（レア度据え置き・倍率比例強化・fusionCount +1）
+// js/core/synthesis.js : カード合成（レア度据え置き・倍率比例強化・プラス枠負小数排除）
 // ==========================================
 
 import { appState, persistSaveData, getAllEquippedCardUids } from "./state.js";
@@ -43,7 +43,8 @@ export function buildFusedCardInstance(baseCard, matCard) {
     if (val > 0 || val <= -1) {
       newPlus[stat] = roundScaled(val * (1 + gainRatio));
     } else {
-      newPlus[stat] = Number(val.toFixed(2));
+      // プラス効果枠のマイナス小数乗算は廃止済みのため保持しない
+      delete newPlus[stat];
     }
   }
 

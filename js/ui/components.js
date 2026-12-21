@@ -1,5 +1,5 @@
 // ==========================================
-// js/ui/components.js : 共通カードUI・排出率表・装備枠編集（スタイルはcss/base.css & css/cards.cssへ分離）
+// js/ui/components.js : 共通カードUI・詳細確認・拡充検索・装備枠検索・排出率表
 // ==========================================
 
 import {
@@ -32,6 +32,54 @@ export function getElementBadgeHtml(element) {
 export function getRoleBadgeHtml(roleId) {
   const r = ROLES[roleId] || ROLES.attack;
   return `<span class="role-badge role-${r.id}">${r.name}</span>`;
+}
+
+export function getMinusEffectKind(rc) {
+  if (!rc || !rc.minus) return "none";
+  if (rc.minus.type === "percent") return "percent";
+  if (rc.minus.type === "mult") {
+    return Number(rc.minus.value) <= -1 ? "large_mult" : "small_mult";
+  }
+  return "none";
+}
+
+export function getSkillCardMeta(rc) {
+  if (!rc || (rc.cardType !== "skill_attack" && rc.cardType !== "skill_heal")) return null;
+  const hay = `${rc.plusText || ""} ${rc.minusText || ""}`;
+
+  let targetType = rc.targetType || "";
+  if (!targetType) {
+    if (hay.includes("敵全体")) targetType = "all_enemies";
+    else if (hay.includes("敵単体")) targetType = "single_enemy";
+    else if (hay.includes("味方全体")) targetType = "all_allies";
+    else if (hay.includes("味方単体")) targetType = "ally";
+  }
+
+  let skillCategory = rc.skillCategory || "";
+  if (!skillCategory && rc.cardType === "skill_attack") {
+    if (hay.includes("物理") || hay.includes("物攻")) skillCategory = "physical";
+    else if (hay.includes("特殊") || hay.includes("特攻")) skillCategory = "special";
+  }
+
+  const targetLabels = {
+    single_enemy: "🎯 敵単体",
+    all_enemies: "💥 敵全体",
+    ally: "💚 味方単体",
+    all_allies: "💖 味方全体"
+  };
+  const categoryLabels = {
+    physical: "⚔️ 物理(物攻)",
+    special: "✨ 特殊(特攻)"
+  };
+
+  return {
+    targetType,
+    targetLabel: targetLabels[targetType] || "対象不明",
+    skillCategory,
+    categoryLabel: rc.cardType === "skill_heal"
+      ? "💚 回復"
+      : (categoryLabels[skillCategory] || "区分不明")
+  };
 }
 
 export function createRarityRatesHtml(luckLv = 0) {
@@ -78,6 +126,100 @@ export function openRarityRatesModal(luckLv = 0, subtitle = "") {
   });
 }
 
+function ensureCardDetailOverlay() {
+  let overlay = document.getElementById("card-detail-overlay");
+  if (!overlay) {
+    overlay = document.createElement("div");
+    overlay.id = "card-detail-overlay";
+    overlay.className = "modal-overlay hidden";
+    overlay.style.zIndex = "260";
+    overlay.innerHTML = `
+      <div class="modal-box" style="max-width:600px;">
+        <div class="modal-header">
+          <h3 id="card-detail-title">カード詳細</h3>
+          <button type="button" id="btn-close-card-detail" class="btn btn-small btn-secondary">閉じる</button>
+        </div>
+        <div class="modal-body" id="card-detail-body"></div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    const close = () => overlay.classList.add("hidden");
+    overlay.addEventListener("click", e => { if (e.target.id === "card-detail-overlay") close(); });
+    overlay.querySelector("#btn-close-card-detail")?.addEventListener("click", close);
+    document.addEventListener("keydown", e => {
+      if (e.key === "Escape" && !overlay.classList.contains("hidden")) close();
+    });
+  }
+  return overlay;
+}
+
+export function openCardDetailModal(cardInst, options = {}) {
+  const rc = resolveCard(cardInst);
+  if (!rc) return;
+  const overlay = ensureCardDetailOverlay();
+  const titleEl = overlay.querySelector("#card-detail-title");
+  const bodyEl = overlay.querySelector("#card-detail-body");
+  if (!bodyEl) return;
+
+  const meta = getSkillCardMeta(rc);
+  const minusKind = getMinusEffectKind(rc);
+  const minusKindLabels = {
+    none: "なし",
+    percent: "割合弱体化 (%)",
+    small_mult: "小数負乗算 (−1 < 倍率 < 0)",
+    large_mult: "1超負乗算 (倍率 ≦ −1)"
+  };
+
+  if (titleEl) titleEl.textContent = `🃏 カード詳細：${rc.name}${rc.fusionCount > 0 ? ` +${rc.fusionCount}` : ""}`;
+  bodyEl.innerHTML = "";
+
+  const wrap = document.createElement("div");
+  wrap.className = "card-detail-modal-layout";
+
+  const previewCol = document.createElement("div");
+  previewCol.style.cssText = "display:flex; justify-content:center; align-items:flex-start;";
+  const cardEl = createCardElement(rc, { stackCount: options.stackCount });
+  cardEl.style.width = "206px";
+  previewCol.appendChild(cardEl);
+
+  const infoCol = document.createElement("div");
+  infoCol.style.cssText = "display:flex; flex-direction:column; gap:6px;";
+  const rows = [
+    ["カード名", `${rc.name}${rc.fusionCount > 0 ? ` +${rc.fusionCount}` : ""}`],
+    ["種別", CARD_TYPE_LABELS[rc.cardType] || rc.cardType],
+    ["レアリティ", `<span class="card-rarity-badge rarity-${rc.rarity}">${rc.rarity}</span>`],
+    ["属性", getElementBadgeHtml(rc.element)],
+    ["強化値", `+${rc.fusionCount || 0}`]
+  ];
+  if (meta) {
+    rows.push(["攻撃/回復区分", `<strong>${meta.categoryLabel}</strong>`]);
+    rows.push(["対象範囲", `<strong>${meta.targetLabel}</strong>`]);
+  }
+  rows.push(["プラス / 技効果", `<span style="color:#4ade80; font-weight:700;">${rc.plusText || "なし"}</span>`]);
+  rows.push(["マイナス / 補足", `<span>${rc.minusText || "なし"}</span>`]);
+  if (rc.cardType !== "skill_attack" && rc.cardType !== "skill_heal" && rc.cardType !== "char_exclusive") {
+    rows.push(["マイナス種別", minusKindLabels[minusKind] || "なし"]);
+  }
+  if (typeof options.totalCount === "number") {
+    rows.push([
+      "所持枚数",
+      `${options.totalCount} 枚${typeof options.equippedCount === "number" ? `（装着中 ${options.equippedCount} 枚）` : ""}`
+    ]);
+  }
+
+  infoCol.innerHTML = rows.map(([k, v]) => `
+    <div class="detail-kv-row">
+      <span class="detail-kv-key">${k}</span>
+      <span class="detail-kv-val">${v}</span>
+    </div>
+  `).join("");
+
+  wrap.appendChild(previewCol);
+  wrap.appendChild(infoCol);
+  bodyEl.appendChild(wrap);
+  overlay.classList.remove("hidden");
+}
+
 export function createCardElement(cardInst, options = {}) {
   const rc = resolveCard(cardInst);
   const el = document.createElement("div");
@@ -97,14 +239,22 @@ export function createCardElement(cardInst, options = {}) {
   let effectHtml = "";
   if (rc.cardType === "skill_attack" || rc.cardType === "skill_heal") {
     const cCls = rc.cardType === "skill_heal" ? "fx-color-heal-info" : "fx-color-skill-info";
+    const meta = getSkillCardMeta(rc);
+    const metaRowHtml = meta
+      ? `<div class="skill-meta-row">
+           <span class="skill-meta-pill meta-cat-${rc.cardType === "skill_heal" ? "heal" : (meta.skillCategory || "unknown")}">${meta.categoryLabel}</span>
+           <span class="skill-meta-pill meta-tgt-${meta.targetType || "unknown"}">${meta.targetLabel}</span>
+         </div>`
+      : "";
     effectHtml = `
-      <div class="effect-plus ${cCls}"><div>${rc.plusText}</div></div>
-      <div class="effect-minus" style="color:#cbd5e1; font-size:0.72rem;"><div>${rc.minusText}</div></div>
+      ${metaRowHtml}
+      <div class="effect-plus ${cCls}"><div>${rc.plusText || ""}</div></div>
+      <div class="effect-minus" style="color:#cbd5e1; font-size:0.7rem;"><div>${rc.minusText || ""}</div></div>
     `;
   } else if (rc.cardType === "char_exclusive") {
     effectHtml = `
-      <div class="effect-plus fx-color-plus-normal"><div>▲ ${rc.plusText}</div></div>
-      <div class="effect-minus fx-color-char-ex" style="font-size:0.7rem;"><div>✨ ${rc.minusText}</div></div>
+      <div class="effect-plus fx-color-plus-normal"><div>▲ ${rc.plusText || ""}</div></div>
+      <div class="effect-minus fx-color-char-ex" style="font-size:0.7rem;"><div>✨ ${rc.minusText || ""}</div></div>
     `;
   } else {
     const plusVals = Object.values(rc.plus || {}).filter(v => typeof v === "number");
@@ -113,13 +263,13 @@ export function createCardElement(cardInst, options = {}) {
     let minusCls = "fx-color-minus-pct";
     let minusTag = "割合弱体化";
     if (rc.minus?.type === "mult") {
-      if (rc.minus.value <= -1) { minusCls = "fx-color-minus-large"; minusTag = "1超負乗算"; }
+      if (Number(rc.minus.value) <= -1) { minusCls = "fx-color-minus-large"; minusTag = "1超負乗算"; }
       else { minusCls = "fx-color-minus-small"; minusTag = "小数負乗算"; }
     }
     effectHtml = `
-      <div class="effect-plus ${plusCls}"><div>▲ ${rc.plusText}</div></div>
+      <div class="effect-plus ${plusCls}"><div>▲ ${rc.plusText || ""}</div></div>
       <div class="effect-minus ${minusCls}">
-        <div>▼ ${rc.minusText}</div>
+        <div>▼ ${rc.minusText || ""}</div>
         <span class="minus-type-tag ${minusCls}">${minusTag}</span>
       </div>
     `;
@@ -162,6 +312,36 @@ export function paginateItems(items = [], page = 1, pageSize = 12) {
   return { slice: items.slice(start, start + pageSize), currentPage, totalPages, totalItems: items.length };
 }
 
+export function sortCardStacks(stacks = [], sortBy = "default") {
+  const list = [...stacks];
+  switch (sortBy) {
+    case "rarity_desc":
+      return list.sort((a, b) =>
+        RARITIES.indexOf(b.representative.rarity) - RARITIES.indexOf(a.representative.rarity) ||
+        Number(b.representative.fusionCount || 0) - Number(a.representative.fusionCount || 0)
+      );
+    case "rarity_asc":
+      return list.sort((a, b) =>
+        RARITIES.indexOf(a.representative.rarity) - RARITIES.indexOf(b.representative.rarity) ||
+        Number(a.representative.fusionCount || 0) - Number(b.representative.fusionCount || 0)
+      );
+    case "fusion_desc":
+      return list.sort((a, b) =>
+        Number(b.representative.fusionCount || 0) - Number(a.representative.fusionCount || 0) ||
+        RARITIES.indexOf(b.representative.rarity) - RARITIES.indexOf(a.representative.rarity)
+      );
+    case "count_desc":
+      return list.sort((a, b) =>
+        (b.items?.length || 0) - (a.items?.length || 0) ||
+        RARITIES.indexOf(b.representative.rarity) - RARITIES.indexOf(a.representative.rarity)
+      );
+    case "name_asc":
+      return list.sort((a, b) => (a.representative.name || "").localeCompare(b.representative.name || "", "ja"));
+    default:
+      return list;
+  }
+}
+
 export function filterCardStacks(stacks = [], filter = {}) {
   const kw = (filter.keyword || "").trim().toLowerCase();
   const cardType = filter.cardType || "all";
@@ -169,25 +349,66 @@ export function filterCardStacks(stacks = [], filter = {}) {
   const element = filter.element || "all";
   const plusStat = filter.plusStat || "all";
   const minusStat = filter.minusStat || "all";
+  const minusType = filter.minusType || "all";
+  const skillCategory = filter.skillCategory || "all";
+  const targetType = filter.targetType || "all";
+  const fusionFilter = filter.fusionFilter || "all";
+  const dupOnly = Boolean(filter.dupOnly);
 
-  return stacks.filter(st => {
+  const filtered = stacks.filter(st => {
     const rc = st.representative;
     if (!rc) return false;
+    const meta = getSkillCardMeta(rc);
+    const mKind = getMinusEffectKind(rc);
+
     if (cardType !== "all" && rc.cardType !== cardType) return false;
     if (rarity !== "all" && rarity !== "ALL" && rc.rarity !== rarity) return false;
     if (element !== "all" && element !== "ALL" && rc.element !== element) return false;
     if (plusStat !== "all" && plusStat !== "ALL" && (!rc.plus || rc.plus[plusStat] === undefined)) return false;
+
     if (minusStat !== "all" && minusStat !== "ALL") {
       if (minusStat === "percent") { if (rc.minus?.type !== "percent") return false; }
       else if (minusStat === "mult") { if (rc.minus?.type !== "mult") return false; }
       else if (rc.minus?.stat !== minusStat) return false;
     }
+
+    if (minusType !== "all" && mKind !== minusType) return false;
+
+    if (skillCategory !== "all") {
+      if (skillCategory === "heal") {
+        if (rc.cardType !== "skill_heal") return false;
+      } else if (rc.cardType !== "skill_attack" || meta?.skillCategory !== skillCategory) {
+        return false;
+      }
+    }
+
+    if (targetType !== "all") {
+      if (!meta || meta.targetType !== targetType) return false;
+    }
+
+    if (fusionFilter === "fused" && !(Number(rc.fusionCount || 0) > 0)) return false;
+    if (fusionFilter === "unfused" && Number(rc.fusionCount || 0) > 0) return false;
+    if (dupOnly && (st.items?.length || 0) < 2) return false;
+
     if (kw) {
-      const hay = `${rc.name} +${rc.fusionCount} ${CARD_TYPE_LABELS[rc.cardType] || ""} ${rc.plusText} ${rc.minusText} ${rc.rarity}`.toLowerCase();
+      const hay = [
+        rc.name,
+        `+${rc.fusionCount || 0}`,
+        CARD_TYPE_LABELS[rc.cardType] || "",
+        ELEMENT_NAMES[rc.element] || "",
+        rc.plusText || "",
+        rc.minusText || "",
+        rc.rarity || "",
+        meta?.categoryLabel || "",
+        meta?.targetLabel || "",
+        mKind === "small_mult" ? "小数負乗算" : mKind === "large_mult" ? "1超負乗算" : mKind === "percent" ? "割合" : ""
+      ].join(" ").toLowerCase();
       if (!hay.includes(kw)) return false;
     }
     return true;
   });
+
+  return sortCardStacks(filtered, filter.sortBy || "default");
 }
 
 export function openModal(title, renderBodyFn, onCloseCallback = null) {
@@ -240,8 +461,8 @@ export function renderPartyGearEditor(container, partyAllies = [], onChanged = n
           </div>
           <div class="equip-slot-name">${resEq ? `${getElementBadgeHtml(resEq.element)} ${resEq.name}` : `<span class="sub-text">未装備</span>`}</div>
           ${resEq ? `<div class="equip-slot-sub">${formatWeaponStats(resEq)}</div>
-            <div class="equip-slot-footer"><span>装備専用枠: ${socketCnt}/${maxSockets}</span>
-            <button type="button" class="btn btn-small btn-primary btn-edit-eq-sockets" data-eq-uid="${resEq.uid}">枠編集</button></div>` : ""}
+          <div class="equip-slot-footer"><span>装備専用枠: ${socketCnt}/${maxSockets}</span>
+          <button type="button" class="btn btn-small btn-primary btn-edit-eq-sockets" data-eq-uid="${resEq.uid}">枠編集</button></div>` : ""}
         </div>
       `;
     }).join("");
@@ -284,11 +505,18 @@ export function openEquipmentPickerModal(allyId, slotKey, onChanged) {
     rm.type = "button"; rm.className = "btn btn-small btn-danger"; rm.style.marginBottom = "10px"; rm.textContent = "装備を外す";
     rm.addEventListener("click", () => { saveData.allyLoadouts[allyId][slotKey] = null; persistSaveData(); close(); if (onChanged) onChanged(); });
     bodyEl.appendChild(rm);
+    if (cands.length === 0) {
+      const msg = document.createElement("p");
+      msg.className = "sub-text";
+      msg.textContent = "変更できる所持装備がありません。";
+      bodyEl.appendChild(msg);
+      return;
+    }
     for (const eq of cands) {
       const r = resolveEquipment(eq);
       const row = document.createElement("div"); row.className = "modal-list-row";
       row.innerHTML = `<div>${getElementBadgeHtml(r.element)} <strong>${r.name}</strong><div class="sub-text">${formatWeaponStats(r)}</div></div>
-        <button type="button" class="btn btn-small ${eq.uid === currentUid ? "btn-secondary" : "btn-primary"}">${eq.uid === currentUid ? "装備中" : "装備する"}</button>`;
+      <button type="button" class="btn btn-small ${eq.uid === currentUid ? "btn-secondary" : "btn-primary"}">${eq.uid === currentUid ? "装備中" : "装備する"}</button>`;
       row.querySelector("button").addEventListener("click", () => { saveData.allyLoadouts[allyId][slotKey] = eq.uid; persistSaveData(); close(); if (onChanged) onChanged(); });
       bodyEl.appendChild(row);
     }
@@ -299,8 +527,8 @@ export function openCardSocketModal({ title, targetType, targetId, onChanged }) 
   const { saveData } = appState;
   const maxSockets = getMaxSocketsPerEquipment();
   const allyMaster = targetType === "character" ? findCharacterMaster(targetId) : null;
-  let targetArray = [];
 
+  let targetArray = [];
   if (targetType === "equipment") {
     const eq = (saveData.ownedEquipments || []).find(e => e.uid === targetId);
     if (!eq) return;
@@ -313,53 +541,228 @@ export function openCardSocketModal({ title, targetType, targetId, onChanged }) 
     targetArray = ld.charCardUids;
   }
 
-  const allEquipped = new Set(getAllEquippedCardUids());
+  const sockFilter = {
+    keyword: "",
+    cardType: "all",
+    rarity: "all",
+    element: "all",
+    plusStat: "all",
+    minusStat: "all",
+    minusType: "all",
+    fusionFilter: "all",
+    matchOnly: false,
+    sortBy: "rarity_desc"
+  };
 
   openModal(`${title}（上限 ${maxSockets} 枚）`, bodyEl => {
-    const h1 = document.createElement("h4");
-    h1.textContent = `装着中のカード（${targetArray.length}/${maxSockets}）`;
-    bodyEl.appendChild(h1);
-    const instGrid = document.createElement("div"); instGrid.className = "card-grid"; instGrid.style.marginBottom = "14px";
-    for (const uid of targetArray) {
-      const c = saveData.ownedCards.find(item => item.uid === uid);
-      if (!c) continue;
-      const w = document.createElement("div");
-      w.appendChild(createCardElement(c));
-      const b = document.createElement("button");
-      b.type = "button"; b.className = "btn btn-small btn-danger"; b.style.cssText = "width:100%; margin-top:4px;"; b.textContent = "外す";
-      b.addEventListener("click", () => { targetArray.splice(targetArray.indexOf(uid), 1); persistSaveData(); if (onChanged) onChanged(); openCardSocketModal({ title, targetType, targetId, onChanged }); });
-      w.appendChild(b); instGrid.appendChild(w);
-    }
-    bodyEl.appendChild(instGrid);
+    bodyEl.innerHTML = `
+      <h4 id="sock-installed-heading" style="margin:0 0 6px 0;"></h4>
+      <div id="sock-installed-grid" class="card-grid" style="margin-bottom:14px;"></div>
 
-    const h2 = document.createElement("h4");
-    h2.textContent = targetType === "character" && allyMaster
-      ? `装着可能カード（装備専用 ／ ${ELEMENT_NAMES[allyMaster.element]}属性のキャラ専用）`
-      : "未装備の「装備専用カード」から装着";
-    bodyEl.appendChild(h2);
+      <h4 id="sock-free-heading" style="margin:0 0 6px 0;"></h4>
 
-    const freeGrid = document.createElement("div"); freeGrid.className = "card-grid";
-    const candidates = (saveData.ownedCards || []).filter(c => {
-      if (allEquipped.has(c.uid)) return false;
-      if (c.cardType === "equip") return true;
-      if (targetType === "character" && c.cardType === "char_exclusive") return true;
-      return false;
+      <div class="card-filter-toolbar" style="margin-bottom:8px;">
+        <input type="text" id="sock-search-kw" placeholder="🔍 カード名・効果・+値検索..." style="flex:1; min-width:140px;" />
+        ${targetType === "character" ? `
+          <select id="sock-filter-type">
+            <option value="all">種別:全て</option>
+            <option value="equip">装備専用</option>
+            <option value="char_exclusive">キャラ専用</option>
+          </select>
+        ` : ""}
+        <select id="sock-filter-rarity">
+          <option value="all">レア度:全て</option>
+          ${RARITIES.map(r => `<option value="${r}">${r}</option>`).join("")}
+        </select>
+        <select id="sock-filter-elem">
+          <option value="all">属性:全て</option>
+          <option value="fire">火</option>
+          <option value="water">水</option>
+          <option value="wind">風</option>
+          <option value="light">光</option>
+          <option value="dark">闇</option>
+          <option value="none">無</option>
+        </select>
+        <select id="sock-filter-plus">
+          <option value="all">▲プラス:全て</option>
+          <option value="maxHp">HP</option>
+          <option value="physAtk">物攻</option>
+          <option value="specAtk">特攻</option>
+          <option value="physDef">物防</option>
+          <option value="specDef">特防</option>
+          <option value="speed">速度</option>
+        </select>
+        <select id="sock-filter-minus">
+          <option value="all">▼マイナス:全て</option>
+          <option value="maxHp">HP</option>
+          <option value="physAtk">物攻</option>
+          <option value="specAtk">特攻</option>
+          <option value="physDef">物防</option>
+          <option value="specDef">特防</option>
+          <option value="speed">速度</option>
+        </select>
+        <select id="sock-filter-mtype">
+          <option value="all">▼種別:全て</option>
+          <option value="percent">割合(%)</option>
+          <option value="small_mult">小数負乗算</option>
+          <option value="large_mult">1超負乗算</option>
+          <option value="none">なし</option>
+        </select>
+        <select id="sock-filter-fusion">
+          <option value="all">強化:全て</option>
+          <option value="fused">+強化済</option>
+          <option value="unfused">未強化(+0)</option>
+        </select>
+        <select id="sock-filter-sort">
+          <option value="rarity_desc" selected>並替:レア度高→低</option>
+          <option value="rarity_asc">並替:レア度低→高</option>
+          <option value="fusion_desc">並替:+強化値順</option>
+          <option value="count_desc">並替:枚数順</option>
+          <option value="name_asc">並替:名前順</option>
+        </select>
+        ${targetType === "character" && allyMaster ? `
+          <label style="display:inline-flex; align-items:center; gap:3px; font-size:0.74rem; color:#7dd3fc;">
+            <input type="checkbox" id="sock-match-only" />装着可のみ
+          </label>
+        ` : ""}
+        <button type="button" id="sock-filter-reset" class="btn btn-small btn-secondary">リセット</button>
+      </div>
+
+      <div id="sock-free-grid" class="card-grid" style="max-height:400px; overflow-y:auto;"></div>
+    `;
+
+    const instHeading = bodyEl.querySelector("#sock-installed-heading");
+    const instGrid = bodyEl.querySelector("#sock-installed-grid");
+    const freeHeading = bodyEl.querySelector("#sock-free-heading");
+    const freeGrid = bodyEl.querySelector("#sock-free-grid");
+
+    const renderFreeList = () => {
+      const allEquipped = new Set(getAllEquippedCardUids());
+      const rawCandidates = (saveData.ownedCards || []).filter(c => {
+        if (allEquipped.has(c.uid)) return false;
+        if (c.cardType === "equip") return true;
+        if (targetType === "character" && c.cardType === "char_exclusive") return true;
+        return false;
+      });
+
+      let stacks = filterCardStacks(groupCardsIntoStacks(rawCandidates), sockFilter);
+      if (sockFilter.matchOnly && allyMaster) {
+        stacks = stacks.filter(st =>
+          st.representative.cardType !== "char_exclusive" || st.representative.element === allyMaster.element
+        );
+      }
+
+      const totalHit = stacks.reduce((s, x) => s + x.items.length, 0);
+      const baseLabel = targetType === "character" && allyMaster
+        ? `装着可能カード（装備専用 ／ ${ELEMENT_NAMES[allyMaster.element]}属性のキャラ専用）`
+        : "未装備の「装備専用カード」から装着";
+      freeHeading.innerHTML = `${baseLabel} <span class="sub-text" style="font-weight:400; margin-left:6px;">（ヒット ${totalHit} 枚 ／ ${stacks.length} 種）</span>`;
+
+      freeGrid.innerHTML = "";
+      if (stacks.length === 0) {
+        freeGrid.innerHTML = `<p class="sub-text" style="grid-column:1/-1; text-align:center; padding:16px 0;">条件に一致する未装備カードがありません。</p>`;
+        return;
+      }
+
+      for (const st of stacks) {
+        const c = st.items[0];
+        const rc = st.representative;
+        const mismatch = rc.cardType === "char_exclusive" && allyMaster && rc.element !== allyMaster.element;
+        const w = document.createElement("div");
+        const cEl = createCardElement(rc, { stackCount: st.items.length, statusLabel: mismatch ? "属性不一致" : "" });
+        cEl.style.cursor = "pointer";
+        cEl.title = "クリックで詳細表示";
+        cEl.addEventListener("click", () => openCardDetailModal(rc, { stackCount: st.items.length, totalCount: st.items.length }));
+        w.appendChild(cEl);
+
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "btn btn-small btn-primary"; b.style.cssText = "width:100%; margin-top:4px;";
+        b.textContent = mismatch ? `属性不一致(${ELEMENT_NAMES[rc.element]}専用)` : "装着する";
+        b.disabled = targetArray.length >= maxSockets || mismatch;
+        b.addEventListener("click", () => {
+          if (targetArray.length >= maxSockets || mismatch) return;
+          targetArray.push(c.uid);
+          persistSaveData();
+          if (onChanged) onChanged();
+          renderInstalledAndFree();
+        });
+        w.appendChild(b);
+        freeGrid.appendChild(w);
+      }
+    };
+
+    const renderInstalledAndFree = () => {
+      instHeading.textContent = `装着中のカード（${targetArray.length}/${maxSockets}）`;
+      instGrid.innerHTML = "";
+      if (targetArray.length === 0) {
+        instGrid.innerHTML = `<p class="sub-text" style="grid-column:1/-1; margin:0;">まだカードが装着されていません。</p>`;
+      } else {
+        for (const uid of targetArray) {
+          const c = saveData.ownedCards.find(item => item.uid === uid);
+          if (!c) continue;
+          const w = document.createElement("div");
+          const cEl = createCardElement(c);
+          cEl.style.cursor = "pointer";
+          cEl.title = "クリックで詳細表示";
+          cEl.addEventListener("click", () => openCardDetailModal(c));
+          w.appendChild(cEl);
+
+          const b = document.createElement("button");
+          b.type = "button"; b.className = "btn btn-small btn-danger"; b.style.cssText = "width:100%; margin-top:4px;"; b.textContent = "外す";
+          b.addEventListener("click", () => {
+            targetArray.splice(targetArray.indexOf(uid), 1);
+            persistSaveData();
+            if (onChanged) onChanged();
+            renderInstalledAndFree();
+          });
+          w.appendChild(b);
+          instGrid.appendChild(w);
+        }
+      }
+      renderFreeList();
+    };
+
+    const kwInput = bodyEl.querySelector("#sock-search-kw");
+    kwInput?.addEventListener("input", e => {
+      sockFilter.keyword = e.target.value;
+      renderFreeList();
     });
 
-    for (const c of candidates) {
-      const mismatch = c.cardType === "char_exclusive" && allyMaster && c.element !== allyMaster.element;
-      const w = document.createElement("div");
-      w.appendChild(createCardElement(c, { statusLabel: mismatch ? "属性不一致" : "" }));
-      const b = document.createElement("button");
-      b.type = "button"; b.className = "btn btn-small btn-primary"; b.style.cssText = "width:100%; margin-top:4px;";
-      b.textContent = mismatch ? `属性不一致(${ELEMENT_NAMES[c.element]}専用)` : "装着する";
-      b.disabled = targetArray.length >= maxSockets || mismatch;
-      b.addEventListener("click", () => {
-        if (targetArray.length >= maxSockets || mismatch) return;
-        targetArray.push(c.uid); persistSaveData(); if (onChanged) onChanged(); openCardSocketModal({ title, targetType, targetId, onChanged });
+    const bind = (id, key) => bodyEl.querySelector(id)?.addEventListener("change", e => {
+      sockFilter[key] = e.target.value;
+      renderFreeList();
+    });
+    bind("#sock-filter-type", "cardType");
+    bind("#sock-filter-rarity", "rarity");
+    bind("#sock-filter-elem", "element");
+    bind("#sock-filter-plus", "plusStat");
+    bind("#sock-filter-minus", "minusStat");
+    bind("#sock-filter-mtype", "minusType");
+    bind("#sock-filter-fusion", "fusionFilter");
+    bind("#sock-filter-sort", "sortBy");
+    bodyEl.querySelector("#sock-match-only")?.addEventListener("change", e => {
+      sockFilter.matchOnly = e.target.checked;
+      renderFreeList();
+    });
+    bodyEl.querySelector("#sock-filter-reset")?.addEventListener("click", () => {
+      Object.assign(sockFilter, {
+        keyword: "", cardType: "all", rarity: "all", element: "all",
+        plusStat: "all", minusStat: "all", minusType: "all", fusionFilter: "all",
+        matchOnly: false, sortBy: "rarity_desc"
       });
-      w.appendChild(b); freeGrid.appendChild(w);
-    }
-    bodyEl.appendChild(freeGrid);
+      if (kwInput) kwInput.value = "";
+      ["#sock-filter-type", "#sock-filter-rarity", "#sock-filter-elem", "#sock-filter-plus",
+        "#sock-filter-minus", "#sock-filter-mtype", "#sock-filter-fusion"].forEach(sel => {
+        const el = bodyEl.querySelector(sel);
+        if (el) el.value = "all";
+      });
+      const sortEl = bodyEl.querySelector("#sock-filter-sort");
+      if (sortEl) sortEl.value = "rarity_desc";
+      const matchEl = bodyEl.querySelector("#sock-match-only");
+      if (matchEl) matchEl.checked = false;
+      renderFreeList();
+    });
+
+    renderInstalledAndFree();
   });
 }

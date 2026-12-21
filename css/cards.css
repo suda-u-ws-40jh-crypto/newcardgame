@@ -345,3 +345,175 @@
   background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.42), rgba(253, 224, 71, 0.28), rgba(103, 232, 249, 0.28), transparent);
   animation: foilSweep 2.1s ease-in-out infinite;
 }
+/* ==========================================
+ * 追加UI：技カード区分・対象バッジ／カード詳細モーダル／合成揃い上位リスト／インスペクター詳細枠
+ * ========================================== */
+
+/* 技カードの物理/特殊・単体/全体バッジ */
+.skill-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-bottom: 4px;
+}
+
+.skill-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.64rem;
+  font-weight: 700;
+  line-height: 1.35;
+  color: #e2e8f0;
+  background: rgba(51, 65, 85, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  white-space: nowrap;
+}
+
+.skill-meta-pill.meta-cat-physical {
+  color: #fed7aa;
+  background: rgba(194, 65, 12, 0.35);
+  border-color: rgba(251, 146, 60, 0.7);
+}
+
+.skill-meta-pill.meta-cat-special {
+  color: #e9d5ff;
+  background: rgba(126, 34, 206, 0.35);
+  border-color: rgba(192, 132, 252, 0.7);
+}
+
+.skill-meta-pill.meta-cat-heal {
+  color: #bbf7d0;
+  background: rgba(21, 128, 61, 0.35);
+  border-color: rgba(74, 222, 128, 0.7);
+}
+
+.skill-meta-pill.meta-tgt-single_enemy {
+  color: #fecdd3;
+  background: rgba(190, 18, 60, 0.3);
+  border-color: rgba(251, 113, 133, 0.65);
+}
+
+.skill-meta-pill.meta-tgt-all_enemies {
+  color: #fde68a;
+  background: rgba(180, 83, 9, 0.38);
+  border-color: rgba(251, 191, 36, 0.75);
+}
+
+.skill-meta-pill.meta-tgt-ally {
+  color: #a7f3d0;
+  background: rgba(5, 150, 105, 0.3);
+  border-color: rgba(52, 211, 153, 0.65);
+}
+
+.skill-meta-pill.meta-tgt-all_allies {
+  color: #bae6fd;
+  background: rgba(2, 132, 199, 0.32);
+  border-color: rgba(56, 189, 248, 0.7);
+}
+
+/* カード詳細モーダル */
+.card-detail-modal-layout {
+  display: grid;
+  grid-template-columns: 216px 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+.detail-kv-row {
+  display: grid;
+  grid-template-columns: 108px 1fr;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  font-size: 0.8rem;
+}
+
+.detail-kv-key {
+  color: #94a3b8;
+  font-weight: 600;
+  font-size: 0.75rem;
+}
+
+.detail-kv-val {
+  color: #f1f5f9;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+@media (max-width: 560px) {
+  .card-detail-modal-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 戦闘中カードインスペクター詳細枠 */
+.insp-spec-box {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: #e2e8f0;
+  text-align: left;
+}
+
+/* 合成：すでに揃っているカード（2枚以上）上位棚 */
+.fusion-ready-shelf {
+  margin-bottom: 8px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: rgba(30, 41, 59, 0.72);
+  border: 1px solid rgba(250, 204, 21, 0.45);
+}
+
+.fusion-ready-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 150px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.fusion-ready-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: rgba(15, 23, 42, 0.88);
+  color: #f1f5f9;
+  font-size: 0.74rem;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.fusion-ready-item:hover {
+  border-color: #fde047;
+  background: rgba(51, 65, 85, 0.9);
+}
+
+.fusion-ready-item.is-picked {
+  border-color: #38bdf8;
+  background: rgba(14, 116, 144, 0.38);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.45);
+}
+
+.fusion-ready-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

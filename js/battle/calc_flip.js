@@ -1,5 +1,5 @@
 // ==========================================
-// js/battle/calc_flip.js : ステータス計算・負の乗算反転・技カードダメージ／回復計算（特殊効果なし）
+// js/battle/calc_flip.js : ステータス計算・負の乗算反転（マイナス小数乗算はマイナス枠同士のみ）・技ダメージ／回復計算
 // ==========================================
 
 import { appState, EQUIP_SLOT_KEYS, getAllyEquippedItem } from "../core/state.js";
@@ -58,7 +58,6 @@ export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
       posMult: Number(ally.tempModifiers?.[k] || 1),
       plusLargeNegs: [],
       minusLargeNegs: [],
-      plusSmallNegs: [],
       minusSmallNegs: []
     };
   }
@@ -67,13 +66,14 @@ export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
     const rc = resolveCard(saveData?.ownedCards?.find(c => c.uid === cUid));
     if (!rc) continue;
 
+    // プラス効果枠：正の乗算と1超負乗算のみ（マイナス小数乗算は廃止）
     for (const [k, v] of Object.entries(rc.plus || {})) {
       if (typeof v !== "number" || !buckets[k]) continue;
       if (v > 0) buckets[k].posMult *= v;
       else if (v <= -1) buckets[k].plusLargeNegs.push(v);
-      else if (v < 0) buckets[k].plusSmallNegs.push(v);
     }
 
+    // マイナス効果枠：割合(%)・1超負乗算・マイナス小数乗算
     const m = rc.minus;
     if (!m || !m.stat || typeof m.value !== "number" || !buckets[m.stat]) continue;
     if (m.type === "percent") {
@@ -95,23 +95,46 @@ export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
     let posMult = b.posMult;
     const unpairedNegs = [];
 
-    const largePairs = Math.min(b.plusLargeNegs.length, b.minusLargeNegs.length);
+    const plusLarge = [...b.plusLargeNegs].sort((a, c) => Math.abs(c) - Math.abs(a));
+    const minusLarge = [...b.minusLargeNegs].sort((a, c) => Math.abs(c) - Math.abs(a));
+    const minusSmall = [...b.minusSmallNegs].sort((a, c) => Math.abs(c) - Math.abs(a));
+
+    // ステップ1：プラス枠の1超負乗算 × マイナス枠の1超負乗算
+    const largePairs = Math.min(plusLarge.length, minusLarge.length);
     for (let i = 0; i < largePairs; i++) {
-      const comboMult = b.plusLargeNegs[i] * b.minusLargeNegs[i];
+      const comboMult = plusLarge[i] * minusLarge[i];
       posMult *= comboMult;
       flippedDetails.push({ stat: k, label, mult: comboMult });
     }
-    unpairedNegs.push(...b.plusLargeNegs.slice(largePairs));
-    unpairedNegs.push(...b.minusLargeNegs.slice(largePairs));
+    const remPlusLarge = plusLarge.slice(largePairs);
+    const remMinusLarge = minusLarge.slice(largePairs);
 
-    const smallPairs = Math.floor(b.minusSmallNegs.length / 2);
+    // ステップ2：マイナス小数乗算はマイナス効果枠のマイナス乗算同士でのみ掛け合わせる
+    // 2a：マイナス小数乗算 × マイナス枠に残った1超負乗算
+    const smallWithLargePairs = Math.min(minusSmall.length, remMinusLarge.length);
+    for (let i = 0; i < smallWithLargePairs; i++) {
+      const comboMult = minusSmall[i] * remMinusLarge[i];
+      posMult *= comboMult;
+      if (comboMult >= 1) flippedDetails.push({ stat: k, label, mult: comboMult });
+      else mitigatedDetails.push({ stat: k, label, mult: comboMult });
+    }
+    const remMinusSmall = minusSmall.slice(smallWithLargePairs);
+    const finalRemMinusLarge = remMinusLarge.slice(smallWithLargePairs);
+
+    // 2b：残ったマイナス小数乗算同士
+    const smallPairs = Math.floor(remMinusSmall.length / 2);
     for (let i = 0; i < smallPairs; i++) {
-      const easedMult = b.minusSmallNegs[i * 2] * b.minusSmallNegs[i * 2 + 1];
+      const easedMult = remMinusSmall[i * 2] * remMinusSmall[i * 2 + 1];
       posMult *= easedMult;
       mitigatedDetails.push({ stat: k, label, mult: easedMult });
     }
-    if (b.minusSmallNegs.length % 2 === 1) unpairedNegs.push(b.minusSmallNegs[b.minusSmallNegs.length - 1]);
-    unpairedNegs.push(...b.plusSmallNegs);
+    if (remMinusSmall.length % 2 === 1) {
+      unpairedNegs.push(remMinusSmall[remMinusSmall.length - 1]);
+    }
+
+    // 未ペアの負乗算はプラス枠・マイナス枠を掛け合わせず加算で適用
+    unpairedNegs.push(...remPlusLarge);
+    unpairedNegs.push(...finalRemMinusLarge);
 
     const effectiveBase = baseAndEquip[k] * posMult;
     if (unpairedNegs.length === 0) {

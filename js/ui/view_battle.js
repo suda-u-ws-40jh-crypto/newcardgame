@@ -1,7 +1,5 @@
 // ==========================================
-// js/ui/view_battle.js : 旧2カラム戦闘UI × 現行仕様完全統合
-// 左：5ボックス（パーティー/武器装備/行動・技カード/対象/ログ）
-// 中央上：メタバー・行動順・敵・行動決定帯・味方 ｜ 中央下：検索＆10枚円弧手札
+// js/ui/view_battle.js : 旧2カラム戦闘UI × 拡充検索 × 物理/特殊・単体/全体確認 × 無限金策対応
 // ==========================================
 
 import {
@@ -18,7 +16,8 @@ import {
 
 import {
   syncGlobalHeaderStats, getElementBadgeHtml, getRoleBadgeHtml,
-  createCardElement, groupCardsIntoStacks, paginateItems, filterCardStacks
+  createCardElement, groupCardsIntoStacks, paginateItems, filterCardStacks,
+  getSkillCardMeta, getMinusEffectKind
 } from "./components.js";
 
 import { playSynchronizedBattleSequence } from "./battle_styles.js";
@@ -31,6 +30,11 @@ const handFilterState = {
   element: "all",
   plusStat: "all",
   minusStat: "all",
+  minusType: "all",
+  skillCategory: "all",
+  targetType: "all",
+  fusionFilter: "all",
+  sortBy: "default",
   page: 1,
   focusedStackIdx: 0
 };
@@ -194,10 +198,10 @@ function buildLeftTargetSelectorHtml(bs, selectedAlly, activePlan, activeSkill) 
     return `<div class="detail-chip" style="margin:0; border-color:#38bdf8; text-align:center;"><strong style="color:#7dd3fc;">🛡️ 防御を選択中（被ダメージ軽減）</strong></div>`;
   }
   if (activeSkill?.targetType === "all_enemies") {
-    return `<div class="detail-chip" style="margin:0; border-color:#fb7185; text-align:center;"><strong style="color:#fda4af;">🔥 敵全体が攻撃対象です</strong></div>`;
+    return `<div class="detail-chip" style="margin:0; border-color:#fb7185; text-align:center;"><strong style="color:#fda4af;">💥 敵全体が攻撃対象です</strong></div>`;
   }
   if (activeSkill?.targetType === "all_allies") {
-    return `<div class="detail-chip" style="margin:0; border-color:#34d399; text-align:center;"><strong style="color:#6ee7b7;">💚 味方全体が対象です</strong></div>`;
+    return `<div class="detail-chip" style="margin:0; border-color:#34d399; text-align:center;"><strong style="color:#6ee7b7;">💖 味方全体が対象です</strong></div>`;
   }
   if (activeSkill?.targetType === "ally") {
     const aliveAllies = bs.allies.filter(a => a.currentHp > 0);
@@ -331,7 +335,9 @@ export function renderBattleScreen(callbacks = {}) {
     `<div class="timeline-node ${it.side === "ally" ? "node-ally" : "node-enemy"}"><span class="timeline-rank">${i + 1}</span>${getElementBadgeHtml(it.element)}<strong>${it.name.split("・")[0]}</strong><span class="timeline-spd">SPD:${formatCompactNumber(it.speed)}</span></div>`
   ).join('<span class="timeline-arrow">▶</span>');
 
-  const waveStr = `WAVE ${bs.majorWave}-${bs.minorWave}${runState.isEndless ? " (∞)" : ` / ${bs.majorWaves}-${bs.minorWavesPerMajor}`}`;
+  const isInfiniteMode = Boolean(runState.isEndless || runState.isEndlessLike || !Number.isFinite(bs.majorWaves));
+  const waveStr = `WAVE ${bs.majorWave}-${bs.minorWave}${isInfiniteMode ? " (∞)" : ` / ${bs.majorWaves}-${bs.minorWavesPerMajor}`}`;
+  const floorGoldMult = runState.goldFloorScaling ? (1 + (bs.majorWave - 1) * 0.35).toFixed(2) : null;
 
   dynamicRoot.innerHTML = `
     <div class="battle-workspace">
@@ -392,15 +398,19 @@ export function renderBattleScreen(callbacks = {}) {
               <button type="button" id="btn-act-basic" class="btn btn-small ${!activeSkillCard && activePlan.fallbackAction !== "guard" ? "btn-primary" : "btn-secondary"}" style="flex:1;">基本攻撃</button>
               <button type="button" id="btn-act-guard" class="btn btn-small ${!activeSkillCard && activePlan.fallbackAction === "guard" ? "btn-primary" : "btn-secondary"}" style="flex:1;">🛡️ 防御</button>
             </div>
-            ${activeSkillCard ? `
-              <div class="detail-chip" style="margin:0; border-color:#facc15;">
-                <div style="display:flex; justify-content:space-between; align-items:center; gap:4px;">
-                  <strong style="color:#fde047; font-size:0.82rem;">${activeSkillCard.name}</strong>
-                  <button type="button" id="btn-act-clear-skill" class="btn btn-small btn-danger" style="padding:2px 6px; font-size:0.68rem;">解除</button>
+            ${activeSkillCard ? (() => {
+              const meta = getSkillCardMeta(activeSkillCard);
+              return `
+                <div class="detail-chip" style="margin:0; border-color:#facc15;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:4px;">
+                    <strong style="color:#fde047; font-size:0.82rem;">${activeSkillCard.name}</strong>
+                    <button type="button" id="btn-act-clear-skill" class="btn btn-small btn-danger" style="padding:2px 6px; font-size:0.68rem;">解除</button>
+                  </div>
+                  ${meta ? `<div style="display:flex; gap:4px; margin-top:3px; flex-wrap:wrap;"><span class="skill-meta-pill">${meta.categoryLabel}</span><span class="skill-meta-pill">${meta.targetLabel}</span></div>` : ""}
+                  <div class="sub-text" style="font-size:0.71rem; margin:3px 0 0 0;">${activeSkillCard.plusText}</div>
                 </div>
-                <div class="sub-text" style="font-size:0.71rem; margin:2px 0 0 0;">${activeSkillCard.plusText}</div>
-              </div>
-            ` : `<div class="sub-text" style="font-size:0.72rem; margin:0;">下の円弧手札から技カードを選ぶと差し替わります。</div>`}
+              `;
+            })() : `<div class="sub-text" style="font-size:0.72rem; margin:0;">下の円弧手札から技カードを選ぶと差し替わります。</div>`}
             ${selectedBuffUids.length > 0 ? `
               <div style="display:flex; flex-wrap:wrap; gap:3px; margin-top:6px;">
                 ${selectedBuffUids.map(uid => {
@@ -440,10 +450,12 @@ export function renderBattleScreen(callbacks = {}) {
               <span class="socket-pill" style="background:rgba(56,189,248,0.2); color:#7dd3fc;">
                 🃏 消費：${totalConsumeUsed} / ${bs.consumeCardLimitTotal} 枚
               </span>
+              ${floorGoldMult ? `<span class="socket-pill" style="background:rgba(202,138,4,0.28); color:#fde047; border-color:#ca8a04;">💰 上層G ×${floorGoldMult}</span>` : ""}
               ${runState.isEndless ? `<span class="socket-pill" style="background:rgba(168,85,247,0.28); color:#e9d5ff; border-color:#a855f7;">♾️ 持帰最大4枚選択可</span>` : ""}
             </div>
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
               ${runState.isEndless ? `<button type="button" class="btn btn-small btn-danger" id="btn-retreat-endless">⏹ 途中撤退(持ち帰り選択)</button>` : ""}
+              ${!runState.isEndless && runState.isEndlessLike ? `<button type="button" class="btn btn-small btn-danger" id="btn-retreat-gold-endless">⏹ 探索終了（報酬確定）</button>` : ""}
               <button type="button" class="btn btn-small btn-secondary" id="btn-battle-suspend">⏸ 中断して拠点へ</button>
             </div>
           </div>
@@ -531,12 +543,25 @@ export function renderBattleScreen(callbacks = {}) {
           </div>
 
           <div class="card-filter-toolbar">
-            <input type="text" id="btl-filter-kw" placeholder="🔍 カード名・効果検索..." value="${handFilterState.keyword}" style="flex:1; min-width:130px;" />
+            <input type="text" id="btl-filter-kw" placeholder="🔍 名前・物理/特殊・全体・効果検索..." value="${handFilterState.keyword}" style="flex:1; min-width:140px;" />
             <select id="btl-filter-type">
               <option value="all">種別: 全て</option>
               <option value="battle" ${handFilterState.cardType === "battle" ? "selected" : ""}>バフ</option>
               <option value="skill_attack" ${handFilterState.cardType === "skill_attack" ? "selected" : ""}>攻撃技</option>
               <option value="skill_heal" ${handFilterState.cardType === "skill_heal" ? "selected" : ""}>回復技</option>
+            </select>
+            <select id="btl-filter-cat">
+              <option value="all" ${handFilterState.skillCategory === "all" ? "selected" : ""}>区分: 全て</option>
+              <option value="physical" ${handFilterState.skillCategory === "physical" ? "selected" : ""}>⚔️ 物理</option>
+              <option value="special" ${handFilterState.skillCategory === "special" ? "selected" : ""}>✨ 特殊</option>
+              <option value="heal" ${handFilterState.skillCategory === "heal" ? "selected" : ""}>💚 回復</option>
+            </select>
+            <select id="btl-filter-tgt">
+              <option value="all" ${handFilterState.targetType === "all" ? "selected" : ""}>対象: 全て</option>
+              <option value="single_enemy" ${handFilterState.targetType === "single_enemy" ? "selected" : ""}>🎯 敵単体</option>
+              <option value="all_enemies" ${handFilterState.targetType === "all_enemies" ? "selected" : ""}>💥 敵全体</option>
+              <option value="ally" ${handFilterState.targetType === "ally" ? "selected" : ""}>💚 味方単体</option>
+              <option value="all_allies" ${handFilterState.targetType === "all_allies" ? "selected" : ""}>💖 味方全体</option>
             </select>
             <select id="btl-filter-rarity">
               <option value="all">レア度: 全て</option>
@@ -566,8 +591,26 @@ export function renderBattleScreen(callbacks = {}) {
               <option value="physDef" ${handFilterState.minusStat === "physDef" ? "selected" : ""}>物防</option>
               <option value="specDef" ${handFilterState.minusStat === "specDef" ? "selected" : ""}>特防</option>
               <option value="speed" ${handFilterState.minusStat === "speed" ? "selected" : ""}>速度</option>
-              <option value="percent" ${handFilterState.minusStat === "percent" ? "selected" : ""}>割合(%)</option>
-              <option value="mult" ${handFilterState.minusStat === "mult" ? "selected" : ""}>負乗算</option>
+            </select>
+            <select id="btl-filter-mtype">
+              <option value="all" ${handFilterState.minusType === "all" ? "selected" : ""}>▼種別: 全て</option>
+              <option value="percent" ${handFilterState.minusType === "percent" ? "selected" : ""}>割合(%)</option>
+              <option value="small_mult" ${handFilterState.minusType === "small_mult" ? "selected" : ""}>小数負乗算</option>
+              <option value="large_mult" ${handFilterState.minusType === "large_mult" ? "selected" : ""}>1超負乗算</option>
+              <option value="none" ${handFilterState.minusType === "none" ? "selected" : ""}>なし</option>
+            </select>
+            <select id="btl-filter-fusion">
+              <option value="all" ${handFilterState.fusionFilter === "all" ? "selected" : ""}>強化: 全て</option>
+              <option value="fused" ${handFilterState.fusionFilter === "fused" ? "selected" : ""}>+強化済</option>
+              <option value="unfused" ${handFilterState.fusionFilter === "unfused" ? "selected" : ""}>未強化(+0)</option>
+            </select>
+            <select id="btl-filter-sort">
+              <option value="default" ${handFilterState.sortBy === "default" ? "selected" : ""}>並替:標準</option>
+              <option value="rarity_desc" ${handFilterState.sortBy === "rarity_desc" ? "selected" : ""}>レア度高→低</option>
+              <option value="rarity_asc" ${handFilterState.sortBy === "rarity_asc" ? "selected" : ""}>レア度低→高</option>
+              <option value="fusion_desc" ${handFilterState.sortBy === "fusion_desc" ? "selected" : ""}>+強化値順</option>
+              <option value="count_desc" ${handFilterState.sortBy === "count_desc" ? "selected" : ""}>枚数順</option>
+              <option value="name_asc" ${handFilterState.sortBy === "name_asc" ? "selected" : ""}>名前順</option>
             </select>
             <button type="button" class="btn btn-small btn-secondary" id="btn-btl-filter-reset">リセット</button>
           </div>
@@ -607,6 +650,14 @@ export function renderBattleScreen(callbacks = {}) {
     openEndlessCarryoverModal("エンドレス途中撤退", () => latestBattleCallbacks.onBattleDefeat?.());
   });
 
+  dynamicRoot.querySelector("#btn-retreat-gold-endless")?.addEventListener("click", () => {
+    if (!appState.runState?.isEndlessLike || appState.runState?.isEndless) return;
+    if (!confirm("探索を終了してリザルトへ戻りますか？（これまでに獲得したゴールド・カード・装備は保持されます）")) return;
+    appState.saveData.suspendedRun = null;
+    persistSaveData();
+    latestBattleCallbacks.onWaveCleared?.();
+  });
+
   dynamicRoot.querySelector("#btn-execute-turn")?.addEventListener("click", () => {
     if (isAnimatingTurn) return;
     inspectedStackKey = null;
@@ -631,12 +682,8 @@ export function renderBattleScreen(callbacks = {}) {
         openWavePackSelectionModal({
           isFinalWave: finalWave,
           onProceed: () => {
-            if (finalWave) {
-              latestBattleCallbacks.onWaveCleared?.();
-            } else {
-              advanceToNextWave();
-              renderBattleScreen();
-            }
+            if (finalWave) latestBattleCallbacks.onWaveCleared?.();
+            else { advanceToNextWave(); renderBattleScreen(); }
           }
         });
       } else if (outcome === "defeat" || outcome === "turn_limit_over") {
@@ -687,10 +734,7 @@ export function renderBattleScreen(callbacks = {}) {
 
   dynamicRoot.querySelectorAll("#enemy-field .enemy-card").forEach(card => card.addEventListener("click", () => {
     const e = bs.enemies.find(item => item.uid === card.dataset.unitUid);
-    if (e && e.currentHp > 0 && activePlan) {
-      activePlan.targetEnemyUid = e.uid;
-      renderBattleScreen();
-    }
+    if (e && e.currentHp > 0 && activePlan) { activePlan.targetEnemyUid = e.uid; renderBattleScreen(); }
   }));
   dynamicRoot.querySelectorAll("#ally-field .ally-card").forEach(card => card.addEventListener("click", () => {
     const id = card.dataset.allyId;
@@ -719,15 +763,22 @@ export function renderBattleScreen(callbacks = {}) {
     });
   };
   bindSelect("#btl-filter-type", "cardType");
+  bindSelect("#btl-filter-cat", "skillCategory");
+  bindSelect("#btl-filter-tgt", "targetType");
   bindSelect("#btl-filter-rarity", "rarity");
   bindSelect("#btl-filter-elem", "element");
   bindSelect("#btl-filter-plus", "plusStat");
   bindSelect("#btl-filter-minus", "minusStat");
+  bindSelect("#btl-filter-mtype", "minusType");
+  bindSelect("#btl-filter-fusion", "fusionFilter");
+  bindSelect("#btl-filter-sort", "sortBy");
 
   dynamicRoot.querySelector("#btn-btl-filter-reset")?.addEventListener("click", () => {
     Object.assign(handFilterState, {
       keyword: "", cardType: "all", rarity: "all", element: "all",
-      plusStat: "all", minusStat: "all", page: 1, focusedStackIdx: 0
+      plusStat: "all", minusStat: "all", minusType: "all",
+      skillCategory: "all", targetType: "all", fusionFilter: "all",
+      sortBy: "default", page: 1, focusedStackIdx: 0
     });
     renderBattleScreen();
   });
@@ -895,6 +946,21 @@ function renderCardInspectorOverlay(selectedAlly) {
   const isBuff = rc.cardType === "battle";
   const aliveAllies = bs.allies.filter(a => a.currentHp > 0);
   const aliveEnemies = bs.enemies.filter(e => e.currentHp > 0);
+  const meta = getSkillCardMeta(rc);
+  const mKind = getMinusEffectKind(rc);
+  const mLabels = { none: "なし", percent: "割合弱体化", small_mult: "小数負乗算", large_mult: "1超負乗算" };
+
+  const specSummaryHtml = meta
+    ? `<div class="insp-spec-box">
+         <div><strong>区分：</strong>${meta.categoryLabel}</div>
+         <div><strong>対象：</strong>${meta.targetLabel}</div>
+         <div><strong>効果：</strong><span style="color:#4ade80;">${rc.plusText}</span></div>
+         ${rc.minusText ? `<div><strong>補足：</strong>${rc.minusText}</div>` : ""}
+       </div>`
+    : `<div class="insp-spec-box">
+         <div><strong>プラス効果：</strong><span style="color:#4ade80;">${rc.plusText}</span></div>
+         <div><strong>マイナス効果：</strong>${rc.minusText}（${mLabels[mKind] || "なし"}）</div>
+       </div>`;
 
   let controlsHtml = "";
   if (isBuff) {
@@ -905,16 +971,16 @@ function renderCardInspectorOverlay(selectedAlly) {
     const maxAllow = Math.min(stack.items.length, currentCnt + Math.max(0, bs.consumeCardLimitTotal - getTotalPlannedConsumeCount()));
 
     controlsHtml = `
-      <div style="display:flex; flex-direction:column; gap:8px; margin-top:12px;">
-        <label style="font-size:0.86rem;">付与する味方:
+      <div style="display:flex; flex-direction:column; gap:8px; margin-top:10px;">
+        <label style="font-size:0.84rem;">付与する味方:
           <select id="insp-buff-target" style="padding:5px; background:#020617; color:#7dd3fc; border:1px solid #475569; border-radius:6px;">
             ${aliveAllies.map(a => `<option value="${a.allyId}" ${a.allyId === currentTarget ? "selected" : ""}>${a.name}</option>`).join("")}
           </select>
         </label>
-        <label style="font-size:0.86rem;">使用枚数（最大 ${maxAllow} 枚）:
+        <label style="font-size:0.84rem;">使用枚数（最大 ${maxAllow} 枚）:
           <input id="insp-buff-qty" type="number" min="1" max="${Math.max(1, maxAllow)}" value="${Math.max(1, currentCnt || 1)}" style="width:68px; padding:5px; background:#020617; color:#fde047; border:1px solid #475569; border-radius:6px; font-weight:800;" />
         </label>
-        <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-top:4px;">
+        <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
           <button type="button" id="btn-insp-use" class="btn btn-primary" ${maxAllow <= 0 ? "disabled" : ""}>✅ このカードを使う</button>
           <button type="button" id="btn-insp-unuse" class="btn btn-danger">✖ 使わない（解除）</button>
         </div>
@@ -928,26 +994,26 @@ function renderCardInspectorOverlay(selectedAlly) {
     const needAllyTarget = rc.targetType === "ally";
 
     controlsHtml = `
-      <div style="display:flex; flex-direction:column; gap:8px; margin-top:12px;">
-        <label style="font-size:0.86rem;">使うキャラ:
+      <div style="display:flex; flex-direction:column; gap:8px; margin-top:10px;">
+        <label style="font-size:0.84rem;">使うキャラ:
           <select id="insp-skill-user" style="padding:5px; background:#020617; color:#7dd3fc; border:1px solid #475569; border-radius:6px;">
             ${aliveAllies.map(a => `<option value="${a.allyId}" ${a.allyId === currentUser.allyId ? "selected" : ""}>${a.name}</option>`).join("")}
           </select>
         </label>
         ${needEnemyTarget ? `
-          <label style="font-size:0.86rem;">攻撃対象:
+          <label style="font-size:0.84rem;">攻撃対象:
             <select id="insp-skill-target" style="padding:5px; background:#020617; color:#fda4af; border:1px solid #475569; border-radius:6px;">
               ${aliveEnemies.map(e => `<option value="${e.uid}" ${e.uid === runState.plannedActions[currentUser.allyId]?.targetEnemyUid ? "selected" : ""}>${e.name}</option>`).join("")}
             </select>
           </label>
         ` : needAllyTarget ? `
-          <label style="font-size:0.86rem;">回復対象:
+          <label style="font-size:0.84rem;">回復対象:
             <select id="insp-skill-target" style="padding:5px; background:#020617; color:#6ee7b7; border:1px solid #475569; border-radius:6px;">
               ${aliveAllies.map(a => `<option value="${a.allyId}" ${a.allyId === runState.plannedActions[currentUser.allyId]?.targetAllyId ? "selected" : ""}>${a.name}</option>`).join("")}
             </select>
           </label>
         ` : ""}
-        <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-top:4px;">
+        <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap;">
           <button type="button" id="btn-insp-use" class="btn btn-primary">✅ このカードを使う${isCurrentlyUsed ? "（更新）" : ""}</button>
           <button type="button" id="btn-insp-unuse" class="btn btn-danger">✖ 使わない（解除）</button>
         </div>
@@ -962,6 +1028,7 @@ function renderCardInspectorOverlay(selectedAlly) {
       <button type="button" id="btn-close-insp" class="btn btn-small btn-secondary">閉じる</button>
     </div>
     <div id="insp-preview" style="display:flex; justify-content:center;"></div>
+    ${specSummaryHtml}
     ${controlsHtml}
   `;
   inspector.querySelector("#insp-preview").appendChild(createCardElement(rc, { stackCount: stack.items.length }));

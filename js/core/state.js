@@ -1,10 +1,11 @@
 // ==========================================
-// js/core/state.js : グローバル状態・初期パック5枚・急上昇ショップコスト・エンドレス記録
+// js/core/state.js : グローバル状態・初期パック5枚・急上昇ショップコスト・エンドレス記録・バランス移行
 // ==========================================
 
 import { generateRandomCardInstance, ALLIES, resolveCard } from "./masters.js";
 
 const STORAGE_KEY = "tcg_roguelike_rpg_save_v8";
+const CURRENT_BALANCE_VERSION = 2;
 
 export const EQUIP_SLOT_KEYS = ["weapon", "helmet", "necklace", "ring"];
 
@@ -58,6 +59,20 @@ export function getShopUpgradeCost(upgradeKey) {
 }
 
 export const appState = { saveData: null, runState: null };
+
+// 旧セーブデータの装備専用/キャラ専用カードの倍率を新バランス（消費カードの約1/4基準）へ1度だけ変換
+function scaleLegacyEquipMult(val) {
+  if (typeof val !== "number" || !Number.isFinite(val)) return val;
+  if (val > 1) {
+    const next = 1 + (val - 1) * 0.3125;
+    return Math.abs(next) < 100 ? Number(next.toFixed(2)) : Math.round(next);
+  }
+  if (val <= -1) {
+    const next = -(1 + (Math.abs(val) - 1) * 0.3125);
+    return Math.abs(next) < 100 ? Number(next.toFixed(2)) : Math.round(next);
+  }
+  return val;
+}
 
 export function createInitialSaveData() {
   const starterCards = [
@@ -137,6 +152,7 @@ export function createInitialSaveData() {
   }
 
   return {
+    balanceVersion: CURRENT_BALANCE_VERSION,
     gold: 800,
     unlockedAllyIds: [...defaultUnlocked],
     partyAllyIds: defaultUnlocked.slice(0, 3),
@@ -152,9 +168,11 @@ export function createInitialSaveData() {
 }
 
 export function ensureSaveDataDefaults(data) {
+  const needsBalanceMigration = Boolean(data) && Number(data.balanceVersion || 0) < CURRENT_BALANCE_VERSION;
   const base = createInitialSaveData();
   const merged = { ...base, ...(data || {}) };
 
+  merged.balanceVersion = CURRENT_BALANCE_VERSION;
   merged.gold = Number(merged.gold ?? 800);
   merged.endlessMaxMajorWave = Math.max(1, Number(merged.endlessMaxMajorWave || 1));
   merged.endlessMaxMinorWave = Math.max(1, Number(merged.endlessMaxMinorWave || 1));
@@ -182,6 +200,26 @@ export function ensureSaveDataDefaults(data) {
       const fusionCount = c.fusionCount !== undefined ? Number(c.fusionCount) : m ? Number(m[1]) : 0;
       const cleaned = { ...c, fusionCount };
       delete cleaned.specialEffect;
+
+      if (needsBalanceMigration && (cleaned.cardType === "equip" || cleaned.cardType === "char_exclusive")) {
+        if (cleaned.plus && typeof cleaned.plus === "object") {
+          const scaledPlus = { ...cleaned.plus };
+          for (const [stat, val] of Object.entries(scaledPlus)) {
+            scaledPlus[stat] = scaleLegacyEquipMult(val);
+          }
+          cleaned.plus = scaledPlus;
+        }
+        if (
+          cleaned.cardType === "equip" &&
+          cleaned.minus &&
+          cleaned.minus.type === "mult" &&
+          typeof cleaned.minus.value === "number" &&
+          cleaned.minus.value <= -1
+        ) {
+          cleaned.minus = { ...cleaned.minus, value: scaleLegacyEquipMult(cleaned.minus.value) };
+        }
+      }
+
       return resolveCard(cleaned);
     });
   }

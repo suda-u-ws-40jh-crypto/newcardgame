@@ -1,5 +1,5 @@
 // ==========================================
-// js/core/masters.js : マスターデータ・急上昇レアリティ倍率・運気連動排出率・敵防御差別化
+// js/core/masters.js : マスターデータ・装備1/4倍率・プラス枠負小数削除・装備周回/無限金策ステージ
 // ==========================================
 
 export const ELEMENT_NAMES = {
@@ -48,17 +48,20 @@ export const ROLES = {
 
 export const RARITIES = ["N", "R", "SR", "UR", "LR", "MR", "XR", "GR", "GOD"];
 
-// N=1.5 → R=3(×2) → SR=12(×4) → UR=72(×6) → LR=576(×8) → MR=6912(×12) → XR=110592(×16) → GR=2654208(×24) → GOD=84934656(×32)
+// battle: N=1.85 → GOD=106,168,320
+// equip (常時発動): 通常消費カード(battle)の約1/4（N・Rが1倍未満/-1超にならないよう増加分を1/4化）
+// char_exclusive (常時発動・属性限定・負効果なし): 装備専用の約1.5倍
 export const RARITY_EFFECT_TABLES = {
   equip: {
     posMult: {
-      N: 1.5, R: 3.0, SR: 12.0, UR: 72.0, LR: 576,
-      MR: 6912, XR: 110592, GR: 2654208, GOD: 84934656
+      N: 1.21, R: 1.7, SR: 4.5, UR: 23.25, LR: 180,
+      MR: 2160, XR: 34560, GR: 829440, GOD: 26542080
     },
     largeNeg: {
-      N: -1.5, R: -3.0, SR: -12.0, UR: -72.0, LR: -576,
-      MR: -6912, XR: -110592, GR: -2654208, GOD: -84934656
+      N: -1.21, R: -1.7, SR: -4.5, UR: -23.25, LR: -180,
+      MR: -2160, XR: -34560, GR: -829440, GOD: -26542080
     },
+    // マイナス効果枠専用（プラス効果枠には使用しない）
     smallNeg: {
       N: -0.25, R: -0.38, SR: -0.50, UR: -0.62, LR: -0.72,
       MR: -0.80, XR: -0.86, GR: -0.91, GOD: -0.96
@@ -69,14 +72,14 @@ export const RARITY_EFFECT_TABLES = {
     }
   },
   char_exclusive: {
-    // 属性一致限定・マイナス効果なし・大幅強化（装備専用の約1.5倍）
+    // 属性一致限定・マイナス効果なし・装備専用の約1.5倍（増加分ベース）
     posMult: {
-      N: 2.25, R: 4.5, SR: 18.0, UR: 108.0, LR: 864,
-      MR: 10368, XR: 165888, GR: 3981312, GOD: 127401984
+      N: 1.32, R: 2.05, SR: 6.25, UR: 34.4, LR: 270,
+      MR: 3240, XR: 51840, GR: 1244160, GOD: 39813120
     }
   },
   battle: {
-    // 1ターン消費バフ（装備専用の約1.25倍）
+    // 1ターン消費バフ（基準倍率）
     posMult: {
       N: 1.85, R: 3.8, SR: 15.0, UR: 90.0, LR: 720,
       MR: 8640, XR: 138240, GR: 3317760, GOD: 106168320
@@ -149,13 +152,15 @@ export const STAGES = [
     id: "stage_1", name: "Ⅰ. 始まりの草原遺跡",
     majorWaves: 2, minorWavesPerMajor: 2, totalWaves: 4, maxTurns: 3,
     goldMultiplier: 1.0, cardBonusDraw: 0, luckBonus: 0, category: "normal",
+    equipDropChance: 0.5, equipDropGuaranteed: 0, equipDropExtraChance: 0,
     enemyScaleMult: 1.0,
-    description: "WAVE 1-1〜2-2（全4戦・制限3T）。高倍率カードで一気に吹き飛ばす基本遺跡。"
+    description: "WAVE 1-1〜2-2（全4戦・制限3T）。約2WAVEに1回の確率で装備ドロップ。"
   },
   {
     id: "stage_2", name: "Ⅱ. 灼熱と氷結の渓谷",
     majorWaves: 2, minorWavesPerMajor: 3, totalWaves: 6, maxTurns: 3,
     goldMultiplier: 1.45, cardBonusDraw: 0, luckBonus: 3, category: "normal",
+    equipDropChance: 0.5, equipDropGuaranteed: 0, equipDropExtraChance: 0,
     enemyScaleMult: 1.85,
     description: "WAVE 1-1〜2-3（全6戦・制限3T）。敵のHP・火力・速度が大きく跳ね上がる渓谷。"
   },
@@ -163,22 +168,34 @@ export const STAGES = [
     id: "stage_3", name: "Ⅲ. 虚無の星霊神殿",
     majorWaves: 3, minorWavesPerMajor: 2, totalWaves: 6, maxTurns: 3,
     goldMultiplier: 2.2, cardBonusDraw: 1, luckBonus: 6, category: "normal",
+    equipDropChance: 0.5, equipDropGuaranteed: 0, equipDropExtraChance: 0,
     enemyScaleMult: 3.4,
     description: "WAVE 1-1〜3-2（全6戦・制限3T）。UR以上の高倍率戦が必須となる最難関神殿。"
   },
   {
     id: "stage_farm_gold", name: "💰 黄金の鉱脈（ゴールド周回）",
-    majorWaves: 2, minorWavesPerMajor: 2, totalWaves: 4, maxTurns: 3,
-    goldMultiplier: 3.2, cardBonusDraw: 0, luckBonus: 0, category: "farm_gold",
-    enemyScaleMult: 0.78,
-    description: "ゴールド獲得量3.2倍！敵も控えめで周回に最適な金策専用ステージ（制限3T）。"
+    majorWaves: Infinity, minorWavesPerMajor: 2, totalWaves: Infinity, maxTurns: 3,
+    goldMultiplier: 2.5, cardBonusDraw: 0, luckBonus: 0, category: "farm_gold",
+    isEndlessLike: true, goldFloorScaling: true,
+    equipDropChance: 0.5, equipDropGuaranteed: 0, equipDropExtraChance: 0,
+    enemyScaleMult: 0.65,
+    description: "エンドレス形式で継続！上層階に行くほどゴールド獲得量UP。エンドレスより易しめだが着実に強敵化（制限3T・途中撤退可）。"
   },
   {
     id: "stage_farm_card", name: "🃏 秘蔵の書庫（カード周回）",
     majorWaves: 2, minorWavesPerMajor: 2, totalWaves: 4, maxTurns: 3,
     goldMultiplier: 0.75, cardBonusDraw: 2, luckBonus: 5, category: "farm_card",
+    equipDropChance: 0.5, equipDropGuaranteed: 0, equipDropExtraChance: 0,
     enemyScaleMult: 0.85,
     description: "パック排出枚数+2＆運気+5！カード収集・合成素材集め向け（制限3T）。"
+  },
+  {
+    id: "stage_farm_equip", name: "🛡️ 鍛冶師の宝物庫（装備周回）",
+    majorWaves: 2, minorWavesPerMajor: 2, totalWaves: 4, maxTurns: 3,
+    goldMultiplier: 0.8, cardBonusDraw: 0, luckBonus: 4, category: "farm_equip",
+    equipDropChance: 1.0, equipDropGuaranteed: 1, equipDropExtraChance: 0.5,
+    enemyScaleMult: 0.9,
+    description: "毎WAVE装備が確定ドロップ（さらに50%で追加1個）！装備集め＆強化向け周回ステージ（制限3T・運気+4）。"
   }
 ];
 
@@ -298,6 +315,17 @@ export function resolveCard(cardInst) {
   }
 
   const plus = { ...(cardInst.plus || {}) };
+  // 既存セーブデータ等に残っていたプラス効果枠のマイナス小数乗算を安全に除外
+  if (cardType === "equip" || cardType === "battle") {
+    const fallbackTbl = RARITY_EFFECT_TABLES[cardType];
+    const rar = RARITIES.includes(cardInst.rarity) ? cardInst.rarity : "N";
+    for (const [stat, val] of Object.entries(plus)) {
+      if (typeof val === "number" && val > -1 && val < 0) {
+        plus[stat] = fallbackTbl.posMult[rar];
+      }
+    }
+  }
+
   const minus = cardType === "char_exclusive" ? null : cardInst.minus ? { ...cardInst.minus } : null;
   return {
     ...cardInst,
@@ -455,14 +483,18 @@ export function generateRandomCardInstance(options = {}) {
 
   const table = RARITY_EFFECT_TABLES[cardType === "equip" ? "equip" : "battle"];
   const plusStat = options.forcePlusStat || ALL_STAT_KEYS[Math.floor(Math.random() * ALL_STAT_KEYS.length)];
+
+  // プラス効果枠のマイナス小数乗算を廃止（pos_mult と neg_large のみ）
   let plusKind = options.forcePlusType || null;
-  if (!plusKind) {
+  if (!plusKind || plusKind === "neg_small") {
     const r = Math.random();
-    plusKind = r < 0.55 ? "pos_mult" : r < 0.82 ? "neg_large" : "neg_small";
+    plusKind = r < 0.65 ? "pos_mult" : "neg_large";
   }
-  const plusValue = options.forcePlusValue !== undefined
-    ? Number(options.forcePlusValue)
-    : plusKind === "neg_large" ? table.largeNeg[rarity] : plusKind === "neg_small" ? table.smallNeg[rarity] : table.posMult[rarity];
+
+  const rawForceVal = options.forcePlusValue !== undefined ? Number(options.forcePlusValue) : undefined;
+  const plusValue = rawForceVal !== undefined
+    ? (rawForceVal > -1 && rawForceVal < 0 ? table.posMult[rarity] : rawForceVal)
+    : plusKind === "neg_large" ? table.largeNeg[rarity] : table.posMult[rarity];
 
   const candidateMinus = ALL_STAT_KEYS.filter(s => s !== plusStat);
   const minusStat = options.forceMinusStat || candidateMinus[Math.floor(Math.random() * candidateMinus.length)];
@@ -480,7 +512,7 @@ export function generateRandomCardInstance(options = {}) {
     : { stat: minusStat, type: "percent", value: table.percentWeak[rarity] };
 
   const typeTag = cardType === "equip" ? "刻印" : "鼓舞札";
-  const prefix = plusValue < -1 ? "反転の" : plusValue < 0 ? "逆転の" : element !== "none" ? `${ELEMENT_NAMES[element]}霊の` : "古の";
+  const prefix = plusValue <= -1 ? "反転の" : element !== "none" ? `${ELEMENT_NAMES[element]}霊の` : "古の";
   const name = options.forceName || `${prefix}${STAT_LABELS[plusStat]}${typeTag}`;
   return resolveCard({ uid, cardType, name, rarity, element, plus: { [plusStat]: plusValue }, minus: minusObj, fusionCount: 0 });
 }

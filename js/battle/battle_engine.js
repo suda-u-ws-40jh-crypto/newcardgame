@@ -1,524 +1,239 @@
 // ==========================================
-// js/battle/battle_engine.js : 固定3T・特殊効果削除・敵激強化スケーリング・物防≠特防・エンドレス完全対応
+// js/ui/battle_modals.js : WAVEクリア5種パック選択（装備ドロップ表示・排出率・詳細確認）＆エンドレス持ち帰り選択
 // ==========================================
 
 import {
-  appState, persistSaveData, getCurrentTurnConsumeLimit,
-  ENDLESS_CARRYOVER_CARD_LIMIT, updateEndlessMaxWave
+  appState, persistSaveData, getCurrentPackDrawCount,
+  ENDLESS_CARRYOVER_CARD_LIMIT, EQUIP_SLOT_LABELS
 } from "../core/state.js";
 
+import { formatWeaponStats } from "../core/masters.js";
+import { CARD_PACKS, openCardPack } from "../core/card_packs.js";
+import { finalizeEndlessCarryoverCards } from "../battle/battle_engine.js";
 import {
-  STAGES, ENEMY_TEMPLATES, RARITIES,
-  findCharacterMaster, getRoleMaster, getElementMultiplier, resolveCard, formatCompactNumber
-} from "../core/masters.js";
+  createCardElement, createRarityRatesHtml, openModal,
+  getElementBadgeHtml, openCardDetailModal
+} from "./components.js";
 
-import {
-  computeAllyEffectiveStats, calculateSkillCardDamage, calculateHealCardAmount
-} from "./calc_flip.js";
-
-const FIXED_MAX_TURNS = 3;
-
-export function startStageRun(stageId) {
-  const stage = STAGES.find(s => s.id === stageId) || STAGES[0];
-  return initializeRunSession({
-    stageId: stage.id,
-    stageName: stage.name,
-    majorWaves: stage.majorWaves || 2,
-    minorWavesPerMajor: stage.minorWavesPerMajor || 2,
-    maxTurns: FIXED_MAX_TURNS,
-    isEndless: false,
-    startMajorWave: 1,
-    goldMultiplier: stage.goldMultiplier || 1.0,
-    cardBonusDraw: stage.cardBonusDraw || 0,
-    luckBonus: stage.luckBonus || 0,
-    enemyScaleMult: stage.enemyScaleMult || 1.0,
-    endlessDeckCardUids: null
-  });
-}
-
-export function startEndlessRun(selectedCardUids = [], startMajorWave = 1) {
-  const maxAllowed = Math.max(1, Number(appState.saveData?.endlessMaxMajorWave || 1));
-  const clampedStart = Math.max(1, Math.min(maxAllowed, Math.floor(Number(startMajorWave) || 1)));
-  return initializeRunSession({
-    stageId: "endless_abyss",
-    stageName: "エンドレス深淵モード",
-    majorWaves: Infinity,
-    minorWavesPerMajor: 3,
-    maxTurns: FIXED_MAX_TURNS,
-    isEndless: true,
-    startMajorWave: clampedStart,
-    goldMultiplier: 1.0,
-    cardBonusDraw: 0,
-    luckBonus: 2,
-    enemyScaleMult: 1.0,
-    endlessDeckCardUids: Array.isArray(selectedCardUids) ? selectedCardUids.slice(0, 12) : []
-  });
-}
-
-export function resumeSuspendedRun() {
-  if (!appState.saveData?.suspendedRun?.runState) return false;
-  appState.runState = JSON.parse(JSON.stringify(appState.saveData.suspendedRun.runState));
-  if (appState.runState.battleState) {
-    appState.runState.battleState.maxTurns = FIXED_MAX_TURNS;
-  }
-  return true;
-}
-
-export function getBuffUidsAssignedToAlly(allyId) {
-  const { runState } = appState;
-  if (!runState) return [];
-  const map = runState.plannedBuffTargets || {};
-  return Object.entries(map)
-    .filter(([, targetId]) => targetId === allyId)
-    .map(([uid]) => uid);
-}
-
-export function finalizeEndlessCarryoverCards(selectedUids = null) {
-  const { saveData, runState } = appState;
-  if (!saveData || !runState || !runState.isEndless) return [];
-
-  const obtained = Array.isArray(runState.runObtainedCards) ? runState.runObtainedCards : [];
-  if (obtained.length === 0) return [];
-
-  const obtainedSet = new Set(obtained.map(c => c.uid));
-  const keptUids = Array.isArray(selectedUids)
-    ? selectedUids.filter(uid => obtainedSet.has(uid)).slice(0, ENDLESS_CARRYOVER_CARD_LIMIT)
-    : [...obtained]
-        .sort((a, b) => RARITIES.indexOf(b.rarity || "N") - RARITIES.indexOf(a.rarity || "N"))
-        .slice(0, ENDLESS_CARRYOVER_CARD_LIMIT)
-        .map(c => c.uid);
-
-  const keptSet = new Set(keptUids);
-  const discardedUids = new Set(obtained.filter(c => !keptSet.has(c.uid)).map(c => c.uid));
-  if (discardedUids.size > 0) {
-    saveData.ownedCards = (saveData.ownedCards || []).filter(c => !discardedUids.has(c.uid));
-  }
-  runState.runObtainedCards = obtained.filter(c => keptSet.has(c.uid));
-  persistSaveData();
-  return runState.runObtainedCards;
-}
-
-function initializeRunSession(cfg) {
-  const { saveData } = appState;
-  const partyIds = (saveData.partyAllyIds || []).slice(0, 3);
-
-  const allies = partyIds.map(id => {
-    const m = findCharacterMaster(id);
-    if (!m) return null;
-    const tempAlly = {
-      allyId: m.id, name: m.name, element: m.element, role: m.role,
-      baseStats: { ...m.baseStats },
-      tempModifiers: { maxHp: 1, physAtk: 1, specAtk: 1, physDef: 1, specDef: 1, speed: 1 }
-    };
-    const eff = computeAllyEffectiveStats(tempAlly, []);
-    return { ...tempAlly, maxHp: eff.maxHp, currentHp: eff.maxHp };
-  }).filter(Boolean);
-
-  const majorWave = cfg.startMajorWave;
-  const minorWave = 1;
-  const enemies = generateWaveEnemies(majorWave, minorWave, cfg.minorWavesPerMajor, cfg.isEndless, cfg);
-
-  const plannedActions = {};
-  for (const ally of allies) {
-    plannedActions[ally.allyId] = {
-      skillCardUid: null,
-      fallbackAction: "basic",
-      targetEnemyUid: enemies[0]?.uid || null,
-      targetAllyId: allies[0]?.allyId || null
-    };
+function createDroppedEquipmentsHtml(droppedList = [], compact = false) {
+  if (!Array.isArray(droppedList) || droppedList.length === 0) {
+    if (compact) return "";
+    return `
+      <div class="sub-text" style="margin:0 0 10px 0; padding:6px 10px; border-radius:6px; background:rgba(15,23,42,0.55); border:1px dashed rgba(148,163,184,0.3);">
+        🎁 装備ドロップ：今回はドロップなし
+      </div>
+    `;
   }
 
-  appState.runState = {
-    stageId: cfg.stageId,
-    isEndless: cfg.isEndless,
-    goldMultiplier: cfg.goldMultiplier,
-    cardBonusDraw: cfg.cardBonusDraw,
-    luckBonus: cfg.luckBonus,
-    enemyScaleMult: cfg.enemyScaleMult,
-    endlessDeckCardUids: cfg.endlessDeckCardUids,
-    selectedBattleAllyId: allies[0]?.allyId || null,
-    earnedGold: 0,
-    totalTurnsUsed: 0,
-    runObtainedCards: [],
-    consumedCardsArchive: [],
-    plannedActions,
-    plannedBuffTargets: {},
-    battleState: {
-      stageName: cfg.stageName,
-      majorWave,
-      minorWave,
-      majorWaves: cfg.majorWaves,
-      minorWavesPerMajor: cfg.minorWavesPerMajor,
-      turn: 1,
-      maxTurns: FIXED_MAX_TURNS,
-      status: "ongoing",
-      consumeCardLimitTotal: getCurrentTurnConsumeLimit() * Math.max(1, allies.length),
-      allies,
-      enemies,
-      lastTurnFeed: [`⚔️ ${cfg.stageName} WAVE ${majorWave}-${minorWave} 開始！（制限${FIXED_MAX_TURNS}T）`],
-      logs: [{ type: "flip", text: `⚔️ WAVE ${majorWave}-${minorWave} 開始！（制限${FIXED_MAX_TURNS}T / 敵${enemies.length}体）` }]
-    }
-  };
-
-  if (cfg.isEndless) updateEndlessMaxWave(majorWave, minorWave);
-  saveData.suspendedRun = null;
-  persistSaveData();
-  return appState.runState;
+  return `
+    <div style="margin:0 0 12px 0; padding:${compact ? "8px 10px" : "10px 12px"}; border-radius:8px; background:rgba(14,116,144,0.22); border:1px solid rgba(56,189,248,0.65);">
+      <div style="font-weight:800; color:#7dd3fc; font-size:${compact ? "0.82rem" : "0.9rem"}; margin-bottom:6px;">
+        🎁 装備ドロップ獲得！（${droppedList.length}個・所持装備へ自動追加済み）
+      </div>
+      <div style="display:flex; flex-direction:column; gap:5px;">
+        ${droppedList.map(eq => {
+          const rarity = eq.rarity || "N";
+          const slotLabel = EQUIP_SLOT_LABELS?.[eq.slot] || eq.slot || "装備";
+          return `
+            <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:5px 8px; border-radius:6px; background:rgba(15,23,42,0.85); border:1px solid rgba(148,163,184,0.28);">
+              <span class="card-rarity-badge rarity-${rarity}">${rarity}</span>
+              ${getElementBadgeHtml(eq.element)}
+              <span class="socket-pill">${slotLabel}</span>
+              <strong style="color:#f8fafc; font-size:0.84rem;">${eq.name}</strong>
+              <span class="sub-text" style="margin:0; font-size:0.74rem; color:#fde047;">${formatWeaponStats(eq)}</span>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    </div>
+  `;
 }
 
-export function generateWaveEnemies(majorWave = 1, minorWave = 1, minorPerMajor = 3, isEndless = false, cfg = {}) {
-  const isBossWave = minorWave === minorPerMajor;
-  const effectiveWave = (majorWave - 1) * minorPerMajor + minorWave;
-  const stageScaleMult = Number(cfg.enemyScaleMult || appState.runState?.enemyScaleMult || 1.0);
-  const goldMult = Number(cfg.goldMultiplier || appState.runState?.goldMultiplier || 1.0);
-
-  const count = isBossWave
-    ? (isEndless ? 3 : 2 + Math.min(1, majorWave - 1))
-    : Math.min(4, 2 + Math.floor(effectiveWave / 3));
-
-  // HP・物攻・特攻・速度を1WAVEごとに急上昇（エンドレスは超急上昇）
-  let hpMult, atkMult, spdMult, defMult;
-  if (isEndless) {
-    hpMult = Math.pow(3.6, effectiveWave - 1) * Math.pow(2.2, majorWave - 1);
-    atkMult = Math.pow(2.8, effectiveWave - 1) * Math.pow(1.8, majorWave - 1);
-    spdMult = Math.pow(1.65, effectiveWave - 1);
-    defMult = Math.pow(1.55, effectiveWave - 1) * Math.pow(1.2, majorWave - 1);
-  } else {
-    hpMult = Math.pow(2.05, effectiveWave - 1) * stageScaleMult;
-    atkMult = Math.pow(1.78, effectiveWave - 1) * stageScaleMult;
-    spdMult = 1 + (effectiveWave - 1) * 0.45 + Math.pow(effectiveWave - 1, 1.35) * 0.18;
-    defMult = Math.pow(1.38, effectiveWave - 1) * stageScaleMult;
-  }
-
-  const list = [];
-  for (let i = 0; i < count; i++) {
-    const isBoss = isBossWave && i === 0;
-    const tpl = ENEMY_TEMPLATES[(effectiveWave * 2 + i) % ENEMY_TEMPLATES.length];
-    const bossHpMult = isBoss ? (isEndless ? 2.8 : 2.1) : 1.0;
-    const bossAtkMult = isBoss ? (isEndless ? 1.65 : 1.35) : 1.0;
-    const bossSpdMult = isBoss ? 1.25 : 1.0;
-
-    const maxHp = Math.max(10, Math.round((isEndless ? 210 : 160) * (tpl.hpRatio || 1) * hpMult * bossHpMult));
-    const physDef = Math.max(4, Math.round(18 * defMult * (tpl.physDefRatio || 1)));
-    let specDef = Math.max(4, Math.round(18 * defMult * (tpl.specDefRatio || 1)));
-    if (specDef === physDef) {
-      specDef += Math.max(4, Math.round(physDef * 0.3));
-    }
-
-    const goldReward = Math.round(
-      (isEndless ? 90 : 75) * Math.pow(isEndless ? 1.95 : 1.45, effectiveWave - 1) * (isBoss ? 2.3 : 1.0) * goldMult
-    );
-
-    list.push({
-      uid: `enm_${majorWave}_${minorWave}_${i}_${Math.random().toString(36).slice(2, 6)}`,
-      templateId: tpl.id,
-      name: isBoss ? `【大ボス】${tpl.name}` : `${tpl.name} Lv.${effectiveWave}`,
-      element: tpl.element,
-      isBoss,
-      maxHp,
-      currentHp: maxHp,
-      goldReward,
-      stats: {
-        physAtk: Math.max(5, Math.round((isEndless ? 40 : 32) * (tpl.physAtkRatio || 1) * atkMult * bossAtkMult)),
-        specAtk: Math.max(5, Math.round((isEndless ? 38 : 30) * (tpl.specAtkRatio || 1) * atkMult * bossAtkMult)),
-        physDef,
-        specDef,
-        speed: Math.max(5, Math.round((24 + (tpl.speedBonus || 0) + i * 3) * spdMult * bossSpdMult))
-      }
-    });
-  }
-  return list;
-}
-
-export function buildTurnOrderTimeline() {
-  const bs = appState.runState?.battleState;
-  if (!bs) return [];
-  const timeline = [];
-  for (const ally of bs.allies) {
-    if (ally.currentHp <= 0) continue;
-    const eff = computeAllyEffectiveStats(ally, getBuffUidsAssignedToAlly(ally.allyId));
-    timeline.push({ side: "ally", id: ally.allyId, name: ally.name, element: ally.element, speed: eff.speed });
-  }
-  for (const enemy of bs.enemies) {
-    if (enemy.currentHp <= 0) continue;
-    timeline.push({ side: "enemy", id: enemy.uid, name: enemy.name, element: enemy.element, speed: enemy.stats.speed });
-  }
-  timeline.sort((a, b) => b.speed - a.speed);
-  return timeline;
-}
-
-function getAllyPlannedActionInfo(ally, plan) {
-  const { saveData } = appState;
-  if (plan?.skillCardUid) {
-    const raw = saveData.ownedCards.find(c => c.uid === plan.skillCardUid);
-    const rc = resolveCard(raw);
-    if (rc && (rc.cardType === "skill_attack" || rc.cardType === "skill_heal")) {
-      return {
-        isCard: true, cardUid: rc.uid, name: rc.name, cardType: rc.cardType,
-        element: rc.element, skillCategory: rc.skillCategory,
-        targetType: rc.targetType, power: rc.power
-      };
-    }
-  }
-  if (plan?.fallbackAction === "guard") {
-    return { isCard: false, name: "防御", cardType: "guard", element: ally.element };
-  }
-  const prefersSpec = (ally.baseStats?.specAtk || 0) > (ally.baseStats?.physAtk || 0);
-  return {
-    isCard: false, name: "基本攻撃", cardType: "skill_attack", element: ally.element,
-    skillCategory: prefersSpec ? "special" : "physical",
-    targetType: "single_enemy", power: 0.7
-  };
-}
-
-export function markRunCardConsumed(cardObj) {
-  if (!appState.runState || !cardObj) return;
-  if (!Array.isArray(appState.runState.consumedCardsArchive)) appState.runState.consumedCardsArchive = [];
-  appState.runState.consumedCardsArchive.push(JSON.parse(JSON.stringify(cardObj)));
-}
-
-export function restoreConsumedRunCards() {
-  const { saveData, runState } = appState;
-  if (!saveData || !runState || !Array.isArray(runState.consumedCardsArchive)) return 0;
-  const existing = new Set((saveData.ownedCards || []).map(c => c.uid));
-  let cnt = 0;
-  for (const c of runState.consumedCardsArchive) {
-    if (!existing.has(c.uid)) {
-      saveData.ownedCards.push(c);
-      existing.add(c.uid);
-      cnt += 1;
-    }
-  }
-  runState.consumedCardsArchive = [];
-  return cnt;
-}
-
-export function executeBattleTurn() {
+export function openWavePackSelectionModal({ isFinalWave = false, onProceed }) {
   const { saveData, runState } = appState;
   const bs = runState?.battleState;
-  if (!saveData || !bs || bs.status !== "ongoing") return { outcome: "none", actionSteps: [] };
+  if (!saveData || !runState || !bs) return;
 
-  const actionSteps = [];
-  const turnFeed = [];
-  const consumedUids = new Set();
-  const allyEffMap = {};
-  const guardingAllies = new Set();
-  const savedPlans = {};
+  const drawCount = getCurrentPackDrawCount() + Number(runState.cardBonusDraw || 0);
+  const luckLevel = Number(saveData.upgrades?.luckLevel || 0) + Number(runState.luckBonus || 0);
+  const waveTitle = `WAVE ${bs.majorWave}-${bs.minorWave}`;
+  const droppedEquipments = Array.isArray(runState.lastWaveDroppedEquipments)
+    ? runState.lastWaveDroppedEquipments
+    : [];
+  const floorBonusHtml = runState.goldFloorScaling
+    ? `<span class="socket-pill" style="background:rgba(202,138,4,0.28); color:#fde047; border-color:#ca8a04;">💰 上層ゴールドボーナス ×${(1 + (bs.majorWave - 1) * 0.35).toFixed(2)}</span>`
+    : "";
 
-  for (const ally of bs.allies) {
-    if (ally.currentHp <= 0) continue;
-    const buffUids = getBuffUidsAssignedToAlly(ally.allyId);
-    const eff = computeAllyEffectiveStats(ally, buffUids);
-    allyEffMap[ally.allyId] = eff;
+  let showRates = false;
 
-    if (eff.flipTriggered && buffUids.length > 0) {
-      const desc = eff.flippedDetails.map(d => `${d.label}×${formatCompactNumber(d.mult)}`).join("/");
-      const msg = `⚡【負乗算強化】${ally.name}: ${desc}`;
-      turnFeed.push(msg);
-      bs.logs.push({ type: "flip", text: msg });
-    }
-    buffUids.forEach(uid => consumedUids.add(uid));
+  openModal(`🎉 ${waveTitle} クリア！引くカードパックを1つ選択`, (bodyEl, close) => {
+    let opened = false;
 
-    const plan = runState.plannedActions[ally.allyId] || {};
-    savedPlans[ally.allyId] = { ...plan };
-    if (plan.fallbackAction === "guard" && !plan.skillCardUid) guardingAllies.add(ally.allyId);
-    if (plan.skillCardUid) consumedUids.add(plan.skillCardUid);
-  }
+    const renderPackChoices = () => {
+      bodyEl.innerHTML = `
+        ${createDroppedEquipmentsHtml(droppedEquipments, false)}
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+          <div style="display:flex; flex-direction:column; gap:4px;">
+            <p class="sub-text" style="margin:0;">
+              ${isFinalWave ? "ステージクリア報酬！" : "次のWAVEへ進む前に、"}開封するパックを1つ選んでください（<strong>${drawCount}枚排出</strong>）。
+            </p>
+            ${floorBonusHtml ? `<div>${floorBonusHtml}</div>` : ""}
+          </div>
+          <button type="button" id="btn-toggle-pack-rates" class="btn btn-small btn-secondary">
+            ${showRates ? "排出率を閉じる" : "📊 現在の排出率を見る"}
+          </button>
+        </div>
+        ${showRates ? `<div style="margin-bottom:12px;">${createRarityRatesHtml(luckLevel)}</div>` : ""}
+        <div class="shop-packs-grid">
+          ${CARD_PACKS.map(p => `
+            <button type="button" class="btn-pick-wave-pack" data-pack-id="${p.id}"
+              style="text-align:left; padding:12px; border-radius:10px; border:2px solid ${p.color}; background:rgba(15,23,42,0.92); color:#f8fafc; cursor:pointer;">
+              <div style="font-size:1.05rem; font-weight:800; color:${p.color};">${p.icon}${p.name}</div>
+              <div style="font-size:0.78rem; color:#cbd5e1; margin-top:4px;">${p.description}</div>
+              <div style="font-size:0.75rem; color:#fde047; margin-top:6px; font-weight:700;">▶ このパックを開く (${drawCount}枚)</div>
+            </button>
+          `).join("")}
+        </div>
+      `;
 
-  const allyActionInfos = {};
-  for (const ally of bs.allies) {
-    allyActionInfos[ally.allyId] = getAllyPlannedActionInfo(ally, savedPlans[ally.allyId]);
-  }
-
-  if (consumedUids.size > 0) {
-    for (const uid of consumedUids) {
-      const obj = saveData.ownedCards.find(c => c.uid === uid);
-      if (obj) markRunCardConsumed(obj);
-    }
-    saveData.ownedCards = saveData.ownedCards.filter(c => !consumedUids.has(c.uid));
-  }
-  runState.plannedBuffTargets = {};
-  for (const ally of bs.allies) {
-    if (runState.plannedActions[ally.allyId]) {
-      runState.plannedActions[ally.allyId].skillCardUid = null;
-      runState.plannedActions[ally.allyId].fallbackAction = "basic";
-    }
-  }
-
-  const timeline = [];
-  for (const a of bs.allies) if (a.currentHp > 0) timeline.push({ side: "ally", actor: a, speed: allyEffMap[a.allyId].speed });
-  for (const e of bs.enemies) if (e.currentHp > 0) timeline.push({ side: "enemy", actor: e, speed: e.stats.speed });
-  timeline.sort((a, b) => b.speed - a.speed);
-
-  for (const entry of timeline) {
-    if (entry.actor.currentHp <= 0) continue;
-
-    if (entry.side === "ally") {
-      const ally = entry.actor;
-      const plan = savedPlans[ally.allyId] || {};
-      const act = allyActionInfos[ally.allyId];
-      const eff = allyEffMap[ally.allyId];
-
-      if (act.cardType === "guard") {
-        const msg = `🛡️ ${ally.name} は身を守っている！（被ダメージ35%軽減）`;
-        bs.logs.push({ type: "", text: msg });
-        turnFeed.push(msg);
-        actionSteps.push({
-          attackerSelector: null, targetSelector: `[data-ally-id="${ally.allyId}"]`, isEnemyAttack: false,
-          element: "water", popupText: "🛡️ 防御構え", popupType: "is-buff",
-          hpAfter: ally.currentHp, maxHp: ally.maxHp, logText: msg
-        });
-      } else if (act.cardType === "skill_heal") {
-        const aliveAllies = bs.allies.filter(a => a.currentHp > 0);
-        const targets = act.targetType === "all_allies"
-          ? aliveAllies
-          : [aliveAllies.find(a => a.allyId === plan.targetAllyId) || aliveAllies[0]].filter(Boolean);
-
-        for (const t of targets) {
-          const healAmt = calculateHealCardAmount(eff, act);
-          t.currentHp = Math.min(t.maxHp, t.currentHp + healAmt);
-          const msg = `💚 ${ally.name} の「${act.name}」▶ ${t.name} を ${formatCompactNumber(healAmt)} 回復！`;
-          bs.logs.push({ type: "heal", text: msg });
-          turnFeed.push(msg);
-          actionSteps.push({
-            attackerSelector: `[data-ally-id="${ally.allyId}"]`, targetSelector: `[data-ally-id="${t.allyId}"]`,
-            isEnemyAttack: false, element: act.element, popupText: `+${formatCompactNumber(healAmt)}HP`, popupType: "is-heal",
-            hpAfter: t.currentHp, maxHp: t.maxHp, isDeadAfter: false, logText: msg
-          });
-        }
-      } else {
-        const aliveEnemies = bs.enemies.filter(e => e.currentHp > 0);
-        if (aliveEnemies.length === 0) break;
-        const targets = act.targetType === "all_enemies"
-          ? aliveEnemies
-          : [aliveEnemies.find(e => e.uid === plan.targetEnemyUid) || aliveEnemies[0]];
-        const atkElem = act.element && act.element !== "none" ? act.element : ally.element;
-
-        for (const enemy of targets) {
-          const elemMult = getElementMultiplier(atkElem, enemy.element);
-          const dmgRes = calculateSkillCardDamage(eff, act, enemy.stats, elemMult);
-
-          if (dmgRes.isEnemyHeal) {
-            enemy.currentHp = Math.min(enemy.maxHp, enemy.currentHp + dmgRes.healAmount);
-            const msg = `💚【攻撃力マイナス反転】${ally.name} の「${act.name}」▶ ${enemy.name} が ${formatCompactNumber(dmgRes.healAmount)} 回復！`;
-            bs.logs.push({ type: "heal", text: msg });
-            turnFeed.push(msg);
-            actionSteps.push({
-              attackerSelector: `[data-ally-id="${ally.allyId}"]`, targetSelector: `[data-unit-uid="${enemy.uid}"]`,
-              isEnemyAttack: false, element: atkElem, popupText: `+${formatCompactNumber(dmgRes.healAmount)} (敵回復!)`, popupType: "is-heal",
-              hpAfter: enemy.currentHp, maxHp: enemy.maxHp, isDeadAfter: false, logText: msg
-            });
-          } else {
-            enemy.currentHp = Math.max(0, enemy.currentHp - dmgRes.damage);
-            const msg = `⚔️ ${ally.name} の「${act.name}」▶ ${enemy.name} に ${formatCompactNumber(dmgRes.damage)} ダメージ！${dmgRes.isCrit ? "（弱点！）" : ""}`;
-            bs.logs.push({ type: "", text: msg });
-            turnFeed.push(msg);
-            actionSteps.push({
-              attackerSelector: `[data-ally-id="${ally.allyId}"]`, targetSelector: `[data-unit-uid="${enemy.uid}"]`,
-              isEnemyAttack: false, element: atkElem,
-              popupText: `${dmgRes.isCrit ? "💥" : "-"}${formatCompactNumber(dmgRes.damage)}`,
-              popupType: dmgRes.isCrit ? "is-crit" : "is-damage",
-              hpAfter: enemy.currentHp, maxHp: enemy.maxHp, isDeadAfter: enemy.currentHp <= 0, logText: msg
-            });
-          }
-        }
-      }
-    } else {
-      const enemy = entry.actor;
-      const aliveAllies = bs.allies.filter(a => a.currentHp > 0);
-      if (aliveAllies.length === 0) break;
-
-      const front = aliveAllies.filter(a => !getRoleMaster(a.role).isBacklineProtected);
-      const pool = front.length > 0 ? front : aliveAllies;
-      const target = pool[Math.floor(Math.random() * pool.length)];
-      const tEff = allyEffMap[target.allyId] || computeAllyEffectiveStats(target, []);
-
-      const useSpec = enemy.stats.specAtk > enemy.stats.physAtk;
-      const eAtk = useSpec ? enemy.stats.specAtk : enemy.stats.physAtk;
-      const aDef = useSpec ? tEff.specDef : tEff.physDef;
-      const elemMult = getElementMultiplier(enemy.element, target.element);
-      const guardMult = guardingAllies.has(target.allyId) ? 0.65 : 1.0;
-      const dmg = Math.max(4, Math.round((eAtk * (enemy.isBoss ? 1.15 : 1.0) - aDef * 0.42) * elemMult * guardMult));
-
-      target.currentHp = Math.max(0, target.currentHp - dmg);
-      const msg = `🔥 ${enemy.name} の攻撃 ▶ ${target.name} に ${formatCompactNumber(dmg)} ダメージ！${guardMult < 1 ? "（防御軽減）" : ""}`;
-      bs.logs.push({ type: "enemy", text: msg });
-      turnFeed.push(msg);
-      actionSteps.push({
-        attackerSelector: `[data-unit-uid="${enemy.uid}"]`, targetSelector: `[data-ally-id="${target.allyId}"]`,
-        isEnemyAttack: true, element: enemy.element, popupText: `-${formatCompactNumber(dmg)}`, popupType: "is-damage",
-        hpAfter: target.currentHp, maxHp: target.maxHp, isDeadAfter: target.currentHp <= 0, logText: msg
+      bodyEl.querySelector("#btn-toggle-pack-rates")?.addEventListener("click", () => {
+        showRates = !showRates;
+        renderPackChoices();
       });
-    }
-  }
 
-  bs.lastTurnFeed = turnFeed.length > 0 ? turnFeed : ["行動なし"];
-  bs.turn += 1;
-  runState.totalTurnsUsed = (runState.totalTurnsUsed || 0) + 1;
+      bodyEl.querySelectorAll(".btn-pick-wave-pack").forEach(btn => {
+        btn.addEventListener("click", () => {
+          if (opened) return;
+          opened = true;
+          const packId = btn.dataset.packId;
+          const packInfo = CARD_PACKS.find(p => p.id === packId);
+          const drawn = openCardPack(packId, drawCount, { luckLevel });
 
-  const allEnemiesDead = bs.enemies.every(e => e.currentHp <= 0);
-  const allAlliesDead = bs.allies.every(a => a.currentHp <= 0);
+          for (const c of drawn) {
+            saveData.ownedCards.push(c);
+            if (!Array.isArray(runState.runObtainedCards)) runState.runObtainedCards = [];
+            runState.runObtainedCards.push(c);
+            // エンドレス中も新しく引いた消費系カードをそのまま手札で使用可能にする
+            if (runState.isEndless && Array.isArray(runState.endlessDeckCardUids)) {
+              runState.endlessDeckCardUids.push(c.uid);
+            }
+          }
+          persistSaveData();
 
-  let outcome = "ongoing";
-  if (allEnemiesDead) {
-    bs.status = "victory";
-    const waveGold = bs.enemies.reduce((s, e) => s + (e.goldReward || 60), 0);
-    saveData.gold = Number(saveData.gold || 0) + waveGold;
-    runState.earnedGold = Number(runState.earnedGold || 0) + waveGold;
-    outcome = "wave_victory";
-  } else if (allAlliesDead || bs.turn > bs.maxTurns) {
-    bs.status = "defeat";
-    outcome = bs.turn > bs.maxTurns && !allAlliesDead ? "turn_limit_over" : "defeat";
-  }
+          bodyEl.innerHTML = `
+            ${createDroppedEquipmentsHtml(droppedEquipments, true)}
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+              <h4 style="margin:0; color:${packInfo?.color || "#fff"};">${packInfo?.icon || "🎁"} ${packInfo?.name || "パック"} 開封結果！（${drawn.length}枚）</h4>
+              <span class="sub-text" style="margin:0; font-size:0.74rem;">カードクリックで詳細表示</span>
+            </div>
+            <div id="wave-pack-drawn-grid" class="card-grid" style="max-height:400px; overflow-y:auto; margin-bottom:14px;"></div>
+            <div style="text-align:right;">
+              <button type="button" id="btn-wave-pack-continue" class="btn btn-primary">
+                ${isFinalWave ? "✨ 報酬を受け取ってリザルトへ" : "▶ 次のWAVEへ進む（死亡キャラ復活）"}
+              </button>
+            </div>
+          `;
+          const grid = bodyEl.querySelector("#wave-pack-drawn-grid");
+          for (const c of drawn) {
+            const cardEl = createCardElement(c, { statusLabel: "GET!" });
+            cardEl.style.cursor = "pointer";
+            cardEl.title = "クリックで詳細（物理/特殊・単体/全体など）を表示";
+            cardEl.addEventListener("click", () => openCardDetailModal(c));
+            grid.appendChild(cardEl);
+          }
 
-  persistSaveData();
-  return { outcome, actionSteps };
+          bodyEl.querySelector("#btn-wave-pack-continue")?.addEventListener("click", () => {
+            close();
+            if (typeof onProceed === "function") onProceed();
+          });
+        });
+      });
+    };
+
+    renderPackChoices();
+  });
 }
 
-export function isFinalStageWave() {
-  const bs = appState.runState?.battleState;
-  if (!bs || appState.runState?.isEndless) return false;
-  return bs.majorWave >= bs.majorWaves && bs.minorWave >= bs.minorWavesPerMajor;
-}
+export function openEndlessCarryoverModal(titleLabel, onDone) {
+  const { saveData, runState } = appState;
+  const ownedSet = new Set((saveData?.ownedCards || []).map(c => c.uid));
+  // 戦闘で消費されず手元に残っている獲得カードのみ表示
+  const obtained = (Array.isArray(runState?.runObtainedCards) ? runState.runObtainedCards : [])
+    .filter(c => ownedSet.has(c.uid));
+  const droppedEquipCount = Array.isArray(runState?.runObtainedEquipments)
+    ? runState.runObtainedEquipments.length
+    : 0;
 
-export function advanceToNextWave() {
-  const { runState } = appState;
-  const bs = runState?.battleState;
-  if (!bs) return;
-
-  if (bs.minorWave < bs.minorWavesPerMajor) {
-    bs.minorWave += 1;
-  } else {
-    bs.majorWave += 1;
-    bs.minorWave = 1;
+  if (obtained.length === 0) {
+    if (typeof onDone === "function") onDone();
+    return;
   }
 
-  if (runState.isEndless) {
-    updateEndlessMaxWave(bs.majorWave, bs.minorWave);
-  }
+  const selectedUids = new Set();
 
-  bs.turn = 1;
-  bs.maxTurns = FIXED_MAX_TURNS;
-  bs.status = "ongoing";
-  bs.enemies = generateWaveEnemies(bs.majorWave, bs.minorWave, bs.minorWavesPerMajor, runState.isEndless);
+  openModal(`${titleLabel}（持ち帰り上限 ${ENDLESS_CARRYOVER_CARD_LIMIT} 枚）`, (bodyEl, close) => {
+    const renderPicker = () => {
+      bodyEl.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px; padding:10px; background:rgba(15,23,42,0.8); border-radius:8px; border:1px solid #38bdf8;">
+          <div>
+            <strong>持ち帰り選択中: <span style="color:#fde047; font-size:1.2rem;">${selectedUids.size}</span> / ${ENDLESS_CARRYOVER_CARD_LIMIT} 枚</strong>
+            ${droppedEquipCount > 0 ? `<div class="sub-text" style="margin:2px 0 0 0; color:#7dd3fc;">※ ドロップ装備（${droppedEquipCount}個）は上限外でそのまま保持されます。</div>` : ""}
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button type="button" id="btn-co-clear" class="btn btn-small btn-secondary">クリア</button>
+            <button type="button" id="btn-co-confirm" class="btn btn-primary">✓ この選択で終了する</button>
+          </div>
+        </div>
+        <div id="co-card-grid" class="card-grid" style="max-height:420px; overflow-y:auto;"></div>
+      `;
 
-  for (const ally of bs.allies) {
-    const eff = computeAllyEffectiveStats(ally, []);
-    ally.maxHp = eff.maxHp;
-    if (ally.currentHp <= 0) {
-      ally.currentHp = Math.max(1, Math.round(ally.maxHp * 0.5));
-      bs.logs.push({ type: "heal", text: `✨ WAVEクリアの加護で ${ally.name} が復活！（HP: ${formatCompactNumber(ally.currentHp)}/${formatCompactNumber(ally.maxHp)}）` });
-    } else {
-      ally.currentHp = Math.min(ally.maxHp, ally.currentHp + Math.round(ally.maxHp * 0.25));
-    }
-    if (runState.plannedActions[ally.allyId]) {
-      runState.plannedActions[ally.allyId].targetEnemyUid = bs.enemies[0]?.uid || null;
-      runState.plannedActions[ally.allyId].skillCardUid = null;
-      runState.plannedActions[ally.allyId].fallbackAction = "basic";
-    }
-  }
-  runState.plannedBuffTargets = {};
+      const grid = bodyEl.querySelector("#co-card-grid");
+      for (const c of obtained) {
+        const picked = selectedUids.has(c.uid);
+        const wrap = document.createElement("div");
 
-  bs.logs.push({ type: "flip", text: `⚔️ WAVE ${bs.majorWave}-${bs.minorWave} 開始！（制限${FIXED_MAX_TURNS}T / 敵${bs.enemies.length}体）` });
-  persistSaveData();
+        const cardEl = createCardElement(c, { statusLabel: picked ? "持ち帰り選択 ✓" : "" });
+        cardEl.style.cursor = "pointer";
+        if (picked) cardEl.style.outline = "3px solid #facc15";
+        cardEl.addEventListener("click", () => {
+          if (selectedUids.has(c.uid)) {
+            selectedUids.delete(c.uid);
+          } else {
+            if (selectedUids.size >= ENDLESS_CARRYOVER_CARD_LIMIT) {
+              alert(`持ち帰れるカードは最大 ${ENDLESS_CARRYOVER_CARD_LIMIT} 枚までです。`);
+              return;
+            }
+            selectedUids.add(c.uid);
+          }
+          renderPicker();
+        });
+        wrap.appendChild(cardEl);
+
+        const detailBtn = document.createElement("button");
+        detailBtn.type = "button";
+        detailBtn.className = "btn btn-small btn-secondary";
+        detailBtn.style.cssText = "width:100%; margin-top:4px; padding:2px 6px; font-size:0.7rem;";
+        detailBtn.textContent = "🔍 詳細";
+        detailBtn.addEventListener("click", e => {
+          e.stopPropagation();
+          openCardDetailModal(c);
+        });
+        wrap.appendChild(detailBtn);
+
+        grid.appendChild(wrap);
+      }
+
+      bodyEl.querySelector("#btn-co-clear")?.addEventListener("click", () => {
+        selectedUids.clear();
+        renderPicker();
+      });
+      bodyEl.querySelector("#btn-co-confirm")?.addEventListener("click", () => {
+        finalizeEndlessCarryoverCards(Array.from(selectedUids));
+        close();
+        if (typeof onDone === "function") onDone();
+      });
+    };
+
+    renderPicker();
+  });
 }

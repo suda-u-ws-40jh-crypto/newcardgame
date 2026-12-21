@@ -1,6 +1,5 @@
 // ==========================================
-// js/ui/view_home.js : 旧3カラム拠点UI × 現行仕様完全統合
-// 左：中断/エンドレス/ステージ ｜ 中央上：編成＆装備 ｜ 中央下：常設ショップ ｜ 右：解放・合成・10枚倉庫
+// js/ui/view_home.js : 旧3カラム拠点UI × 拡充検索 × 合成揃い上位表示 × カード詳細確認
 // ==========================================
 
 import {
@@ -14,7 +13,7 @@ import { getFusionCost, buildFusedCardInstance, executeCardFusion } from "../cor
 import {
   syncGlobalHeaderStats, getElementBadgeHtml, getRoleBadgeHtml, createCardElement,
   groupCardsIntoStacks, paginateItems, filterCardStacks, renderPartyGearEditor,
-  openModal, openRarityRatesModal
+  openModal, openRarityRatesModal, openCardDetailModal
 } from "./components.js";
 import { renderShopPanel } from "./view_shop.js";
 
@@ -25,6 +24,12 @@ const warehouseState = {
   element: "all",
   plusStat: "all",
   minusStat: "all",
+  minusType: "all",
+  skillCategory: "all",
+  targetType: "all",
+  fusionFilter: "all",
+  dupOnly: false,
+  sortBy: "default",
   equipFilter: "ALL",
   page: 1
 };
@@ -32,6 +37,39 @@ const warehouseState = {
 let selectedFusionBaseUid = null;
 let selectedFusionMatUid = null;
 let latestHomeCallbacks = {};
+
+function getCardDupKey(cardInst) {
+  const rc = resolveCard(cardInst);
+  if (!rc) return cardInst.uid;
+  return `${rc.cardType}|${rc.name}|${rc.rarity}|${rc.element}`;
+}
+
+function buildDuplicateGroups(cards = []) {
+  const map = new Map();
+  for (const c of cards) {
+    const rc = resolveCard(c);
+    if (!rc) continue;
+    const key = getCardDupKey(c);
+    if (!map.has(key)) map.set(key, { key, rep: rc, items: [] });
+    map.get(key).items.push(c);
+  }
+  const counts = new Map();
+  const readyGroups = [];
+  for (const [key, g] of map.entries()) {
+    counts.set(key, g.items.length);
+    if (g.items.length >= 2) {
+      g.items.sort((a, b) => Number(resolveCard(b)?.fusionCount || 0) - Number(resolveCard(a)?.fusionCount || 0));
+      g.rep = resolveCard(g.items[0]);
+      readyGroups.push(g);
+    }
+  }
+  readyGroups.sort((a, b) =>
+    b.items.length - a.items.length ||
+    RARITIES.indexOf(b.rep.rarity) - RARITIES.indexOf(a.rep.rarity) ||
+    Number(b.rep.fusionCount || 0) - Number(a.rep.fusionCount || 0)
+  );
+  return { counts, readyGroups };
+}
 
 export function renderHomeScreen(callbacks = {}) {
   latestHomeCallbacks = { ...latestHomeCallbacks, ...callbacks };
@@ -45,7 +83,6 @@ export function renderHomeScreen(callbacks = {}) {
   const screenHome = document.getElementById("screen-home");
   if (!screenHome) return;
 
-  // キーワード検索中のカーソル位置を退避
   const activeEl = document.activeElement;
   const restoreWhFocus = activeEl?.id === "wh-search-keyword"
     ? { start: activeEl.selectionStart, end: activeEl.selectionEnd }
@@ -84,12 +121,10 @@ export function renderHomeScreen(callbacks = {}) {
   }
 
   const fusionCandidates = ownedCards.filter(c => !equippedSet.has(c.uid));
+  const { counts: dupCounts, readyGroups } = buildDuplicateGroups(fusionCandidates);
+
   const baseCardInst = fusionCandidates.find(c => c.uid === selectedFusionBaseUid) || null;
   const matCardInst = fusionCandidates.find(c => c.uid === selectedFusionMatUid) || null;
-  const validMatCandidates = baseCardInst
-    ? fusionCandidates.filter(c => c.uid !== selectedFusionBaseUid && c.cardType === baseCardInst.cardType)
-    : fusionCandidates.filter(c => c.uid !== selectedFusionBaseUid);
-
   if (baseCardInst && matCardInst && baseCardInst.cardType !== matCardInst.cardType) {
     selectedFusionMatUid = null;
   }
@@ -99,17 +134,58 @@ export function renderHomeScreen(callbacks = {}) {
     : null;
   const fusionCost = baseCardInst ? getFusionCost(baseCardInst) : 0;
 
-  const formatOptLabel = c => {
+  const formatOptLabel = (c, prefix = "") => {
     const rc = resolveCard(c);
     if (!rc) return c.uid;
     const plus = rc.fusionCount > 0 ? `+${rc.fusionCount}` : "";
     const typeName = CARD_TYPE_LABELS[rc.cardType] || rc.cardType;
-    return `[${rc.rarity}/${typeName}] ${rc.name}${plus}`;
+    return `${prefix}[${rc.rarity}/${typeName}] ${rc.name}${plus}`;
   };
+
+  // ベース候補：揃っているカード（2枚以上）を最上部にまとめる
+  const basePool = fusionCandidates.filter(c => c.uid !== selectedFusionMatUid);
+  const baseReady = basePool.filter(c => (dupCounts.get(getCardDupKey(c)) || 0) >= 2)
+    .sort((a, b) =>
+      (dupCounts.get(getCardDupKey(b)) || 0) - (dupCounts.get(getCardDupKey(a)) || 0) ||
+      RARITIES.indexOf(resolveCard(b)?.rarity) - RARITIES.indexOf(resolveCard(a)?.rarity)
+    );
+  const baseSingle = basePool.filter(c => (dupCounts.get(getCardDupKey(c)) || 0) < 2);
+
+  // 素材候補：ベースと同一カードを最上部、次にその他の同種別カード
+  const validMatPool = baseCardInst
+    ? fusionCandidates.filter(c => c.uid !== selectedFusionBaseUid && c.cardType === baseCardInst.cardType)
+    : fusionCandidates.filter(c => c.uid !== selectedFusionBaseUid);
+  const baseDupKey = baseCardInst ? getCardDupKey(baseCardInst) : null;
+  const matExact = baseDupKey ? validMatPool.filter(c => getCardDupKey(c) === baseDupKey) : [];
+  const matOthers = validMatPool.filter(c => !baseDupKey || getCardDupKey(c) !== baseDupKey);
+
+  const readyShelfHtml = readyGroups.length > 0
+    ? `
+      <div class="fusion-ready-shelf">
+        <div style="font-size:0.74rem; font-weight:800; color:#fde047; margin-bottom:4px;">
+          ★ すでに揃っているカード（${readyGroups.length}種・クリックで自動セット）
+        </div>
+        <div class="fusion-ready-list">
+          ${readyGroups.map(g => {
+            const rc = g.rep;
+            const hiUid = g.items[0].uid;
+            const loUid = g.items[g.items.length - 1].uid;
+            const isPicked = selectedFusionBaseUid === hiUid && selectedFusionMatUid === loUid;
+            return `
+              <button type="button" class="fusion-ready-item ${isPicked ? "is-picked" : ""}" data-hi="${hiUid}" data-lo="${loUid}">
+                <span class="card-rarity-badge rarity-${rc.rarity}" style="font-size:0.65rem;">${rc.rarity}</span>
+                <span class="fusion-ready-name">${getElementBadgeHtml(rc.element)} ${rc.name}${rc.fusionCount > 0 ? `+${rc.fusionCount}` : ""}</span>
+                <span class="card-stack-badge">×${g.items.length}</span>
+              </button>
+            `;
+          }).join("")}
+        </div>
+      </div>
+    `
+    : `<p class="sub-text" style="margin:2px 0 6px 0;">現在、同じ名前・レア度で2枚以上揃っている未装備カードはありません（異種同タイプ同士での合成は可能です）。</p>`;
 
   root.innerHTML = `
     <div class="home-workspace">
-      <!-- 1. 左端：中断再開・エンドレス・ステージ一覧・強化サマリー -->
       <aside class="home-left-col">
         ${hasSuspended ? `
           <div class="panel suspended-panel">
@@ -143,7 +219,9 @@ export function renderHomeScreen(callbacks = {}) {
               const isFarm = st.category !== "normal";
               const farmStyle = st.category === "farm_gold"
                 ? "background:rgba(202,138,4,0.28); color:#fde047; border-color:#ca8a04;"
-                : "background:rgba(124,58,237,0.28); color:#ddd6fe; border-color:#7c3aed;";
+                : st.category === "farm_equip"
+                  ? "background:rgba(14,165,233,0.28); color:#7dd3fc; border-color:#38bdf8;"
+                  : "background:rgba(124,58,237,0.28); color:#ddd6fe; border-color:#7c3aed;";
               return `
                 <div class="detail-chip" style="margin:0; ${isFarm ? "border-color:rgba(250,204,21,0.45);" : ""}">
                   <div style="display:flex; justify-content:space-between; align-items:center; gap:4px; flex-wrap:wrap;">
@@ -154,7 +232,7 @@ export function renderHomeScreen(callbacks = {}) {
                     </div>
                   </div>
                   <div style="margin:5px 0; display:flex; gap:4px; flex-wrap:wrap;">
-                    <span class="socket-pill">WAVE ${st.majorWaves}-${st.minorWavesPerMajor}</span>
+                    <span class="socket-pill">WAVE ${st.majorWaves === Infinity ? "∞" : `${st.majorWaves}-${st.minorWavesPerMajor}`}</span>
                     <span class="socket-pill" style="background:rgba(56,189,248,0.2); color:#7dd3fc;">⏳ 制限${st.maxTurns}T</span>
                   </div>
                   <p class="sub-text" style="font-size:0.74rem; margin-bottom:7px;">${st.description}</p>
@@ -181,7 +259,6 @@ export function renderHomeScreen(callbacks = {}) {
         </div>
       </aside>
 
-      <!-- 2. 中央エリア：上（パーティー編成＆装備）＋ 下（常設ショップ） -->
       <section class="home-center-col">
         <div class="panel home-center-top">
           <div class="section-header">
@@ -228,7 +305,6 @@ export function renderHomeScreen(callbacks = {}) {
         <div class="panel home-center-bottom" id="home-shop-panel"></div>
       </section>
 
-      <!-- 3. 右側：キャラ解放 ＋ カード合成 ＋ 10枚ページング倉庫 -->
       <aside class="home-right-col">
         <div class="panel">
           <div class="section-header">
@@ -259,27 +335,35 @@ export function renderHomeScreen(callbacks = {}) {
           <div class="section-header">
             <div>
               <h3>⚗️ カード合成（レア度据え置き・+強化）</h3>
-              <p class="sub-text" style="margin:0;">同種別の未装備カード2枚でベースを強化します</p>
+              <p class="sub-text" style="margin:0;">揃っているカード（2枚以上）を最上部に表示しています</p>
             </div>
           </div>
+
+          ${readyShelfHtml}
 
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:6px;">
             <div>
               <label class="sub-text" style="display:block; font-size:0.72rem;">ベースカード（強化対象）</label>
               <select id="select-fusion-base" class="home-select">
                 <option value="">-- 選択してください --</option>
-                ${fusionCandidates.filter(c => c.uid !== selectedFusionMatUid).map(c =>
+                ${baseReady.length > 0 ? `<optgroup label="★ すでに揃っているカード（2枚以上）">${baseReady.map(c =>
+                  `<option value="${c.uid}" ${c.uid === selectedFusionBaseUid ? "selected" : ""}>${formatOptLabel(c, `★×${dupCounts.get(getCardDupKey(c))} `)}</option>`
+                ).join("")}</optgroup>` : ""}
+                ${baseSingle.length > 0 ? `<optgroup label="その他（1枚のみ）">${baseSingle.map(c =>
                   `<option value="${c.uid}" ${c.uid === selectedFusionBaseUid ? "selected" : ""}>${formatOptLabel(c)}</option>`
-                ).join("")}
+                ).join("")}</optgroup>` : ""}
               </select>
             </div>
             <div>
               <label class="sub-text" style="display:block; font-size:0.72rem;">素材カード（同種別・消費）</label>
               <select id="select-fusion-material" class="home-select">
                 <option value="">-- 選択してください --</option>
-                ${validMatCandidates.map(c =>
+                ${matExact.length > 0 ? `<optgroup label="★ ベースと同一カード">${matExact.map(c =>
+                  `<option value="${c.uid}" ${c.uid === selectedFusionMatUid ? "selected" : ""}>${formatOptLabel(c, "★同一 ")}</option>`
+                ).join("")}</optgroup>` : ""}
+                ${matOthers.length > 0 ? `<optgroup label="${baseCardInst ? "その他の同種別カード" : "カード一覧"}">${matOthers.map(c =>
                   `<option value="${c.uid}" ${c.uid === selectedFusionMatUid ? "selected" : ""}>${formatOptLabel(c)}</option>`
-                ).join("")}
+                ).join("")}</optgroup>` : ""}
               </select>
             </div>
           </div>
@@ -297,8 +381,8 @@ export function renderHomeScreen(callbacks = {}) {
         <div class="panel">
           <div class="section-header">
             <div>
-              <h3>📦 カード倉庫（10枚ページング＆重ね表示）</h3>
-              <p class="sub-text" style="margin:0;">同一カードはまとめて表示されます</p>
+              <h3>📦 カード倉庫（10枚ページング＆詳細確認）</h3>
+              <p class="sub-text" style="margin:0;">カードをクリックすると物理/特殊・単体/全体などの詳細を表示</p>
             </div>
             <span class="socket-pill">総所持：${ownedCards.length} 枚</span>
           </div>
@@ -312,7 +396,7 @@ export function renderHomeScreen(callbacks = {}) {
           </div>
 
           <div class="card-filter-toolbar" style="margin-bottom:8px;">
-            <input type="text" id="wh-search-keyword" placeholder="🔍 検索..." value="${warehouseState.keyword}" style="flex:1; min-width:95px;" />
+            <input type="text" id="wh-search-keyword" placeholder="🔍 名前・物理/特殊・全体・効果検索..." value="${warehouseState.keyword}" style="flex:1; min-width:120px;" />
             <select id="wh-search-type">
               <option value="all">種別:全て</option>
               ${Object.entries(CARD_TYPE_LABELS).map(([k, v]) =>
@@ -328,8 +412,21 @@ export function renderHomeScreen(callbacks = {}) {
               <option value="dark" ${warehouseState.element === "dark" ? "selected" : ""}>闇</option>
               <option value="none" ${warehouseState.element === "none" ? "selected" : ""}>無</option>
             </select>
+            <select id="wh-search-cat">
+              <option value="all" ${warehouseState.skillCategory === "all" ? "selected" : ""}>区分:全て</option>
+              <option value="physical" ${warehouseState.skillCategory === "physical" ? "selected" : ""}>⚔️ 物理</option>
+              <option value="special" ${warehouseState.skillCategory === "special" ? "selected" : ""}>✨ 特殊</option>
+              <option value="heal" ${warehouseState.skillCategory === "heal" ? "selected" : ""}>💚 回復</option>
+            </select>
+            <select id="wh-search-tgt">
+              <option value="all" ${warehouseState.targetType === "all" ? "selected" : ""}>対象:全て</option>
+              <option value="single_enemy" ${warehouseState.targetType === "single_enemy" ? "selected" : ""}>🎯 敵単体</option>
+              <option value="all_enemies" ${warehouseState.targetType === "all_enemies" ? "selected" : ""}>💥 敵全体</option>
+              <option value="ally" ${warehouseState.targetType === "ally" ? "selected" : ""}>💚 味方単体</option>
+              <option value="all_allies" ${warehouseState.targetType === "all_allies" ? "selected" : ""}>💖 味方全体</option>
+            </select>
             <select id="wh-search-plus">
-              <option value="all">＋効果:全て</option>
+              <option value="all">▲＋効果:全て</option>
               <option value="maxHp" ${warehouseState.plusStat === "maxHp" ? "selected" : ""}>HP</option>
               <option value="physAtk" ${warehouseState.plusStat === "physAtk" ? "selected" : ""}>物攻</option>
               <option value="specAtk" ${warehouseState.plusStat === "specAtk" ? "selected" : ""}>特攻</option>
@@ -338,21 +435,42 @@ export function renderHomeScreen(callbacks = {}) {
               <option value="speed" ${warehouseState.plusStat === "speed" ? "selected" : ""}>速度</option>
             </select>
             <select id="wh-search-minus">
-              <option value="all">－効果:全て</option>
+              <option value="all">▼－効果:全て</option>
               <option value="maxHp" ${warehouseState.minusStat === "maxHp" ? "selected" : ""}>HP</option>
               <option value="physAtk" ${warehouseState.minusStat === "physAtk" ? "selected" : ""}>物攻</option>
               <option value="specAtk" ${warehouseState.minusStat === "specAtk" ? "selected" : ""}>特攻</option>
               <option value="physDef" ${warehouseState.minusStat === "physDef" ? "selected" : ""}>物防</option>
               <option value="specDef" ${warehouseState.minusStat === "specDef" ? "selected" : ""}>特防</option>
               <option value="speed" ${warehouseState.minusStat === "speed" ? "selected" : ""}>速度</option>
-              <option value="percent" ${warehouseState.minusStat === "percent" ? "selected" : ""}>割合(%)</option>
-              <option value="mult" ${warehouseState.minusStat === "mult" ? "selected" : ""}>負乗算</option>
+            </select>
+            <select id="wh-search-mtype">
+              <option value="all" ${warehouseState.minusType === "all" ? "selected" : ""}>▼種別:全て</option>
+              <option value="percent" ${warehouseState.minusType === "percent" ? "selected" : ""}>割合(%)</option>
+              <option value="small_mult" ${warehouseState.minusType === "small_mult" ? "selected" : ""}>小数負乗算</option>
+              <option value="large_mult" ${warehouseState.minusType === "large_mult" ? "selected" : ""}>1超負乗算</option>
+              <option value="none" ${warehouseState.minusType === "none" ? "selected" : ""}>なし</option>
+            </select>
+            <select id="wh-search-fusion">
+              <option value="all" ${warehouseState.fusionFilter === "all" ? "selected" : ""}>強化:全て</option>
+              <option value="fused" ${warehouseState.fusionFilter === "fused" ? "selected" : ""}>+強化済</option>
+              <option value="unfused" ${warehouseState.fusionFilter === "unfused" ? "selected" : ""}>未強化(+0)</option>
+            </select>
+            <select id="wh-search-sort">
+              <option value="default" ${warehouseState.sortBy === "default" ? "selected" : ""}>並替:標準</option>
+              <option value="rarity_desc" ${warehouseState.sortBy === "rarity_desc" ? "selected" : ""}>レア度高→低</option>
+              <option value="rarity_asc" ${warehouseState.sortBy === "rarity_asc" ? "selected" : ""}>レア度低→高</option>
+              <option value="fusion_desc" ${warehouseState.sortBy === "fusion_desc" ? "selected" : ""}>+強化値順</option>
+              <option value="count_desc" ${warehouseState.sortBy === "count_desc" ? "selected" : ""}>所持枚数順</option>
+              <option value="name_asc" ${warehouseState.sortBy === "name_asc" ? "selected" : ""}>名前順</option>
             </select>
             <select id="select-wh-equip-filter">
               <option value="ALL" ${warehouseState.equipFilter === "ALL" ? "selected" : ""}>すべて表示</option>
               <option value="UNEQUIPPED" ${warehouseState.equipFilter === "UNEQUIPPED" ? "selected" : ""}>未装備のみ</option>
               <option value="EQUIPPED" ${warehouseState.equipFilter === "EQUIPPED" ? "selected" : ""}>装備中のみ</option>
             </select>
+            <label style="display:inline-flex; align-items:center; gap:3px; font-size:0.72rem; color:#fde047;">
+              <input type="checkbox" id="wh-search-dup" ${warehouseState.dupOnly ? "checked" : ""} />揃い(2枚+)
+            </label>
             <button type="button" id="wh-search-reset" class="btn btn-small btn-secondary">解除</button>
           </div>
 
@@ -366,21 +484,18 @@ export function renderHomeScreen(callbacks = {}) {
     </div>
   `;
 
-  // 装備＆カード枠エディタ
   renderPartyGearEditor(root.querySelector("#home-party-gear-editor"), partyAllies, () => renderHomeScreen(), {
     allowRemoveFromParty: true
   });
 
-  // 常設ショップ
   renderShopPanel(root.querySelector("#home-shop-panel"), {
     onChanged: () => renderHomeScreen()
   });
 
-  // 合成プレビュー
   const fusionPreviewArea = root.querySelector("#home-fusion-preview-area");
   if (fusionPreviewArea) {
     if (!baseCardInst) {
-      fusionPreviewArea.innerHTML = `<p class="sub-text" style="text-align:center; padding:8px 0;">倉庫の「ベース」「素材」またはプルダウンからカードを選択してください。</p>`;
+      fusionPreviewArea.innerHTML = `<p class="sub-text" style="text-align:center; padding:6px 0;">上の揃いリスト／プルダウン／倉庫ボタンから選択してください。</p>`;
     } else {
       fusionPreviewArea.innerHTML = `
         <div class="fusion-mini-grid">
@@ -393,10 +508,17 @@ export function renderHomeScreen(callbacks = {}) {
           </div>
         </div>
       `;
-      fusionPreviewArea.querySelector("#fusion-before-slot").appendChild(createCardElement(baseCardInst));
+      const beforeEl = createCardElement(baseCardInst);
+      beforeEl.style.cursor = "pointer";
+      beforeEl.addEventListener("click", () => openCardDetailModal(baseCardInst));
+      fusionPreviewArea.querySelector("#fusion-before-slot").appendChild(beforeEl);
+
       const afterSlot = fusionPreviewArea.querySelector("#fusion-after-slot");
       if (previewFusedInst) {
-        afterSlot.appendChild(createCardElement(previewFusedInst));
+        const afterEl = createCardElement(previewFusedInst);
+        afterEl.style.cursor = "pointer";
+        afterEl.addEventListener("click", () => openCardDetailModal(previewFusedInst));
+        afterSlot.appendChild(afterEl);
       } else {
         const msg = document.createElement("div");
         msg.className = "sub-text";
@@ -407,10 +529,8 @@ export function renderHomeScreen(callbacks = {}) {
     }
   }
 
-  // 倉庫（10枚ページング＋重ね表示）
   renderWarehouseGrid(root, equippedSet);
 
-  // フォーカス復元
   if (restoreWhFocus) {
     const input = root.querySelector("#wh-search-keyword");
     if (input) {
@@ -419,7 +539,7 @@ export function renderHomeScreen(callbacks = {}) {
     }
   }
 
-  // --- イベントバインド ---
+  // --- イベント ---
   root.querySelector("#btn-home-resume")?.addEventListener("click", () => latestHomeCallbacks.onResumeSuspended?.());
   root.querySelector("#btn-home-discard-suspend")?.addEventListener("click", () => {
     if (!confirm("中断中の探索データを破棄しますか？")) return;
@@ -429,19 +549,13 @@ export function renderHomeScreen(callbacks = {}) {
   });
 
   root.querySelector("#btn-home-endless")?.addEventListener("click", () => {
-    if ((saveData.partyAllyIds || []).length === 0) {
-      alert("パーティーを編成してください。");
-      return;
-    }
+    if ((saveData.partyAllyIds || []).length === 0) { alert("パーティーを編成してください。"); return; }
     openEndlessDeckSelectionModal();
   });
 
   root.querySelectorAll(".btn-launch-stage").forEach(btn => {
     btn.addEventListener("click", () => {
-      if ((saveData.partyAllyIds || []).length === 0) {
-        alert("パーティーを編成してください。");
-        return;
-      }
+      if ((saveData.partyAllyIds || []).length === 0) { alert("パーティーを編成してください。"); return; }
       latestHomeCallbacks.onStartStage?.(btn.dataset.stageId);
     });
   });
@@ -455,16 +569,10 @@ export function renderHomeScreen(callbacks = {}) {
       const id = btn.dataset.ally;
       const idx = saveData.partyAllyIds.indexOf(id);
       if (idx !== -1) {
-        if (saveData.partyAllyIds.length <= 1) {
-          alert("出撃パーティーには最低1名必要です。");
-          return;
-        }
+        if (saveData.partyAllyIds.length <= 1) { alert("出撃パーティーには最低1名必要です。"); return; }
         saveData.partyAllyIds.splice(idx, 1);
       } else {
-        if (saveData.partyAllyIds.length >= 3) {
-          alert("出撃パーティーは最大3名までです。");
-          return;
-        }
+        if (saveData.partyAllyIds.length >= 3) { alert("出撃パーティーは最大3名までです。"); return; }
         saveData.partyAllyIds.push(id);
       }
       persistSaveData();
@@ -476,10 +584,7 @@ export function renderHomeScreen(callbacks = {}) {
     btn.addEventListener("click", () => {
       const id = btn.dataset.ally;
       const cost = Number(btn.dataset.cost || 0);
-      if (Number(saveData.gold || 0) < cost) {
-        alert("ゴールドが足りません。");
-        return;
-      }
+      if (Number(saveData.gold || 0) < cost) { alert("ゴールドが足りません。"); return; }
       saveData.gold -= cost;
       if (!saveData.unlockedAllyIds.includes(id)) saveData.unlockedAllyIds.push(id);
       if (!saveData.allyLoadouts[id]) {
@@ -493,29 +598,31 @@ export function renderHomeScreen(callbacks = {}) {
     });
   });
 
+  root.querySelectorAll(".fusion-ready-item").forEach(btn => {
+    btn.addEventListener("click", () => {
+      selectedFusionBaseUid = btn.dataset.hi || null;
+      selectedFusionMatUid = btn.dataset.lo || null;
+      renderHomeScreen();
+    });
+  });
+
   root.querySelector("#select-fusion-base")?.addEventListener("change", e => {
     selectedFusionBaseUid = e.target.value || null;
     renderHomeScreen();
   });
-
   root.querySelector("#select-fusion-material")?.addEventListener("change", e => {
     selectedFusionMatUid = e.target.value || null;
     renderHomeScreen();
   });
-
   root.querySelector("#btn-fusion-clear")?.addEventListener("click", () => {
     selectedFusionBaseUid = null;
     selectedFusionMatUid = null;
     renderHomeScreen();
   });
-
   root.querySelector("#btn-fusion-execute")?.addEventListener("click", () => {
     if (!selectedFusionBaseUid || !selectedFusionMatUid) return;
     const res = executeCardFusion(selectedFusionBaseUid, selectedFusionMatUid);
-    if (!res.ok) {
-      alert(res.reason || "合成できませんでした。");
-      return;
-    }
+    if (!res.ok) { alert(res.reason || "合成できませんでした。"); return; }
     selectedFusionMatUid = null;
     alert(`「${res.fusedCard.name} +${res.fusedCard.fusionCount}」に強化しました！`);
     renderHomeScreen();
@@ -535,16 +642,24 @@ export function renderHomeScreen(callbacks = {}) {
     renderWarehouseGrid(root, equippedSet);
   });
 
-  ["type", "element", "plus", "minus"].forEach(k => {
-    root.querySelector(`#wh-search-${k}`)?.addEventListener("change", e => {
-      warehouseState[k === "type" ? "cardType" : k === "plus" ? "plusStat" : k === "minus" ? "minusStat" : k] = e.target.value;
-      warehouseState.page = 1;
-      renderWarehouseGrid(root, equippedSet);
-    });
+  const bindWh = (id, key) => root.querySelector(id)?.addEventListener("change", e => {
+    warehouseState[key] = e.target.value;
+    warehouseState.page = 1;
+    renderWarehouseGrid(root, equippedSet);
   });
+  bindWh("#wh-search-type", "cardType");
+  bindWh("#wh-search-element", "element");
+  bindWh("#wh-search-cat", "skillCategory");
+  bindWh("#wh-search-tgt", "targetType");
+  bindWh("#wh-search-plus", "plusStat");
+  bindWh("#wh-search-minus", "minusStat");
+  bindWh("#wh-search-mtype", "minusType");
+  bindWh("#wh-search-fusion", "fusionFilter");
+  bindWh("#wh-search-sort", "sortBy");
+  bindWh("#select-wh-equip-filter", "equipFilter");
 
-  root.querySelector("#select-wh-equip-filter")?.addEventListener("change", e => {
-    warehouseState.equipFilter = e.target.value || "ALL";
+  root.querySelector("#wh-search-dup")?.addEventListener("change", e => {
+    warehouseState.dupOnly = e.target.checked;
     warehouseState.page = 1;
     renderWarehouseGrid(root, equippedSet);
   });
@@ -552,7 +667,9 @@ export function renderHomeScreen(callbacks = {}) {
   root.querySelector("#wh-search-reset")?.addEventListener("click", () => {
     Object.assign(warehouseState, {
       keyword: "", cardType: "all", rarity: "all", element: "all",
-      plusStat: "all", minusStat: "all", equipFilter: "ALL", page: 1
+      plusStat: "all", minusStat: "all", minusType: "all",
+      skillCategory: "all", targetType: "all", fusionFilter: "all",
+      dupOnly: false, sortBy: "default", equipFilter: "ALL", page: 1
     });
     renderHomeScreen();
   });
@@ -597,6 +714,11 @@ function renderWarehouseGrid(root, equippedSet) {
       else if (eqCnt > 0) statusLabel = `装着:${eqCnt}`;
 
       const cardEl = createCardElement(rep, { stackCount: st.items.length, statusLabel });
+      cardEl.style.cursor = "pointer";
+      cardEl.title = "クリックで詳細（物理/特殊・単体/全体など）を表示";
+      cardEl.addEventListener("click", () => {
+        openCardDetailModal(rep, { stackCount: st.items.length, totalCount: st.items.length, equippedCount: eqCnt });
+      });
       if (isBase) cardEl.classList.add("consume-checked");
       else if (isMat) cardEl.classList.add("card-assigned-other");
       wrap.appendChild(cardEl);
@@ -640,16 +762,10 @@ function renderWarehouseGrid(root, equippedSet) {
       <button type="button" class="btn btn-small btn-secondary" id="btn-wh-next" ${paged.currentPage >= paged.totalPages ? "disabled" : ""}>次 ▶</button>
     `;
     whPagination.querySelector("#btn-wh-prev")?.addEventListener("click", () => {
-      if (warehouseState.page > 1) {
-        warehouseState.page -= 1;
-        renderWarehouseGrid(root, equippedSet);
-      }
+      if (warehouseState.page > 1) { warehouseState.page -= 1; renderWarehouseGrid(root, equippedSet); }
     });
     whPagination.querySelector("#btn-wh-next")?.addEventListener("click", () => {
-      if (warehouseState.page < paged.totalPages) {
-        warehouseState.page += 1;
-        renderWarehouseGrid(root, equippedSet);
-      }
+      if (warehouseState.page < paged.totalPages) { warehouseState.page += 1; renderWarehouseGrid(root, equippedSet); }
     });
   }
 }
