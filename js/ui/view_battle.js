@@ -1,5 +1,5 @@
 // ==========================================
-// js/ui/view_battle.js : 毎ターン各キャラ別手札配布・1クリック使用/解除・技各キャラ1枚・適用カード効果可視化
+// js/ui/view_battle.js : 毎ターン各キャラ別手札配布(得意分野表示)・1クリック使用/解除・技各キャラ1枚・勝利進行保証
 // ==========================================
 
 import {
@@ -15,7 +15,8 @@ import {
 import { computeAllyEffectiveStats } from "../battle/calc_flip.js";
 import {
   buildTurnOrderTimeline, executeBattleTurn, advanceToNextWave,
-  getBuffUidsAssignedToAlly, isFinalStageWave, dealTurnHandsForAllies
+  getBuffUidsAssignedToAlly, isFinalStageWave, dealTurnHandsForAllies,
+  ensureBattleVictoryIfEnemiesCleared, getAllySpecialtyLabel
 } from "../battle/battle_engine.js";
 
 import {
@@ -47,19 +48,37 @@ let handInputMode = "mouse";
 let inspectedStackKey = null;
 let battleEventsBound = false;
 let isAnimatingTurn = false;
+let lastBattleStateRef = null;
 let latestBattleCallbacks = {};
+
+function isUnitAlive(unit) {
+  if (!unit) return false;
+  const hp = Number(unit.currentHp);
+  return Number.isFinite(hp) && hp > 0;
+}
+
+function getSafeCurrentHp(unit) {
+  return isUnitAlive(unit) ? Math.round(Number(unit.currentHp)) : 0;
+}
+
+function getSafeMaxHp(unit, fallback = 1) {
+  const m = Number(unit?.maxHp);
+  return Number.isFinite(m) && m > 0 ? Math.max(1, Math.round(m)) : Math.max(1, fallback);
+}
 
 function shortAllyName(name) {
   return String(name || "").split("・")[0];
 }
 
 function formatStatCellWithDelta(val, delta = 0) {
-  const txt = formatCompactNumber(val);
-  const valHtml = val < 0 ? `<strong class="stat-neg">${txt}</strong>` : `<strong>${txt}</strong>`;
-  if (!delta) return valHtml;
-  const sign = delta > 0 ? "+" : "";
-  const color = delta > 0 ? "#4ade80" : "#fb7185";
-  return `${valHtml}<div style="font-size:0.62rem; color:${color}; line-height:1.1; font-weight:700;">(${sign}${formatCompactNumber(delta)})</div>`;
+  const safeVal = Number.isFinite(Number(val)) ? Number(val) : 0;
+  const safeDelta = Number.isFinite(Number(delta)) ? Number(delta) : 0;
+  const txt = formatCompactNumber(safeVal);
+  const valHtml = safeVal < 0 ? `<strong class="stat-neg">${txt}</strong>` : `<strong>${txt}</strong>`;
+  if (!safeDelta) return valHtml;
+  const sign = safeDelta > 0 ? "+" : "";
+  const color = safeDelta > 0 ? "#4ade80" : "#fb7185";
+  return `${valHtml}<div style="font-size:0.62rem; color:${color}; line-height:1.1; font-weight:700;">(${sign}${formatCompactNumber(safeDelta)})</div>`;
 }
 
 // バフ消費上限カウント（技カードは各キャラ1枚の別枠）
@@ -71,7 +90,7 @@ function getTotalPlannedBuffCount() {
 
 function countPlannedSkillAllies(bs, runState) {
   if (!bs || !runState) return 0;
-  return bs.allies.filter(a => a.currentHp > 0 && Boolean(runState.plannedActions?.[a.allyId]?.skillCardUid)).length;
+  return (bs.allies || []).filter(a => isUnitAlive(a) && Boolean(runState.plannedActions?.[a.allyId]?.skillCardUid)).length;
 }
 
 function getSkillUidsAssignedToOtherAllies(currentAllyId) {
@@ -184,6 +203,46 @@ function clearSkillStackFromAllies(stack) {
   }
 }
 
+function proceedAfterWaveVictory() {
+  const { saveData, runState } = appState;
+  const bs = runState?.battleState;
+  if (!saveData || !runState || !bs) return;
+
+  const finalWave = isFinalStageWave();
+  if (finalWave) {
+    const st = STAGES.find(s => s.id === runState.stageId);
+    if (st) {
+      if (!Array.isArray(saveData.clearedStageIds)) saveData.clearedStageIds = [];
+      if (!saveData.clearedStageIds.includes(st.id)) {
+        saveData.clearedStageIds.push(st.id);
+        persistSaveData();
+      }
+    }
+  }
+
+  try {
+    openWavePackSelectionModal({
+      isFinalWave: finalWave,
+      onProceed: () => {
+        if (finalWave) {
+          latestBattleCallbacks.onWaveCleared?.();
+        } else {
+          advanceToNextWave();
+          renderBattleScreen();
+        }
+      }
+    });
+  } catch (err) {
+    console.error("openWavePackSelectionModal failed:", err);
+    if (finalWave) {
+      latestBattleCallbacks.onWaveCleared?.();
+    } else {
+      advanceToNextWave();
+      renderBattleScreen();
+    }
+  }
+}
+
 function ensureBattleOverlayElements() {
   let overlay = document.getElementById("battle-card-overlay");
   if (!overlay) {
@@ -211,6 +270,7 @@ function bindBattleKeyboardOnce() {
 
   document.addEventListener("keydown", e => {
     if (!document.getElementById("screen-battle")?.classList.contains("active")) return;
+    if (isAnimatingTurn || appState.runState?.battleState?.status !== "ongoing") return;
     if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
     const modal = document.getElementById("modal-overlay");
     if (modal && !modal.classList.contains("hidden")) return;
@@ -251,7 +311,7 @@ function bindBattleKeyboardOnce() {
       handInputMode = "keyboard";
       const { runState } = appState;
       const bs = runState?.battleState;
-      const selectedAlly = bs?.allies.find(a => a.allyId === runState.selectedBattleAllyId && a.currentHp > 0);
+      const selectedAlly = bs?.allies.find(a => a.allyId === runState.selectedBattleAllyId && isUnitAlive(a));
       const st = paged.slice[handFilterState.focusedStackIdx];
       if (st && selectedAlly) {
         const isBuff = st.representative.cardType === "battle";
@@ -279,12 +339,12 @@ function buildLeftTargetSelectorHtml(bs, selectedAlly, activePlan, activeSkill) 
     return `<div class="detail-chip" style="margin:0; border-color:#34d399; text-align:center;"><strong style="color:#6ee7b7;">💖 味方全体が対象です</strong></div>`;
   }
   if (activeSkill?.targetType === "ally") {
-    const aliveAllies = bs.allies.filter(a => a.currentHp > 0);
+    const aliveAllies = bs.allies.filter(isUnitAlive);
     const chosenId = activePlan.targetAllyId && aliveAllies.some(a => a.allyId === activePlan.targetAllyId)
       ? activePlan.targetAllyId
       : aliveAllies[0]?.allyId;
     return bs.allies.map(ally => {
-      const isDead = ally.currentHp <= 0;
+      const isDead = !isUnitAlive(ally);
       const isChosen = !isDead && ally.allyId === chosenId;
       return `
         <button type="button" class="left-choice-btn btn-left-target-ally ${isChosen ? "is-active" : ""} ${isDead ? "is-dead" : ""}"
@@ -293,19 +353,19 @@ function buildLeftTargetSelectorHtml(bs, selectedAlly, activePlan, activeSkill) 
             <span>${getElementBadgeHtml(ally.element)} <strong>${ally.name}</strong></span>
             ${isChosen ? `<span class="socket-pill" style="background:#059669; color:#fff;">💚 対象</span>` : ""}
           </div>
-          <div style="font-size:0.72rem; color:#cbd5e1; margin-top:2px;">HP: ${formatCompactNumber(Math.max(0, ally.currentHp))} / ${formatCompactNumber(ally.maxHp)}</div>
+          <div style="font-size:0.72rem; color:#cbd5e1; margin-top:2px;">HP: ${formatCompactNumber(getSafeCurrentHp(ally))} / ${formatCompactNumber(getSafeMaxHp(ally))}</div>
         </button>
       `;
     }).join("");
   }
 
-  const aliveEnemies = bs.enemies.filter(e => e.currentHp > 0);
+  const aliveEnemies = bs.enemies.filter(isUnitAlive);
   const currentTargetUid = activePlan.targetEnemyUid && aliveEnemies.some(e => e.uid === activePlan.targetEnemyUid)
     ? activePlan.targetEnemyUid
     : aliveEnemies[0]?.uid;
 
   return bs.enemies.map(enemy => {
-    const isDead = enemy.currentHp <= 0;
+    const isDead = !isUnitAlive(enemy);
     const isTarget = !isDead && enemy.uid === currentTargetUid;
     return `
       <button type="button" class="left-choice-btn btn-left-target-enemy ${isTarget ? "is-target-active" : ""} ${isDead ? "is-dead" : ""}"
@@ -315,7 +375,7 @@ function buildLeftTargetSelectorHtml(bs, selectedAlly, activePlan, activeSkill) 
           ${isTarget ? `<span class="socket-pill" style="background:#e11d48; color:#fff;">🎯 狙う</span>` : ""}
         </div>
         <div style="font-size:0.72rem; color:#cbd5e1; margin-top:2px;">
-          HP: ${formatCompactNumber(Math.max(0, enemy.currentHp))}/${formatCompactNumber(enemy.maxHp)} ｜ 物防:${formatCompactNumber(enemy.stats.physDef)} / 特防:${formatCompactNumber(enemy.stats.specDef)}
+          HP: ${formatCompactNumber(getSafeCurrentHp(enemy))}/${formatCompactNumber(getSafeMaxHp(enemy))} ｜ 物防:${formatCompactNumber(enemy.stats?.physDef || 0)} / 特防:${formatCompactNumber(enemy.stats?.specDef || 0)}
         </div>
       </button>
     `;
@@ -365,7 +425,7 @@ function buildSelectedAllyBreakdownHtml(selectedEff) {
 }
 
 function buildAppliedEffectsSummaryHtml(bs, runState, saveData) {
-  const aliveAllies = bs.allies.filter(a => a.currentHp > 0);
+  const aliveAllies = bs.allies.filter(isUnitAlive);
   if (aliveAllies.length === 0) return "";
 
   const rowsHtml = aliveAllies.map(ally => {
@@ -455,8 +515,23 @@ export function renderBattleScreen(callbacks = {}) {
   const screenBattle = document.getElementById("screen-battle");
   if (!screenBattle) return;
 
+  // 新しい戦闘や再開データに切り替わった場合はアニメーションロックを確実に解除
+  if (lastBattleStateRef !== bs) {
+    lastBattleStateRef = bs;
+    isAnimatingTurn = false;
+    inspectedStackKey = null;
+  }
+
+  // 敵が既に全滅している場合は手札配布より先に勝利状態へ確定させる
+  if (bs.status === "ongoing") {
+    ensureBattleVictoryIfEnemiesCleared();
+  }
+
+  const isVictory = bs.status === "victory";
+  const isOngoing = bs.status === "ongoing";
+
   // 旧中断データなど各キャラ手札が未初期化ならここで配布
-  if (bs.status === "ongoing" && (!bs.allyHandCardUids || typeof bs.allyHandCardUids !== "object")) {
+  if (isOngoing && (!bs.allyHandCardUids || typeof bs.allyHandCardUids !== "object")) {
     dealTurnHandsForAllies(bs, runState, null);
     persistSaveData();
   }
@@ -482,13 +557,14 @@ export function renderBattleScreen(callbacks = {}) {
     screenBattle.prepend(dynamicRoot);
   }
 
-  const selectedAlly = bs.allies.find(a => a.allyId === runState.selectedBattleAllyId && a.currentHp > 0)
-    || bs.allies.find(a => a.currentHp > 0) || bs.allies[0];
+  const selectedAlly = bs.allies.find(a => a.allyId === runState.selectedBattleAllyId && isUnitAlive(a))
+    || bs.allies.find(isUnitAlive) || bs.allies[0];
   if (selectedAlly) runState.selectedBattleAllyId = selectedAlly.allyId;
 
+  const selectedSpecialty = selectedAlly ? getAllySpecialtyLabel(selectedAlly) : "";
   const activePlan = selectedAlly ? (runState.plannedActions[selectedAlly.allyId] ||= {}) : null;
-  const aliveEnemies = bs.enemies.filter(e => e.currentHp > 0);
-  const aliveAllies = bs.allies.filter(a => a.currentHp > 0);
+  const aliveEnemies = bs.enemies.filter(isUnitAlive);
+  const aliveAllies = bs.allies.filter(isUnitAlive);
   if (activePlan && (!activePlan.targetEnemyUid || !aliveEnemies.some(e => e.uid === activePlan.targetEnemyUid))) {
     activePlan.targetEnemyUid = aliveEnemies[0]?.uid || null;
   }
@@ -535,9 +611,11 @@ export function renderBattleScreen(callbacks = {}) {
     const isSel = selectedAlly?.allyId === a.allyId;
     const p = runState.plannedActions[a.allyId] || {};
     const hasSkill = Boolean(p.skillCardUid);
+    const specLabel = getAllySpecialtyLabel(a);
     return `
       <button type="button" class="btn btn-small ${isSel ? "btn-primary" : "btn-secondary"} btn-hand-ally-tab"
-              data-sb-ally-id="${a.allyId}">
+              data-sb-ally-id="${a.allyId}"
+              title="${specLabel ? `得意分野：${specLabel} のカードが出やすくなります` : ""}">
         ${getElementBadgeHtml(a.element)} ${shortAllyName(a.name)}の手札 (${cardsInHand}/${handDrawLimit})${hasSkill ? " ⚔" : ""}
       </button>
     `;
@@ -550,6 +628,7 @@ export function renderBattleScreen(callbacks = {}) {
   const isInfiniteMode = Boolean(runState.isEndless || runState.isEndlessLike || !Number.isFinite(bs.majorWaves));
   const waveStr = `WAVE ${bs.majorWave}-${bs.minorWave}${isInfiniteMode ? " (∞)" : ` / ${bs.majorWaves}-${bs.minorWavesPerMajor}`}`;
   const floorGoldMult = runState.goldFloorScaling ? (1 + (bs.majorWave - 1) * 0.35).toFixed(2) : null;
+  const finalWaveNow = isFinalStageWave();
 
   dynamicRoot.innerHTML = `
     <div class="battle-workspace">
@@ -560,12 +639,13 @@ export function renderBattleScreen(callbacks = {}) {
             <span style="font-size:0.72rem; color:#94a3b8;">切替で手札も切替</span>
           </div>
           ${bs.allies.map(ally => {
-            const isDead = ally.currentHp <= 0;
+            const isDead = !isUnitAlive(ally);
             const isActive = selectedAlly?.allyId === ally.allyId;
             const p = runState.plannedActions[ally.allyId] || {};
             const sk = p.skillCardUid ? resolveCard(saveData.ownedCards.find(c => c.uid === p.skillCardUid)) : null;
             const buffCnt = getBuffUidsAssignedToAlly(ally.allyId).length;
-            const handCnt = isDead ? 0 : getAvailableBattleHandCards(ally.allyId).length;
+            const handCnt = isDead || isVictory ? 0 : getAvailableBattleHandCards(ally.allyId).length;
+            const specLabel = getAllySpecialtyLabel(ally);
             return `
               <button type="button" class="left-choice-btn btn-left-select-ally ${isActive ? "is-active" : ""} ${isDead ? "is-dead" : ""}"
                       data-sb-ally-id="${ally.allyId}" ${isDead ? "disabled" : ""}>
@@ -574,9 +654,10 @@ export function renderBattleScreen(callbacks = {}) {
                   <span class="socket-pill">手札${handCnt} / バフ${buffCnt}</span>
                 </div>
                 <div style="display:flex; justify-content:space-between; font-size:0.72rem; color:#cbd5e1; margin-top:3px;">
-                  <span>HP: ${formatCompactNumber(Math.max(0, ally.currentHp))}/${formatCompactNumber(ally.maxHp)}</span>
+                  <span>HP: ${formatCompactNumber(getSafeCurrentHp(ally))}/${formatCompactNumber(getSafeMaxHp(ally))}</span>
                   <span>${sk ? `技:${sk.name}` : p.fallbackAction === "guard" ? "防御" : "基本攻撃"}</span>
                 </div>
+                ${specLabel ? `<div style="font-size:0.66rem; color:#93c5fd; margin-top:2px;">★ 得意：${specLabel}</div>` : ""}
               </button>
             `;
           }).join("")}
@@ -608,8 +689,8 @@ export function renderBattleScreen(callbacks = {}) {
           ${selectedAlly && selectedEff ? `
             ${selectedEff.flipTriggered ? `<div class="flip-alert-box">⚡ 負乗算強化中！${selectedEff.flippedDetails.map(d => `${d.label}×${formatCompactNumber(d.mult)}`).join(" / ")}</div>` : ""}
             <div style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:6px;">
-              <button type="button" id="btn-act-basic" class="btn btn-small ${!activeSkillCard && activePlan.fallbackAction !== "guard" ? "btn-primary" : "btn-secondary"}" style="flex:1;">基本攻撃</button>
-              <button type="button" id="btn-act-guard" class="btn btn-small ${!activeSkillCard && activePlan.fallbackAction === "guard" ? "btn-primary" : "btn-secondary"}" style="flex:1;">🛡️ 防御</button>
+              <button type="button" id="btn-act-basic" class="btn btn-small ${!activeSkillCard && activePlan.fallbackAction !== "guard" ? "btn-primary" : "btn-secondary"}" style="flex:1;" ${!isOngoing ? "disabled" : ""}>基本攻撃</button>
+              <button type="button" id="btn-act-guard" class="btn btn-small ${!activeSkillCard && activePlan.fallbackAction === "guard" ? "btn-primary" : "btn-secondary"}" style="flex:1;" ${!isOngoing ? "disabled" : ""}>🛡️ 防御</button>
             </div>
             ${activeSkillCard ? (() => {
               const meta = getSkillCardMeta(activeSkillCard);
@@ -698,9 +779,11 @@ export function renderBattleScreen(callbacks = {}) {
           <div class="arena-row-label">👾 ENEMY（クリックでもターゲット指定可）</div>
           <div class="battle-arena-grid" id="enemy-field">
             ${bs.enemies.map(e => {
-              const isDead = e.currentHp <= 0;
+              const isDead = !isUnitAlive(e);
+              const curHp = getSafeCurrentHp(e);
+              const maxHp = getSafeMaxHp(e);
               const targeted = !isDead && (activeSkillCard?.targetType === "all_enemies" || activePlan?.targetEnemyUid === e.uid);
-              const pct = Math.max(0, Math.min(100, Math.round((e.currentHp / Math.max(1, e.maxHp)) * 100)));
+              const pct = Math.max(0, Math.min(100, Math.round((curHp / maxHp) * 100)));
               return `
                 <div class="combatant-card enemy-card ${e.isBoss ? "is-boss" : ""} ${targeted ? "is-targeted" : ""} ${isDead ? "is-dead" : ""}" data-unit-uid="${e.uid}">
                   <div class="combatant-header">
@@ -709,39 +792,50 @@ export function renderBattleScreen(callbacks = {}) {
                   </div>
                   <div class="hp-bar-bg"><div class="hp-bar-fill enemy-hp" style="width:${pct}%;"></div></div>
                   <div class="combatant-hp-text">
-                    <span>HP: <strong class="hp-current-num">${formatCompactNumber(Math.max(0, e.currentHp))}</strong> / ${formatCompactNumber(e.maxHp)}</span>
-                    <span style="color:#fbbf24;">${formatCompactNumber(e.goldReward)}G</span>
+                    <span>HP: <strong class="hp-current-num">${formatCompactNumber(curHp)}</strong> / ${formatCompactNumber(maxHp)}</span>
+                    <span style="color:#fbbf24;">${formatCompactNumber(e.goldReward || 0)}G</span>
                   </div>
                   <div class="combatant-stats-row">
-                    <div>物攻<br><strong>${formatCompactNumber(e.stats.physAtk)}</strong></div>
-                    <div>特攻<br><strong>${formatCompactNumber(e.stats.specAtk)}</strong></div>
-                    <div>物防<br><strong>${formatCompactNumber(e.stats.physDef)}</strong></div>
-                    <div>特防<br><strong>${formatCompactNumber(e.stats.specDef)}</strong></div>
-                    <div>速度<br><strong>${formatCompactNumber(e.stats.speed)}</strong></div>
+                    <div>物攻<br><strong>${formatCompactNumber(e.stats?.physAtk || 0)}</strong></div>
+                    <div>特攻<br><strong>${formatCompactNumber(e.stats?.specAtk || 0)}</strong></div>
+                    <div>物防<br><strong>${formatCompactNumber(e.stats?.physDef || 0)}</strong></div>
+                    <div>特防<br><strong>${formatCompactNumber(e.stats?.specDef || 0)}</strong></div>
+                    <div>速度<br><strong>${formatCompactNumber(e.stats?.speed || 0)}</strong></div>
                   </div>
                 </div>
               `;
             }).join("")}
           </div>
 
-          <div class="center-action-decision-strip">
-            <div style="display:flex; flex-wrap:wrap; gap:5px; align-items:center;">${partyActionSummaryHtml}</div>
-            <button type="button" class="btn-execute-big" id="btn-execute-turn" ${isAnimatingTurn ? "disabled" : ""}>
-              ⚔️ 行動決定（ターン実行）
-            </button>
+          <div class="center-action-decision-strip" style="${isVictory ? "border-color:#facc15; background:rgba(113,63,18,0.32);" : ""}">
+            ${isVictory ? `
+              <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+                <strong style="color:#fde047; font-size:0.95rem;">🏆 敵を全員倒しました！${finalWaveNow ? "（ステージクリア）" : "（WAVEクリア）"}</strong>
+              </div>
+              <button type="button" class="btn-execute-big" id="btn-proceed-victory" style="background:linear-gradient(135deg,#eab308,#f97316); color:#0f172a;">
+                ${finalWaveNow ? "🎁 クリア報酬を受け取る" : "🎁 報酬を選んで次のWAVEへ"}
+              </button>
+            ` : `
+              <div style="display:flex; flex-wrap:wrap; gap:5px; align-items:center;">${partyActionSummaryHtml}</div>
+              <button type="button" class="btn-execute-big" id="btn-execute-turn" ${(isAnimatingTurn || !isOngoing) ? "disabled" : ""}>
+                ⚔️ 行動決定（ターン実行）
+              </button>
+            `}
           </div>
 
-          ${buildAppliedEffectsSummaryHtml(bs, runState, saveData)}
+          ${isOngoing ? buildAppliedEffectsSummaryHtml(bs, runState, saveData) : ""}
 
           <div class="arena-row-label">🛡️ PARTY（クリックで操作キャラ・手札切替 ／ 数値の下はカード効果の増減）</div>
           <div class="battle-arena-grid" id="ally-field">
             ${bs.allies.map(ally => {
-              const isDead = ally.currentHp <= 0;
+              const isDead = !isUnitAlive(ally);
+              const curHp = getSafeCurrentHp(ally);
               const plan = runState.plannedActions[ally.allyId] || {};
               const myBuffUids = getBuffUidsAssignedToAlly(ally.allyId);
               const eff = computeAllyEffectiveStats(ally, myBuffUids);
               const sk = plan.skillCardUid ? resolveCard(saveData.ownedCards.find(c => c.uid === plan.skillCardUid)) : null;
-              const pct = Math.max(0, Math.min(100, Math.round((ally.currentHp / Math.max(1, eff.maxHp)) * 100)));
+              const pct = Math.max(0, Math.min(100, Math.round((curHp / Math.max(1, eff.maxHp)) * 100)));
+              const specLabel = getAllySpecialtyLabel(ally);
               const buffTagHtml = myBuffUids.map(uid => {
                 const rc = resolveCard(saveData.ownedCards.find(c => c.uid === uid));
                 return rc ? `<span class="socket-pill" style="font-size:0.62rem; padding:1px 5px; border-color:#f59e0b; color:#fde047;">⚡${rc.name}</span>` : "";
@@ -752,9 +846,10 @@ export function renderBattleScreen(callbacks = {}) {
                     <span>${getElementBadgeHtml(ally.element)} <strong>${ally.name}</strong> ${getRoleBadgeHtml(ally.role)}</span>
                     ${eff.flipTriggered ? `<span class="flip-badge">⚡強化!</span>` : selectedAlly?.allyId === ally.allyId ? `<span class="socket-pill" style="background:rgba(56,189,248,0.28); color:#7dd3fc;">操作中</span>` : ""}
                   </div>
+                  ${specLabel ? `<div style="font-size:0.65rem; color:#93c5fd; margin-bottom:2px;">★ 得意：${specLabel}</div>` : ""}
                   <div class="hp-bar-bg"><div class="hp-bar-fill ally-hp" style="width:${pct}%;"></div></div>
                   <div class="combatant-hp-text">
-                    <span>HP: <strong class="hp-current-num">${formatCompactNumber(Math.max(0, ally.currentHp))}</strong> / ${formatCompactNumber(eff.rawMaxHp)}</span>
+                    <span>HP: <strong class="hp-current-num">${formatCompactNumber(curHp)}</strong> / ${formatCompactNumber(eff.rawMaxHp)}</span>
                     <span style="color:${sk ? "#fde047" : "#93c5fd"}; font-weight:${sk ? "800" : "500"};">${sk ? `⚔${sk.name}` : plan.fallbackAction === "guard" ? "防御" : "基本攻撃"}</span>
                   </div>
                   <div class="combatant-stats-row">
@@ -776,7 +871,7 @@ export function renderBattleScreen(callbacks = {}) {
             <div>
               <h3>🃏 【${selectedAlly ? shortAllyName(selectedAlly.name) : ""}】の今ターン手札（毎ターン更新・各キャラ${handDrawLimit}枚）</h3>
               <p class="sub-text" style="margin:0;">
-                カードをクリックで即使用 ／ 使用中を再クリックで解除 ／ <kbd>←</kbd><kbd>→</kbd> 移動・<kbd>Space</kbd> 使用/解除・<kbd>Enter</kbd> 詳細
+                ${selectedSpecialty ? `<span style="color:#7dd3fc; font-weight:700;">★ 得意分野（${selectedSpecialty}）が出やすい</span> ／ ` : ""}カードをクリックで即使用 ／ 使用中を再クリックで解除 ／ <kbd>←</kbd><kbd>→</kbd> 移動・<kbd>Space</kbd> 使用/解除・<kbd>Enter</kbd> 詳細
               </p>
             </div>
             <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
@@ -784,94 +879,104 @@ export function renderBattleScreen(callbacks = {}) {
             </div>
           </div>
 
-          <div class="card-filter-toolbar">
-            <input type="text" id="btl-filter-kw" placeholder="🔍 名前・物理/特殊・全体・効果検索..." value="${handFilterState.keyword}" style="flex:1; min-width:140px;" />
-            <select id="btl-filter-type">
-              <option value="all">種別: 全て</option>
-              <option value="battle" ${handFilterState.cardType === "battle" ? "selected" : ""}>バフ</option>
-              <option value="skill_attack" ${handFilterState.cardType === "skill_attack" ? "selected" : ""}>攻撃技</option>
-              <option value="skill_heal" ${handFilterState.cardType === "skill_heal" ? "selected" : ""}>回復技</option>
-            </select>
-            <select id="btl-filter-cat">
-              <option value="all" ${handFilterState.skillCategory === "all" ? "selected" : ""}>区分: 全て</option>
-              <option value="physical" ${handFilterState.skillCategory === "physical" ? "selected" : ""}>⚔️ 物理</option>
-              <option value="special" ${handFilterState.skillCategory === "special" ? "selected" : ""}>✨ 特殊</option>
-              <option value="heal" ${handFilterState.skillCategory === "heal" ? "selected" : ""}>💚 回復</option>
-            </select>
-            <select id="btl-filter-tgt">
-              <option value="all" ${handFilterState.targetType === "all" ? "selected" : ""}>対象: 全て</option>
-              <option value="single_enemy" ${handFilterState.targetType === "single_enemy" ? "selected" : ""}>🎯 敵単体</option>
-              <option value="all_enemies" ${handFilterState.targetType === "all_enemies" ? "selected" : ""}>💥 敵全体</option>
-              <option value="ally" ${handFilterState.targetType === "ally" ? "selected" : ""}>💚 味方単体</option>
-              <option value="all_allies" ${handFilterState.targetType === "all_allies" ? "selected" : ""}>💖 味方全体</option>
-            </select>
-            <select id="btl-filter-rarity">
-              <option value="all">レア度: 全て</option>
-              ${RARITIES.map(r => `<option value="${r}" ${handFilterState.rarity === r ? "selected" : ""}>${r}</option>`).join("")}
-            </select>
-            <select id="btl-filter-elem">
-              <option value="all">属性: 全て</option>
-              <option value="fire" ${handFilterState.element === "fire" ? "selected" : ""}>火</option>
-              <option value="water" ${handFilterState.element === "water" ? "selected" : ""}>水</option>
-              <option value="wind" ${handFilterState.element === "wind" ? "selected" : ""}>風</option>
-              <option value="light" ${handFilterState.element === "light" ? "selected" : ""}>光</option>
-              <option value="dark" ${handFilterState.element === "dark" ? "selected" : ""}>闇</option>
-              <option value="none" ${handFilterState.element === "none" ? "selected" : ""}>無</option>
-            </select>
-            <select id="btl-filter-plus">
-              <option value="all">▲プラス: 全て</option>
-              <option value="physAtk" ${handFilterState.plusStat === "physAtk" ? "selected" : ""}>物攻</option>
-              <option value="specAtk" ${handFilterState.plusStat === "specAtk" ? "selected" : ""}>特攻</option>
-              <option value="physDef" ${handFilterState.plusStat === "physDef" ? "selected" : ""}>物防</option>
-              <option value="specDef" ${handFilterState.plusStat === "specDef" ? "selected" : ""}>特防</option>
-              <option value="speed" ${handFilterState.plusStat === "speed" ? "selected" : ""}>速度</option>
-            </select>
-            <select id="btl-filter-minus">
-              <option value="all">▼マイナス: 全て</option>
-              <option value="physAtk" ${handFilterState.minusStat === "physAtk" ? "selected" : ""}>物攻</option>
-              <option value="specAtk" ${handFilterState.minusStat === "specAtk" ? "selected" : ""}>特攻</option>
-              <option value="physDef" ${handFilterState.minusStat === "physDef" ? "selected" : ""}>物防</option>
-              <option value="specDef" ${handFilterState.minusStat === "specDef" ? "selected" : ""}>特防</option>
-              <option value="speed" ${handFilterState.minusStat === "speed" ? "selected" : ""}>速度</option>
-            </select>
-            <select id="btl-filter-mtype">
-              <option value="all" ${handFilterState.minusType === "all" ? "selected" : ""}>▼種別: 全て</option>
-              <option value="percent" ${handFilterState.minusType === "percent" ? "selected" : ""}>割合(%)</option>
-              <option value="small_mult" ${handFilterState.minusType === "small_mult" ? "selected" : ""}>小数負乗算</option>
-              <option value="large_mult" ${handFilterState.minusType === "large_mult" ? "selected" : ""}>1超負乗算</option>
-              <option value="none" ${handFilterState.minusType === "none" ? "selected" : ""}>なし</option>
-            </select>
-            <select id="btl-filter-fusion">
-              <option value="all" ${handFilterState.fusionFilter === "all" ? "selected" : ""}>強化: 全て</option>
-              <option value="fused" ${handFilterState.fusionFilter === "fused" ? "selected" : ""}>+強化済</option>
-              <option value="unfused" ${handFilterState.fusionFilter === "unfused" ? "selected" : ""}>未強化(+0)</option>
-            </select>
-            <select id="btl-filter-sort">
-              <option value="default" ${handFilterState.sortBy === "default" ? "selected" : ""}>並替:標準</option>
-              <option value="rarity_desc" ${handFilterState.sortBy === "rarity_desc" ? "selected" : ""}>レア度高→低</option>
-              <option value="rarity_asc" ${handFilterState.sortBy === "rarity_asc" ? "selected" : ""}>レア度低→高</option>
-              <option value="fusion_desc" ${handFilterState.sortBy === "fusion_desc" ? "selected" : ""}>+強化値順</option>
-              <option value="count_desc" ${handFilterState.sortBy === "count_desc" ? "selected" : ""}>枚数順</option>
-              <option value="name_asc" ${handFilterState.sortBy === "name_asc" ? "selected" : ""}>名前順</option>
-            </select>
-            <button type="button" class="btn btn-small btn-secondary" id="btn-btl-filter-reset">リセット</button>
-          </div>
+          ${isVictory ? `
+            <div class="hand-arc-stage" style="display:flex; align-items:center; justify-content:center;">
+              <p class="sub-text" style="text-align:center; color:#fde047; font-size:0.9rem;">
+                🏆 このWAVEの敵をすべて倒しました！上の「${finalWaveNow ? "クリア報酬を受け取る" : "報酬を選んで次のWAVEへ"}」ボタンから進んでください。
+              </p>
+            </div>
+          ` : `
+            <div class="card-filter-toolbar">
+              <input type="text" id="btl-filter-kw" placeholder="🔍 名前・物理/特殊・全体・効果検索..." value="${handFilterState.keyword}" style="flex:1; min-width:140px;" />
+              <select id="btl-filter-type">
+                <option value="all">種別: 全て</option>
+                <option value="battle" ${handFilterState.cardType === "battle" ? "selected" : ""}>バフ</option>
+                <option value="skill_attack" ${handFilterState.cardType === "skill_attack" ? "selected" : ""}>攻撃技</option>
+                <option value="skill_heal" ${handFilterState.cardType === "skill_heal" ? "selected" : ""}>回復技</option>
+              </select>
+              <select id="btl-filter-cat">
+                <option value="all" ${handFilterState.skillCategory === "all" ? "selected" : ""}>区分: 全て</option>
+                <option value="physical" ${handFilterState.skillCategory === "physical" ? "selected" : ""}>⚔️ 物理</option>
+                <option value="special" ${handFilterState.skillCategory === "special" ? "selected" : ""}>✨ 特殊</option>
+                <option value="heal" ${handFilterState.skillCategory === "heal" ? "selected" : ""}>💚 回復</option>
+              </select>
+              <select id="btl-filter-tgt">
+                <option value="all" ${handFilterState.targetType === "all" ? "selected" : ""}>対象: 全て</option>
+                <option value="single_enemy" ${handFilterState.targetType === "single_enemy" ? "selected" : ""}>🎯 敵単体</option>
+                <option value="all_enemies" ${handFilterState.targetType === "all_enemies" ? "selected" : ""}>💥 敵全体</option>
+                <option value="ally" ${handFilterState.targetType === "ally" ? "selected" : ""}>💚 味方単体</option>
+                <option value="all_allies" ${handFilterState.targetType === "all_allies" ? "selected" : ""}>💖 味方全体</option>
+              </select>
+              <select id="btl-filter-rarity">
+                <option value="all">レア度: 全て</option>
+                ${RARITIES.map(r => `<option value="${r}" ${handFilterState.rarity === r ? "selected" : ""}>${r}</option>`).join("")}
+              </select>
+              <select id="btl-filter-elem">
+                <option value="all">属性: 全て</option>
+                <option value="fire" ${handFilterState.element === "fire" ? "selected" : ""}>火</option>
+                <option value="water" ${handFilterState.element === "water" ? "selected" : ""}>水</option>
+                <option value="wind" ${handFilterState.element === "wind" ? "selected" : ""}>風</option>
+                <option value="light" ${handFilterState.element === "light" ? "selected" : ""}>光</option>
+                <option value="dark" ${handFilterState.element === "dark" ? "selected" : ""}>闇</option>
+                <option value="none" ${handFilterState.element === "none" ? "selected" : ""}>無</option>
+              </select>
+              <select id="btl-filter-plus">
+                <option value="all">▲プラス: 全て</option>
+                <option value="physAtk" ${handFilterState.plusStat === "physAtk" ? "selected" : ""}>物攻</option>
+                <option value="specAtk" ${handFilterState.plusStat === "specAtk" ? "selected" : ""}>特攻</option>
+                <option value="physDef" ${handFilterState.plusStat === "physDef" ? "selected" : ""}>物防</option>
+                <option value="specDef" ${handFilterState.plusStat === "specDef" ? "selected" : ""}>特防</option>
+                <option value="speed" ${handFilterState.plusStat === "speed" ? "selected" : ""}>速度</option>
+              </select>
+              <select id="btl-filter-minus">
+                <option value="all">▼マイナス: 全て</option>
+                <option value="physAtk" ${handFilterState.minusStat === "physAtk" ? "selected" : ""}>物攻</option>
+                <option value="specAtk" ${handFilterState.minusStat === "specAtk" ? "selected" : ""}>特攻</option>
+                <option value="physDef" ${handFilterState.minusStat === "physDef" ? "selected" : ""}>物防</option>
+                <option value="specDef" ${handFilterState.minusStat === "specDef" ? "selected" : ""}>特防</option>
+                <option value="speed" ${handFilterState.minusStat === "speed" ? "selected" : ""}>速度</option>
+              </select>
+              <select id="btl-filter-mtype">
+                <option value="all" ${handFilterState.minusType === "all" ? "selected" : ""}>▼種別: 全て</option>
+                <option value="percent" ${handFilterState.minusType === "percent" ? "selected" : ""}>割合(%)</option>
+                <option value="small_mult" ${handFilterState.minusType === "small_mult" ? "selected" : ""}>小数負乗算</option>
+                <option value="large_mult" ${handFilterState.minusType === "large_mult" ? "selected" : ""}>1超負乗算</option>
+                <option value="none" ${handFilterState.minusType === "none" ? "selected" : ""}>なし</option>
+              </select>
+              <select id="btl-filter-fusion">
+                <option value="all" ${handFilterState.fusionFilter === "all" ? "selected" : ""}>強化: 全て</option>
+                <option value="fused" ${handFilterState.fusionFilter === "fused" ? "selected" : ""}>+強化済</option>
+                <option value="unfused" ${handFilterState.fusionFilter === "unfused" ? "selected" : ""}>未強化(+0)</option>
+              </select>
+              <select id="btl-filter-sort">
+                <option value="default" ${handFilterState.sortBy === "default" ? "selected" : ""}>並替:標準</option>
+                <option value="rarity_desc" ${handFilterState.sortBy === "rarity_desc" ? "selected" : ""}>レア度高→低</option>
+                <option value="rarity_asc" ${handFilterState.sortBy === "rarity_asc" ? "selected" : ""}>レア度低→高</option>
+                <option value="fusion_desc" ${handFilterState.sortBy === "fusion_desc" ? "selected" : ""}>+強化値順</option>
+                <option value="count_desc" ${handFilterState.sortBy === "count_desc" ? "selected" : ""}>枚数順</option>
+                <option value="name_asc" ${handFilterState.sortBy === "name_asc" ? "selected" : ""}>名前順</option>
+              </select>
+              <button type="button" class="btn btn-small btn-secondary" id="btn-btl-filter-reset">リセット</button>
+            </div>
 
-          <div class="hand-arc-stage">
-            <div id="battle-hand-cards" class="hand-arc-fan"></div>
-          </div>
+            <div class="hand-arc-stage">
+              <div id="battle-hand-cards" class="hand-arc-fan"></div>
+            </div>
 
-          <div class="card-pagination-bar">
-            <button type="button" class="btn btn-small btn-secondary" id="btn-btl-page-prev" ${pagedHand.currentPage <= 1 ? "disabled" : ""}>◀ 前のページ</button>
-            <span class="card-page-indicator">${pagedHand.currentPage} / ${pagedHand.totalPages} ページ（配布枚数：${pagedHand.totalFreeCards}/${handDrawLimit}）</span>
-            <button type="button" class="btn btn-small btn-secondary" id="btn-btl-page-next" ${pagedHand.currentPage >= pagedHand.totalPages ? "disabled" : ""}>次のページ ▶</button>
-          </div>
+            <div class="card-pagination-bar">
+              <button type="button" class="btn btn-small btn-secondary" id="btn-btl-page-prev" ${pagedHand.currentPage <= 1 ? "disabled" : ""}>◀ 前のページ</button>
+              <span class="card-page-indicator">${pagedHand.currentPage} / ${pagedHand.totalPages} ページ（配布枚数：${pagedHand.totalFreeCards}/${handDrawLimit}）</span>
+              <button type="button" class="btn btn-small btn-secondary" id="btn-btl-page-next" ${pagedHand.currentPage >= pagedHand.totalPages ? "disabled" : ""}>次のページ ▶</button>
+            </div>
+          `}
         </div>
       </section>
     </div>
   `;
 
-  renderHandArcCards(dynamicRoot.querySelector("#battle-hand-cards"), pagedHand, selectedAlly, activePlan);
+  if (!isVictory) {
+    renderHandArcCards(dynamicRoot.querySelector("#battle-hand-cards"), pagedHand, selectedAlly, activePlan);
+  }
   renderCardInspectorOverlay(selectedAlly);
 
   if (restoreKwFocus) {
@@ -883,51 +988,81 @@ export function renderBattleScreen(callbacks = {}) {
   }
 
   dynamicRoot.querySelector("#btn-battle-suspend")?.addEventListener("click", () => {
+    isAnimatingTurn = false;
     saveSuspendedBattleRun();
     latestBattleCallbacks.onSuspended?.();
   });
 
   dynamicRoot.querySelector("#btn-retreat-endless")?.addEventListener("click", () => {
     if (!appState.runState?.isEndless) return;
+    isAnimatingTurn = false;
     openEndlessCarryoverModal("エンドレス途中撤退", () => latestBattleCallbacks.onBattleDefeat?.());
   });
 
   dynamicRoot.querySelector("#btn-retreat-gold-endless")?.addEventListener("click", () => {
     if (!appState.runState?.isEndlessLike || appState.runState?.isEndless) return;
     if (!confirm("探索を終了してリザルトへ戻りますか？（これまでに獲得したゴールド・カード・装備は保持されます）")) return;
+    isAnimatingTurn = false;
     appState.saveData.suspendedRun = null;
     persistSaveData();
     latestBattleCallbacks.onWaveCleared?.();
   });
 
+  dynamicRoot.querySelector("#btn-proceed-victory")?.addEventListener("click", () => {
+    isAnimatingTurn = false;
+    proceedAfterWaveVictory();
+  });
+
   dynamicRoot.querySelector("#btn-execute-turn")?.addEventListener("click", () => {
     if (isAnimatingTurn) return;
+    if (ensureBattleVictoryIfEnemiesCleared()) {
+      renderBattleScreen();
+      proceedAfterWaveVictory();
+      return;
+    }
+    if (appState.runState?.battleState?.status !== "ongoing") return;
+
     inspectedStackKey = null;
     isAnimatingTurn = true;
     const execBtn = dynamicRoot.querySelector("#btn-execute-turn");
     if (execBtn) execBtn.disabled = true;
 
-    const { outcome, actionSteps } = executeBattleTurn();
-    playSynchronizedBattleSequence(actionSteps, () => {
+    let turnResult;
+    try {
+      turnResult = executeBattleTurn();
+    } catch (err) {
+      console.error("executeBattleTurn failed:", err);
       isAnimatingTurn = false;
+      const won = ensureBattleVictoryIfEnemiesCleared();
+      renderBattleScreen();
+      if (won) {
+        proceedAfterWaveVictory();
+      } else {
+        alert("ターン処理中にエラーが発生しました。もう一度お試しください。");
+      }
+      return;
+    }
+
+    let outcome = turnResult?.outcome || "ongoing";
+    const actionSteps = Array.isArray(turnResult?.actionSteps) ? turnResult.actionSteps : [];
+
+    let finished = false;
+    let safetyTimer = null;
+
+    const finishOnce = () => {
+      if (finished) return;
+      finished = true;
+      if (safetyTimer) clearTimeout(safetyTimer);
+      isAnimatingTurn = false;
+
+      if (outcome !== "wave_victory" && ensureBattleVictoryIfEnemiesCleared()) {
+        outcome = "wave_victory";
+      }
+
       renderBattleScreen();
 
       if (outcome === "wave_victory") {
-        const finalWave = isFinalStageWave();
-        if (finalWave) {
-          const st = STAGES.find(s => s.id === appState.runState.stageId);
-          if (st && !(appState.saveData.clearedStageIds || []).includes(st.id)) {
-            appState.saveData.clearedStageIds.push(st.id);
-            persistSaveData();
-          }
-        }
-        openWavePackSelectionModal({
-          isFinalWave: finalWave,
-          onProceed: () => {
-            if (finalWave) latestBattleCallbacks.onWaveCleared?.();
-            else { advanceToNextWave(); renderBattleScreen(); }
-          }
-        });
+        proceedAfterWaveVictory();
       } else if (outcome === "defeat" || outcome === "turn_limit_over") {
         if (outcome === "turn_limit_over") {
           alert(`制限ターン（${appState.runState?.battleState?.maxTurns || 3}T）を超過しました！`);
@@ -938,17 +1073,32 @@ export function renderBattleScreen(callbacks = {}) {
           latestBattleCallbacks.onBattleDefeat?.();
         }
       }
-    });
+    };
+
+    const safetyMs = Math.max(5000, actionSteps.length * 1600 + 3000);
+    safetyTimer = setTimeout(() => {
+      if (!finished) {
+        console.warn("Battle animation timed out; forcing turn completion.");
+        finishOnce();
+      }
+    }, safetyMs);
+
+    try {
+      playSynchronizedBattleSequence(actionSteps, finishOnce);
+    } catch (err) {
+      console.error("playSynchronizedBattleSequence failed:", err);
+      finishOnce();
+    }
   });
 
   dynamicRoot.querySelector("#btn-act-basic")?.addEventListener("click", () => {
-    if (!activePlan) return;
+    if (!activePlan || !isOngoing) return;
     activePlan.skillCardUid = null;
     activePlan.fallbackAction = "basic";
     renderBattleScreen();
   });
   dynamicRoot.querySelector("#btn-act-guard")?.addEventListener("click", () => {
-    if (!activePlan) return;
+    if (!activePlan || !isOngoing) return;
     activePlan.skillCardUid = null;
     activePlan.fallbackAction = "guard";
     renderBattleScreen();
@@ -1005,24 +1155,27 @@ export function renderBattleScreen(callbacks = {}) {
     b.addEventListener("click", () => switchAlly(b.dataset.sbAllyId))
   );
   dynamicRoot.querySelectorAll(".btn-left-target-enemy").forEach(b => b.addEventListener("click", () => {
-    if (!activePlan) return;
+    if (!activePlan || !isOngoing) return;
     activePlan.targetEnemyUid = b.dataset.sbTargetEnemyUid;
     renderBattleScreen();
   }));
   dynamicRoot.querySelectorAll(".btn-left-target-ally").forEach(b => b.addEventListener("click", () => {
-    if (!activePlan) return;
+    if (!activePlan || !isOngoing) return;
     activePlan.targetAllyId = b.dataset.sbTargetAllyId;
     renderBattleScreen();
   }));
 
   dynamicRoot.querySelectorAll("#enemy-field .enemy-card").forEach(card => card.addEventListener("click", () => {
     const e = bs.enemies.find(item => item.uid === card.dataset.unitUid);
-    if (e && e.currentHp > 0 && activePlan) { activePlan.targetEnemyUid = e.uid; renderBattleScreen(); }
+    if (e && isUnitAlive(e) && activePlan && isOngoing) {
+      activePlan.targetEnemyUid = e.uid;
+      renderBattleScreen();
+    }
   }));
   dynamicRoot.querySelectorAll("#ally-field .ally-card").forEach(card => card.addEventListener("click", () => {
     const id = card.dataset.allyId;
     const a = bs.allies.find(item => item.allyId === id);
-    if (!a || a.currentHp <= 0) return;
+    if (!a || !isUnitAlive(a)) return;
     if (selectedAlly && runState.plannedActions[selectedAlly.allyId]?.skillCardUid) {
       const sk = resolveCard(saveData.ownedCards.find(c => c.uid === runState.plannedActions[selectedAlly.allyId].skillCardUid));
       if (sk?.targetType === "ally") runState.plannedActions[selectedAlly.allyId].targetAllyId = id;
@@ -1090,7 +1243,7 @@ function renderHandArcCards(fanEl, paged, selectedAlly, activePlan) {
   const centerIdx = (total - 1) / 2;
   const angleStep = total <= 1 ? 0 : Math.min(3.2, 24 / (total - 1));
   const xStep = total <= 1 ? 0 : Math.min(124, 780 / (total - 1));
-  const aliveAllies = bs.allies.filter(a => a.currentHp > 0);
+  const aliveAllies = bs.allies.filter(isUnitAlive);
   const buffMap = runState.plannedBuffTargets || {};
 
   paged.slice.forEach((stack, idx) => {
@@ -1148,7 +1301,7 @@ function renderHandArcCards(fanEl, paged, selectedAlly, activePlan) {
 
     // カード本体クリックでそのまま使用 / 選択中ならキャンセル
     cardEl.addEventListener("click", () => {
-      if (!selectedAlly) return;
+      if (isAnimatingTurn || !selectedAlly || bs.status !== "ongoing") return;
       const res = isBuff
         ? toggleBuffStack(stack, activeTargetId)
         : toggleSkillStack(stack, selectedAlly.allyId);
@@ -1183,6 +1336,7 @@ function renderHandArcCards(fanEl, paged, selectedAlly, activePlan) {
         <select class="hand-target-select">${allyOpts}</select>
       `;
       ctrlBar.querySelector(".btn-quick-toggle").addEventListener("click", () => {
+        if (isAnimatingTurn || bs.status !== "ongoing") return;
         const res = toggleBuffStack(stack, activeTargetId);
         if (!res.ok && res.reason === "limit_reached") {
           alert(`今ターンのバフ消費上限（${bs.consumeCardLimitTotal}枚）に達しています。`);
@@ -1190,18 +1344,22 @@ function renderHandArcCards(fanEl, paged, selectedAlly, activePlan) {
         renderBattleScreen();
       });
       ctrlBar.querySelector(".btn-qty-minus").addEventListener("click", () => {
+        if (isAnimatingTurn || bs.status !== "ongoing") return;
         setBuffStackCount(stack, activeTargetId, myCount - 1);
         renderBattleScreen();
       });
       ctrlBar.querySelector(".btn-qty-plus").addEventListener("click", () => {
+        if (isAnimatingTurn || bs.status !== "ongoing") return;
         setBuffStackCount(stack, activeTargetId, myCount + 1);
         renderBattleScreen();
       });
       ctrlBar.querySelector(".hand-qty-input").addEventListener("change", e => {
+        if (isAnimatingTurn || bs.status !== "ongoing") return;
         setBuffStackCount(stack, activeTargetId, e.target.value);
         renderBattleScreen();
       });
       ctrlBar.querySelector(".hand-target-select").addEventListener("change", e => {
+        if (isAnimatingTurn || bs.status !== "ongoing") return;
         setBuffStackCount(stack, e.target.value, Math.max(1, myCount || 1));
         renderBattleScreen();
       });
@@ -1219,7 +1377,7 @@ function renderHandArcCards(fanEl, paged, selectedAlly, activePlan) {
         </div>
       `;
       ctrlBar.querySelector(".btn-quick-skill-toggle").addEventListener("click", () => {
-        if (!selectedAlly) return;
+        if (isAnimatingTurn || !selectedAlly || bs.status !== "ongoing") return;
         toggleSkillStack(stack, selectedAlly.allyId);
         renderBattleScreen();
       });
@@ -1238,7 +1396,8 @@ function renderCardInspectorOverlay(selectedAlly) {
   const overlay = ensureBattleOverlayElements();
   const inspector = document.getElementById("battle-card-inspector");
   if (!overlay || !inspector) return;
-  if (!inspectedStackKey || !selectedAlly) {
+  const bs = appState.runState?.battleState;
+  if (!inspectedStackKey || !selectedAlly || bs?.status !== "ongoing") {
     overlay.classList.add("hidden");
     inspector.innerHTML = "";
     return;
@@ -1252,11 +1411,10 @@ function renderCardInspectorOverlay(selectedAlly) {
   }
 
   const { runState } = appState;
-  const bs = runState.battleState;
   const rc = stack.representative;
   const isBuff = rc.cardType === "battle";
-  const aliveAllies = bs.allies.filter(a => a.currentHp > 0);
-  const aliveEnemies = bs.enemies.filter(e => e.currentHp > 0);
+  const aliveAllies = bs.allies.filter(isUnitAlive);
+  const aliveEnemies = bs.enemies.filter(isUnitAlive);
   const meta = getSkillCardMeta(rc);
   const mKind = getMinusEffectKind(rc);
   const mLabels = { none: "なし", percent: "割合弱体化", small_mult: "小数負乗算", large_mult: "1超負乗算" };

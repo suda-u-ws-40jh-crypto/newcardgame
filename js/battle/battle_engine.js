@@ -1,5 +1,5 @@
 // ==========================================
-// js/battle/battle_engine.js : 固定3T・毎ターン各キャラ別手札配布・技各キャラ1枚・装備ドロップ・無限金策・エンドレス完全対応
+// js/battle/battle_engine.js : 固定3T・得意分野重み付き手札配布・技各キャラ1枚・敵全滅バグ修正・装備ドロップ・無限金策・エンドレス対応
 // ==========================================
 
 import {
@@ -9,7 +9,7 @@ import {
 } from "../core/state.js";
 
 import {
-  STAGES, ENEMY_TEMPLATES, RARITIES,
+  STAGES, ENEMY_TEMPLATES, RARITIES, STAT_LABELS,
   findCharacterMaster, getRoleMaster, getElementMultiplier,
   resolveCard, formatCompactNumber, generateDropEquipment
 } from "../core/masters.js";
@@ -19,14 +19,201 @@ import {
 } from "./calc_flip.js";
 
 const FIXED_MAX_TURNS = 3;
+const CORE_BUFF_STATS = ["physAtk", "specAtk", "physDef", "specDef", "speed"];
 
-function shuffleArray(list) {
-  const arr = [...list];
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
+const ELEM_LABELS = {
+  fire: "火",
+  water: "水",
+  wind: "風",
+  light: "光",
+  dark: "闇"
+};
+
+function isUnitAlive(unit) {
+  if (!unit) return false;
+  const hp = Number(unit.currentHp);
+  return Number.isFinite(hp) && hp > 0;
+}
+
+function normalizeUnitHp(unit) {
+  if (!unit) return;
+  const maxHpRaw = Number(unit.maxHp);
+  const maxHp = Number.isFinite(maxHpRaw) && maxHpRaw > 0 ? Math.max(1, Math.round(maxHpRaw)) : 1;
+  unit.maxHp = maxHp;
+
+  const curRaw = Number(unit.currentHp);
+  if (!Number.isFinite(curRaw)) {
+    unit.currentHp = 0;
+  } else {
+    unit.currentHp = Math.max(0, Math.min(maxHp, Math.round(curRaw)));
   }
-  return arr;
+}
+
+function applyDamageToUnit(unit, rawDamage) {
+  normalizeUnitHp(unit);
+  const d = Number(rawDamage);
+  if (d === Infinity || (Number.isFinite(d) && d >= unit.currentHp)) {
+    const dealt = unit.currentHp;
+    unit.currentHp = 0;
+    return { dealt, displayDamage: d === Infinity ? Infinity : Math.max(dealt, Math.round(d)) };
+  }
+  if (!Number.isFinite(d) || d <= 0) {
+    const fallback = Math.min(unit.currentHp, 5);
+    unit.currentHp = Math.max(0, unit.currentHp - fallback);
+    return { dealt: fallback, displayDamage: 5 };
+  }
+  const safeDmg = Math.max(1, Math.round(d));
+  const dealt = Math.min(unit.currentHp, safeDmg);
+  unit.currentHp = Math.max(0, unit.currentHp - safeDmg);
+  return { dealt, displayDamage: safeDmg };
+}
+
+function applyHealToUnit(unit, rawHeal) {
+  normalizeUnitHp(unit);
+  const h = Number(rawHeal);
+  if (h === Infinity) {
+    const gained = unit.maxHp - unit.currentHp;
+    unit.currentHp = unit.maxHp;
+    return gained;
+  }
+  const safeHeal = Number.isFinite(h) && h > 0 ? Math.round(h) : 0;
+  const prev = unit.currentHp;
+  unit.currentHp = Math.min(unit.maxHp, unit.currentHp + safeHeal);
+  return unit.currentHp - prev;
+}
+
+export function areAllEnemiesDefeated(bs = appState.runState?.battleState) {
+  if (!bs || !Array.isArray(bs.enemies)) return false;
+  return bs.enemies.every(e => !isUnitAlive(e));
+}
+
+// キャラごとの得意分野（属性・物理/特殊・回復・伸ばしやすいステータス）を判定
+function getAllySpecialtyProfile(ally) {
+  const bs = ally?.baseStats || {};
+  const roleStr = String(ally?.role || "").toLowerCase();
+  const roleMaster = getRoleMaster(ally?.role);
+  const isBackline = Boolean(roleMaster?.isBacklineProtected);
+
+  const physAtk = Number(bs.physAtk || 0);
+  const specAtk = Number(bs.specAtk || 0);
+  const physDef = Number(bs.physDef || 0);
+  const specDef = Number(bs.specDef || 0);
+  const speed = Number(bs.speed || 0);
+
+  const isTankRole = /tank|guard|shield|knight|defender|paladin|wall|vanguard|盾|守|衛|騎士|壁/.test(roleStr);
+  const isHealerRole = /heal|cleric|priest|saint|medic|bishop|nurse|support|buff|癒|僧|聖|回復|支援|補/.test(roleStr);
+  const isSpeedRole = /speed|thief|rogue|assassin|scout|ranger|ninja|archer|hunter|盗|疾|速|忍|弓|暗/.test(roleStr);
+  const isPhysRole = /warrior|fighter|knight|berserk|sword|blade|hunter|ranger|attacker|戦|剣|斧|槍|物理/.test(roleStr);
+  const isSpecRole = /mage|wizard|sorcerer|witch|sage|mystic|caster|scholar|魔|術|賢|特殊/.test(roleStr);
+
+  const statValues = [
+    { key: "physAtk", val: physAtk },
+    { key: "specAtk", val: specAtk },
+    { key: "physDef", val: physDef },
+    { key: "specDef", val: specDef },
+    { key: "speed", val: speed }
+  ];
+  const avgStat = statValues.reduce((s, it) => s + it.val, 0) / CORE_BUFF_STATS.length;
+  const sortedStats = [...statValues].sort((a, b) => b.val - a.val);
+  const topStat = sortedStats[0]?.key || "physAtk";
+
+  const prefersPhysical = physAtk > specAtk * 1.05 || (isPhysRole && physAtk >= specAtk);
+  const prefersSpecial = specAtk > physAtk * 1.05 || (isSpecRole && specAtk >= physAtk);
+  const prefersHeal = isHealerRole || (isBackline && specAtk >= physAtk);
+
+  const favoredBuffStats = new Set([topStat]);
+  for (const it of statValues) {
+    if (avgStat > 0 && it.val >= avgStat * 1.05) {
+      favoredBuffStats.add(it.key);
+    }
+  }
+  if (prefersPhysical) favoredBuffStats.add("physAtk");
+  if (prefersSpecial) favoredBuffStats.add("specAtk");
+  if (isTankRole) {
+    favoredBuffStats.add("maxHp");
+    favoredBuffStats.add("physDef");
+    favoredBuffStats.add("specDef");
+  }
+  if (isSpeedRole) favoredBuffStats.add("speed");
+  if (isHealerRole) {
+    favoredBuffStats.add("specAtk");
+    favoredBuffStats.add("maxHp");
+  }
+
+  return {
+    element: ally?.element && ally.element !== "none" ? ally.element : null,
+    isTankRole,
+    isHealerRole,
+    isSpeedRole,
+    prefersPhysical,
+    prefersSpecial,
+    prefersHeal,
+    topStat,
+    favoredBuffStats
+  };
+}
+
+export function getAllySpecialtyLabel(ally) {
+  if (!ally) return "";
+  const p = getAllySpecialtyProfile(ally);
+  const tags = [];
+  if (p.element && ELEM_LABELS[p.element]) tags.push(ELEM_LABELS[p.element]);
+  if (p.prefersHeal) tags.push("回復");
+  if (p.prefersPhysical) tags.push("物理");
+  else if (p.prefersSpecial) tags.push("特殊");
+  if (p.isTankRole) tags.push("耐久");
+  if (p.topStat && STAT_LABELS[p.topStat]) tags.push(STAT_LABELS[p.topStat]);
+  return [...new Set(tags)].join("・");
+}
+
+function getCardSpecialtyWeight(cardInst, ally) {
+  const rc = resolveCard(cardInst);
+  if (!rc || !ally) return 1.0;
+  const profile = getAllySpecialtyProfile(ally);
+  let weight = 1.0;
+
+  // 属性一致を強く優遇
+  if (profile.element && rc.element === profile.element) {
+    weight += 3.5;
+  }
+
+  if (rc.cardType === "skill_attack") {
+    if (rc.skillCategory === "physical") {
+      if (profile.prefersPhysical) weight += 4.0;
+      else if (profile.prefersSpecial) weight *= 0.85;
+    } else if (rc.skillCategory === "special") {
+      if (profile.prefersSpecial) weight += 4.0;
+      else if (profile.prefersPhysical) weight *= 0.85;
+    }
+  } else if (rc.cardType === "skill_heal") {
+    if (profile.prefersHeal) weight += 5.5;
+    else if (profile.prefersSpecial) weight += 2.0;
+    else if (profile.isTankRole) weight += 1.0;
+  } else if (rc.cardType === "battle") {
+    for (const [statKey, val] of Object.entries(rc.plus || {})) {
+      if (typeof val !== "number") continue;
+      if (profile.favoredBuffStats.has(statKey)) {
+        weight += statKey === profile.topStat ? 3.5 : 2.2;
+      }
+    }
+  }
+
+  return Math.max(0.25, weight);
+}
+
+function pickWeightedCardIndex(pool, ally) {
+  if (!Array.isArray(pool) || pool.length <= 1) return 0;
+  const weights = pool.map(c => getCardSpecialtyWeight(c, ally));
+  const total = weights.reduce((sum, w) => sum + w, 0);
+  if (!Number.isFinite(total) || total <= 0) {
+    return Math.floor(Math.random() * pool.length);
+  }
+  let r = Math.random() * total;
+  for (let i = 0; i < pool.length; i++) {
+    r -= weights[i];
+    if (r <= 0) return i;
+  }
+  return pool.length - 1;
 }
 
 export function getEligibleBattleHandCards(runStateOverride = null) {
@@ -54,7 +241,7 @@ export function dealTurnHandsForAllies(bs, runState, prevHandsMap = null) {
   const drawLimit = getCurrentTurnHandDrawCount();
   bs.handDrawLimitPerAlly = drawLimit;
 
-  const aliveAllies = (bs.allies || []).filter(a => a.currentHp > 0);
+  const aliveAllies = (bs.allies || []).filter(isUnitAlive);
   const newHands = {};
   for (const ally of bs.allies || []) {
     newHands[ally.allyId] = [];
@@ -75,19 +262,20 @@ export function dealTurnHandsForAllies(bs, runState, prevHandsMap = null) {
     }
   }
 
-  const freshPool = shuffleArray(eligible.filter(c => !prevUsedSet.has(c.uid)));
-  const recycledPool = shuffleArray(eligible.filter(c => prevUsedSet.has(c.uid)));
-  const orderedPool = [...freshPool, ...recycledPool];
+  // 直前ターン未使用カードを優先しつつ、各キャラの得意分野を重み付けして重複なし配布
+  const freshPool = eligible.filter(c => !prevUsedSet.has(c.uid));
+  const recycledPool = eligible.filter(c => prevUsedSet.has(c.uid));
 
-  // 重複なしで生存キャラへラウンドロビン配布（最大 drawLimit 枚/人）
-  let cursor = 0;
   for (let round = 0; round < drawLimit; round++) {
-    for (const ally of aliveAllies) {
-      if (cursor >= orderedPool.length) break;
-      newHands[ally.allyId].push(orderedPool[cursor].uid);
-      cursor += 1;
+    for (let i = 0; i < aliveAllies.length; i++) {
+      if (freshPool.length === 0 && recycledPool.length === 0) break;
+      const ally = aliveAllies[(i + round) % aliveAllies.length];
+      const pool = freshPool.length > 0 ? freshPool : recycledPool;
+      const idx = pickWeightedCardIndex(pool, ally);
+      const [picked] = pool.splice(idx, 1);
+      if (picked) newHands[ally.allyId].push(picked.uid);
     }
-    if (cursor >= orderedPool.length) break;
+    if (freshPool.length === 0 && recycledPool.length === 0) break;
   }
 
   bs.allyHandCardUids = newHands;
@@ -160,7 +348,12 @@ export function resumeSuspendedRun() {
       bs.majorWaves = Infinity;
     }
 
-    if (bs.status === "ongoing") {
+    (bs.allies || []).forEach(normalizeUnitHp);
+    (bs.enemies || []).forEach(normalizeUnitHp);
+
+    if (bs.status === "ongoing" && areAllEnemiesDefeated(bs)) {
+      finalizeWaveVictory(bs, rs, appState.saveData, bs.lastTurnFeed || []);
+    } else if (bs.status === "ongoing") {
       const eligibleCards = getEligibleBattleHandCards(rs);
       const eligibleSet = new Set(eligibleCards.map(c => c.uid));
       let hasAnyCard = false;
@@ -170,8 +363,8 @@ export function resumeSuspendedRun() {
           const cur = Array.isArray(bs.allyHandCardUids[ally.allyId])
             ? bs.allyHandCardUids[ally.allyId].filter(uid => eligibleSet.has(uid))
             : [];
-          bs.allyHandCardUids[ally.allyId] = ally.currentHp > 0 ? cur : [];
-          if (ally.currentHp > 0 && cur.length > 0) hasAnyCard = true;
+          bs.allyHandCardUids[ally.allyId] = isUnitAlive(ally) ? cur : [];
+          if (isUnitAlive(ally) && cur.length > 0) hasAnyCard = true;
         }
       }
 
@@ -232,7 +425,10 @@ function initializeRunSession(cfg) {
       tempModifiers: { maxHp: 1, physAtk: 1, specAtk: 1, physDef: 1, specDef: 1, speed: 1 }
     };
     const eff = computeAllyEffectiveStats(tempAlly, []);
-    return { ...tempAlly, maxHp: eff.maxHp, currentHp: eff.maxHp };
+    const safeMaxHp = Number.isFinite(Number(eff.maxHp)) && Number(eff.maxHp) > 0
+      ? Math.max(1, Math.round(eff.maxHp))
+      : Math.max(1, Math.round(Number(m.baseStats?.maxHp || 100)));
+    return { ...tempAlly, maxHp: safeMaxHp, currentHp: safeMaxHp };
   }).filter(Boolean);
 
   const majorWave = cfg.startMajorWave;
@@ -290,8 +486,8 @@ function initializeRunSession(cfg) {
       allyHandCardUids: {},
       allies,
       enemies,
-      lastTurnFeed: [`⚔️ ${cfg.stageName} WAVE ${majorWave}-${minorWave} 開始！（制限${FIXED_MAX_TURNS}T / 各キャラ手札上限${handDrawLimitPerAlly}枚${startFloorNote}）`],
-      logs: [{ type: "flip", text: `⚔️ WAVE ${majorWave}-${minorWave} 開始！（制限${FIXED_MAX_TURNS}T / 敵${enemies.length}体 / 各キャラ手札上限${handDrawLimitPerAlly}枚${startFloorNote}）` }]
+      lastTurnFeed: [`⚔️ ${cfg.stageName} WAVE ${majorWave}-${minorWave} 開始！（制限${FIXED_MAX_TURNS}T / 各キャラ手札上限${handDrawLimitPerAlly}枚・得意分野出やすめ${startFloorNote}）`],
+      logs: [{ type: "flip", text: `⚔️ WAVE ${majorWave}-${minorWave} 開始！（制限${FIXED_MAX_TURNS}T / 敵${enemies.length}体 / 各キャラ手札上限${handDrawLimitPerAlly}枚・得意分野出やすめ${startFloorNote}）` }]
     }
   };
 
@@ -314,7 +510,6 @@ export function generateWaveEnemies(majorWave = 1, minorWave = 1, minorPerMajor 
     ? (isEndless ? 3 : 2 + Math.min(1, majorWave - 1))
     : Math.min(4, 2 + Math.floor(effectiveWave / 3));
 
-  // エンドレスは超急上昇／ゴールド周回はエンドレスより易しめだが着実に強敵化
   let hpMult, atkMult, spdMult, defMult;
   if (isEndless) {
     hpMult = Math.pow(3.6, effectiveWave - 1) * Math.pow(2.2, majorWave - 1);
@@ -364,7 +559,7 @@ export function generateWaveEnemies(majorWave = 1, minorWave = 1, minorPerMajor 
       isBoss,
       maxHp,
       currentHp: maxHp,
-      goldReward,
+      goldReward: Number.isFinite(goldReward) ? Math.max(0, goldReward) : 60,
       stats: {
         physAtk: Math.max(5, Math.round((isEndless ? 40 : 32) * (tpl.physAtkRatio || 1) * atkMult * bossAtkMult)),
         specAtk: Math.max(5, Math.round((isEndless ? 38 : 30) * (tpl.specAtkRatio || 1) * atkMult * bossAtkMult)),
@@ -402,30 +597,99 @@ function rollWaveEquipmentDrops() {
   if (!Array.isArray(runState.runObtainedEquipments)) runState.runObtainedEquipments = [];
 
   for (let i = 0; i < dropCount; i++) {
-    const eq = generateDropEquipment({
-      waveNumber: effectiveWave,
-      luckLevel,
-      isStageClear: isFinal
-    });
-    saveData.ownedEquipments.push(eq);
-    runState.runObtainedEquipments.push(eq);
-    dropped.push(eq);
+    try {
+      const eq = generateDropEquipment({
+        waveNumber: effectiveWave,
+        luckLevel,
+        isStageClear: isFinal
+      });
+      if (!eq) continue;
+      saveData.ownedEquipments.push(eq);
+      runState.runObtainedEquipments.push(eq);
+      dropped.push(eq);
+    } catch (err) {
+      console.warn("Equipment drop generation failed:", err);
+    }
   }
   return dropped;
+}
+
+// 敵全滅時の勝利処理（2重報酬を防いで確実に勝利状態へ遷移させる）
+function finalizeWaveVictory(bs, runState, saveData, turnFeed = []) {
+  if (!bs || !runState || !saveData) return { alreadyFinalized: false };
+  if (bs.status === "victory") return { alreadyFinalized: true };
+
+  bs.status = "victory";
+  bs.allyHandCardUids = {};
+  runState.plannedBuffTargets = {};
+  for (const ally of bs.allies || []) {
+    if (runState.plannedActions?.[ally.allyId]) {
+      runState.plannedActions[ally.allyId].skillCardUid = null;
+      runState.plannedActions[ally.allyId].fallbackAction = "basic";
+    }
+  }
+
+  const waveGold = (bs.enemies || []).reduce((s, e) => {
+    const g = Number(e?.goldReward);
+    return s + (Number.isFinite(g) && g > 0 ? Math.round(g) : 60);
+  }, 0);
+  saveData.gold = Number(saveData.gold || 0) + waveGold;
+  runState.earnedGold = Number(runState.earnedGold || 0) + waveGold;
+
+  if (!Array.isArray(bs.logs)) bs.logs = [];
+  const goldMsg = `💰 報酬ゴールド +${formatCompactNumber(waveGold)}G 獲得！`;
+  bs.logs.push({ type: "flip", text: goldMsg });
+  turnFeed.push(goldMsg);
+
+  let droppedEquipments = [];
+  try {
+    droppedEquipments = rollWaveEquipmentDrops();
+  } catch (err) {
+    console.warn("Wave drop roll failed:", err);
+    droppedEquipments = [];
+  }
+  runState.lastWaveDroppedEquipments = droppedEquipments;
+  for (const eq of droppedEquipments) {
+    if (!eq) continue;
+    const dropMsg = `🎁 装備ドロップ！【${eq.rarity}】${eq.name}`;
+    bs.logs.push({ type: "flip", text: dropMsg });
+    turnFeed.push(dropMsg);
+  }
+
+  bs.lastTurnFeed = turnFeed.length > 0 ? turnFeed : [goldMsg];
+  persistSaveData();
+  return { alreadyFinalized: false };
+}
+
+export function ensureBattleVictoryIfEnemiesCleared() {
+  const { saveData, runState } = appState;
+  const bs = runState?.battleState;
+  if (!saveData || !runState || !bs) return false;
+  (bs.allies || []).forEach(normalizeUnitHp);
+  (bs.enemies || []).forEach(normalizeUnitHp);
+
+  if (bs.status === "victory") return true;
+  if (bs.status === "ongoing" && areAllEnemiesDefeated(bs)) {
+    finalizeWaveVictory(bs, runState, saveData, ["🏆 敵を全員倒しました！"]);
+    return true;
+  }
+  return false;
 }
 
 export function buildTurnOrderTimeline() {
   const bs = appState.runState?.battleState;
   if (!bs) return [];
   const timeline = [];
-  for (const ally of bs.allies) {
-    if (ally.currentHp <= 0) continue;
+  for (const ally of bs.allies || []) {
+    if (!isUnitAlive(ally)) continue;
     const eff = computeAllyEffectiveStats(ally, getBuffUidsAssignedToAlly(ally.allyId));
-    timeline.push({ side: "ally", id: ally.allyId, name: ally.name, element: ally.element, speed: eff.speed });
+    const spd = Number(eff.speed);
+    timeline.push({ side: "ally", id: ally.allyId, name: ally.name, element: ally.element, speed: Number.isFinite(spd) ? spd : 0 });
   }
-  for (const enemy of bs.enemies) {
-    if (enemy.currentHp <= 0) continue;
-    timeline.push({ side: "enemy", id: enemy.uid, name: enemy.name, element: enemy.element, speed: enemy.stats.speed });
+  for (const enemy of bs.enemies || []) {
+    if (!isUnitAlive(enemy)) continue;
+    const spd = Number(enemy.stats?.speed);
+    timeline.push({ side: "enemy", id: enemy.uid, name: enemy.name, element: enemy.element, speed: Number.isFinite(spd) ? spd : 0 });
   }
   timeline.sort((a, b) => b.speed - a.speed);
   return timeline;
@@ -480,7 +744,22 @@ export function restoreConsumedRunCards() {
 export function executeBattleTurn() {
   const { saveData, runState } = appState;
   const bs = runState?.battleState;
-  if (!saveData || !bs || bs.status !== "ongoing") return { outcome: "none", actionSteps: [] };
+  if (!saveData || !bs) return { outcome: "none", actionSteps: [] };
+
+  (bs.allies || []).forEach(normalizeUnitHp);
+  (bs.enemies || []).forEach(normalizeUnitHp);
+
+  if (bs.status === "victory") {
+    return { outcome: "wave_victory", actionSteps: [] };
+  }
+  if (bs.status !== "ongoing") {
+    return { outcome: "none", actionSteps: [] };
+  }
+  // 既に全敵が倒されている場合は即座に勝利処理へ移行
+  if (areAllEnemiesDefeated(bs)) {
+    finalizeWaveVictory(bs, runState, saveData, ["🏆 敵を全員倒しました！"]);
+    return { outcome: "wave_victory", actionSteps: [] };
+  }
 
   const prevHands = bs.allyHandCardUids
     ? JSON.parse(JSON.stringify(bs.allyHandCardUids))
@@ -494,7 +773,7 @@ export function executeBattleTurn() {
   const savedPlans = {};
 
   for (const ally of bs.allies) {
-    if (ally.currentHp <= 0) continue;
+    if (!isUnitAlive(ally)) continue;
     const buffUids = getBuffUidsAssignedToAlly(ally.allyId);
     const eff = computeAllyEffectiveStats(ally, buffUids);
     allyEffMap[ally.allyId] = eff;
@@ -532,7 +811,7 @@ export function executeBattleTurn() {
   // 技カードは各キャラ独立で1枚ずつ発動・消費可能
   const allyActionInfos = {};
   for (const ally of bs.allies) {
-    if (ally.currentHp <= 0) continue;
+    if (!isUnitAlive(ally)) continue;
     const actInfo = getAllyPlannedActionInfo(ally, savedPlans[ally.allyId]);
     allyActionInfos[ally.allyId] = actInfo;
     if (actInfo.isCard && actInfo.cardUid) {
@@ -556,12 +835,23 @@ export function executeBattleTurn() {
   }
 
   const timeline = [];
-  for (const a of bs.allies) if (a.currentHp > 0) timeline.push({ side: "ally", actor: a, speed: allyEffMap[a.allyId].speed });
-  for (const e of bs.enemies) if (e.currentHp > 0) timeline.push({ side: "enemy", actor: e, speed: e.stats.speed });
+  for (const a of bs.allies) {
+    if (isUnitAlive(a)) {
+      const s = Number(allyEffMap[a.allyId]?.speed);
+      timeline.push({ side: "ally", actor: a, speed: Number.isFinite(s) ? s : 0 });
+    }
+  }
+  for (const e of bs.enemies) {
+    if (isUnitAlive(e)) {
+      const s = Number(e.stats?.speed);
+      timeline.push({ side: "enemy", actor: e, speed: Number.isFinite(s) ? s : 0 });
+    }
+  }
   timeline.sort((a, b) => b.speed - a.speed);
 
   for (const entry of timeline) {
-    if (entry.actor.currentHp <= 0) continue;
+    if (areAllEnemiesDefeated(bs)) break;
+    if (!isUnitAlive(entry.actor)) continue;
 
     if (entry.side === "ally") {
       const ally = entry.actor;
@@ -579,25 +869,25 @@ export function executeBattleTurn() {
           hpAfter: ally.currentHp, maxHp: ally.maxHp, logText: msg
         });
       } else if (act.cardType === "skill_heal") {
-        const aliveAllies = bs.allies.filter(a => a.currentHp > 0);
+        const aliveAllies = bs.allies.filter(isUnitAlive);
         const targets = act.targetType === "all_allies"
           ? aliveAllies
           : [aliveAllies.find(a => a.allyId === plan.targetAllyId) || aliveAllies[0]].filter(Boolean);
 
         for (const t of targets) {
           const healAmt = calculateHealCardAmount(eff, act);
-          t.currentHp = Math.min(t.maxHp, t.currentHp + healAmt);
-          const msg = `💚 ${ally.name} の「${act.name}」▶ ${t.name} を ${formatCompactNumber(healAmt)} 回復！`;
+          const actualHeal = applyHealToUnit(t, healAmt);
+          const msg = `💚 ${ally.name} の「${act.name}」▶ ${t.name} を ${formatCompactNumber(actualHeal)} 回復！`;
           bs.logs.push({ type: "heal", text: msg });
           turnFeed.push(msg);
           actionSteps.push({
             attackerSelector: `[data-ally-id="${ally.allyId}"]`, targetSelector: `[data-ally-id="${t.allyId}"]`,
-            isEnemyAttack: false, element: act.element, popupText: `+${formatCompactNumber(healAmt)}HP`, popupType: "is-heal",
+            isEnemyAttack: false, element: act.element, popupText: `+${formatCompactNumber(actualHeal)}HP`, popupType: "is-heal",
             hpAfter: t.currentHp, maxHp: t.maxHp, isDeadAfter: false, logText: msg
           });
         }
       } else {
-        const aliveEnemies = bs.enemies.filter(e => e.currentHp > 0);
+        const aliveEnemies = bs.enemies.filter(isUnitAlive);
         if (aliveEnemies.length === 0) break;
         const targets = act.targetType === "all_enemies"
           ? aliveEnemies
@@ -605,37 +895,39 @@ export function executeBattleTurn() {
         const atkElem = act.element && act.element !== "none" ? act.element : ally.element;
 
         for (const enemy of targets) {
+          if (!isUnitAlive(enemy)) continue;
           const elemMult = getElementMultiplier(atkElem, enemy.element);
           const dmgRes = calculateSkillCardDamage(eff, act, enemy.stats, elemMult);
 
           if (dmgRes.isEnemyHeal) {
-            enemy.currentHp = Math.min(enemy.maxHp, enemy.currentHp + dmgRes.healAmount);
-            const msg = `💚【攻撃力マイナス反転】${ally.name} の「${act.name}」▶ ${enemy.name} が ${formatCompactNumber(dmgRes.healAmount)} 回復！`;
+            const actualHeal = applyHealToUnit(enemy, dmgRes.healAmount);
+            const msg = `💚【攻撃力マイナス反転】${ally.name} の「${act.name}」▶ ${enemy.name} が ${formatCompactNumber(actualHeal)} 回復！`;
             bs.logs.push({ type: "heal", text: msg });
             turnFeed.push(msg);
             actionSteps.push({
               attackerSelector: `[data-ally-id="${ally.allyId}"]`, targetSelector: `[data-unit-uid="${enemy.uid}"]`,
-              isEnemyAttack: false, element: atkElem, popupText: `+${formatCompactNumber(dmgRes.healAmount)} (敵回復!)`, popupType: "is-heal",
+              isEnemyAttack: false, element: atkElem, popupText: `+${formatCompactNumber(actualHeal)} (敵回復!)`, popupType: "is-heal",
               hpAfter: enemy.currentHp, maxHp: enemy.maxHp, isDeadAfter: false, logText: msg
             });
           } else {
-            enemy.currentHp = Math.max(0, enemy.currentHp - dmgRes.damage);
-            const msg = `⚔️ ${ally.name} の「${act.name}」▶ ${enemy.name} に ${formatCompactNumber(dmgRes.damage)} ダメージ！${dmgRes.isCrit ? "（弱点！）" : ""}`;
+            const { displayDamage } = applyDamageToUnit(enemy, dmgRes.damage);
+            const isDeadAfter = !isUnitAlive(enemy);
+            const msg = `⚔️ ${ally.name} の「${act.name}」▶ ${enemy.name} に ${formatCompactNumber(displayDamage)} ダメージ！${dmgRes.isCrit ? "（弱点！）" : ""}${isDeadAfter ? "（撃破！）" : ""}`;
             bs.logs.push({ type: "", text: msg });
             turnFeed.push(msg);
             actionSteps.push({
               attackerSelector: `[data-ally-id="${ally.allyId}"]`, targetSelector: `[data-unit-uid="${enemy.uid}"]`,
               isEnemyAttack: false, element: atkElem,
-              popupText: `${dmgRes.isCrit ? "💥" : "-"}${formatCompactNumber(dmgRes.damage)}`,
+              popupText: `${dmgRes.isCrit ? "💥" : "-"}${formatCompactNumber(displayDamage)}`,
               popupType: dmgRes.isCrit ? "is-crit" : "is-damage",
-              hpAfter: enemy.currentHp, maxHp: enemy.maxHp, isDeadAfter: enemy.currentHp <= 0, logText: msg
+              hpAfter: enemy.currentHp, maxHp: enemy.maxHp, isDeadAfter, logText: msg
             });
           }
         }
       }
     } else {
       const enemy = entry.actor;
-      const aliveAllies = bs.allies.filter(a => a.currentHp > 0);
+      const aliveAllies = bs.allies.filter(isUnitAlive);
       if (aliveAllies.length === 0) break;
 
       const front = aliveAllies.filter(a => !getRoleMaster(a.role).isBacklineProtected);
@@ -643,21 +935,24 @@ export function executeBattleTurn() {
       const target = pool[Math.floor(Math.random() * pool.length)];
       const tEff = allyEffMap[target.allyId] || computeAllyEffectiveStats(target, []);
 
-      const useSpec = enemy.stats.specAtk > enemy.stats.physAtk;
-      const eAtk = useSpec ? enemy.stats.specAtk : enemy.stats.physAtk;
-      const aDef = useSpec ? tEff.specDef : tEff.physDef;
+      const useSpec = Number(enemy.stats?.specAtk || 0) > Number(enemy.stats?.physAtk || 0);
+      const eAtk = Number(useSpec ? enemy.stats?.specAtk : enemy.stats?.physAtk) || 0;
+      const aDef = Number(useSpec ? tEff.specDef : tEff.physDef);
+      const safeDef = Number.isFinite(aDef) ? aDef : 0;
       const elemMult = getElementMultiplier(enemy.element, target.element);
       const guardMult = guardingAllies.has(target.allyId) ? 0.65 : 1.0;
-      const dmg = Math.max(4, Math.round((eAtk * (enemy.isBoss ? 1.15 : 1.0) - aDef * 0.42) * elemMult * guardMult));
+      const rawDmg = (eAtk * (enemy.isBoss ? 1.15 : 1.0) - safeDef * 0.42) * elemMult * guardMult;
+      const safeEnemyDmg = Number.isFinite(rawDmg) ? Math.max(4, Math.round(rawDmg)) : 4;
 
-      target.currentHp = Math.max(0, target.currentHp - dmg);
-      const msg = `🔥 ${enemy.name} の攻撃 ▶ ${target.name} に ${formatCompactNumber(dmg)} ダメージ！${guardMult < 1 ? "（防御軽減）" : ""}`;
+      const { displayDamage } = applyDamageToUnit(target, safeEnemyDmg);
+      const isDeadAfter = !isUnitAlive(target);
+      const msg = `🔥 ${enemy.name} の攻撃 ▶ ${target.name} に ${formatCompactNumber(displayDamage)} ダメージ！${guardMult < 1 ? "（防御軽減）" : ""}`;
       bs.logs.push({ type: "enemy", text: msg });
       turnFeed.push(msg);
       actionSteps.push({
         attackerSelector: `[data-unit-uid="${enemy.uid}"]`, targetSelector: `[data-ally-id="${target.allyId}"]`,
-        isEnemyAttack: true, element: enemy.element, popupText: `-${formatCompactNumber(dmg)}`, popupType: "is-damage",
-        hpAfter: target.currentHp, maxHp: target.maxHp, isDeadAfter: target.currentHp <= 0, logText: msg
+        isEnemyAttack: true, element: enemy.element, popupText: `-${formatCompactNumber(displayDamage)}`, popupType: "is-damage",
+        hpAfter: target.currentHp, maxHp: target.maxHp, isDeadAfter, logText: msg
       });
     }
   }
@@ -665,45 +960,30 @@ export function executeBattleTurn() {
   bs.turn += 1;
   runState.totalTurnsUsed = (runState.totalTurnsUsed || 0) + 1;
 
-  const allEnemiesDead = bs.enemies.every(e => e.currentHp <= 0);
-  const allAlliesDead = bs.allies.every(a => a.currentHp <= 0);
+  const allEnemiesDead = areAllEnemiesDefeated(bs);
+  const allAlliesDead = (bs.allies || []).every(a => !isUnitAlive(a));
 
   let outcome = "ongoing";
   if (allEnemiesDead) {
-    bs.status = "victory";
-    bs.allyHandCardUids = {};
-    const waveGold = bs.enemies.reduce((s, e) => s + (e.goldReward || 60), 0);
-    saveData.gold = Number(saveData.gold || 0) + waveGold;
-    runState.earnedGold = Number(runState.earnedGold || 0) + waveGold;
-
-    const goldMsg = `💰 報酬ゴールド +${formatCompactNumber(waveGold)}G 獲得！`;
-    bs.logs.push({ type: "flip", text: goldMsg });
-    turnFeed.push(goldMsg);
-
-    const droppedEquipments = rollWaveEquipmentDrops();
-    runState.lastWaveDroppedEquipments = droppedEquipments;
-    for (const eq of droppedEquipments) {
-      const dropMsg = `🎁 装備ドロップ！【${eq.rarity}】${eq.name}`;
-      bs.logs.push({ type: "flip", text: dropMsg });
-      turnFeed.push(dropMsg);
-    }
-
+    finalizeWaveVictory(bs, runState, saveData, turnFeed);
     outcome = "wave_victory";
   } else if (allAlliesDead || bs.turn > bs.maxTurns) {
     bs.status = "defeat";
     bs.allyHandCardUids = {};
     runState.lastWaveDroppedEquipments = [];
     outcome = bs.turn > bs.maxTurns && !allAlliesDead ? "turn_limit_over" : "defeat";
+    bs.lastTurnFeed = turnFeed.length > 0 ? turnFeed : ["行動なし"];
+    persistSaveData();
   } else {
     runState.lastWaveDroppedEquipments = [];
     dealTurnHandsForAllies(bs, runState, prevHands);
-    const dealMsg = `🃏 ターン${bs.turn}開始：各キャラに新しいカードを配布！（上限${bs.handDrawLimitPerAlly}枚/人）`;
+    const dealMsg = `🃏 ターン${bs.turn}開始：各キャラに得意分野が出やすい新しいカードを配布！（上限${bs.handDrawLimitPerAlly}枚/人）`;
     bs.logs.push({ type: "flip", text: dealMsg });
     turnFeed.push(dealMsg);
+    bs.lastTurnFeed = turnFeed.length > 0 ? turnFeed : ["行動なし"];
+    persistSaveData();
   }
 
-  bs.lastTurnFeed = turnFeed.length > 0 ? turnFeed : ["行動なし"];
-  persistSaveData();
   return { outcome, actionSteps };
 }
 
@@ -737,16 +1017,19 @@ export function advanceToNextWave() {
   bs.turn = 1;
   bs.maxTurns = FIXED_MAX_TURNS;
   bs.status = "ongoing";
-  bs.enemies = generateWaveEnemies(bs.majorWave, bs.minorWave, bs.minorWavesPerMajor, runState.isEndless);
+  bs.enemies = generateWaveEnemies(bs.majorWave, bs.minorWave, bs.minorWavesPerMajor, runState.isEndless, runState);
 
   for (const ally of bs.allies) {
     const eff = computeAllyEffectiveStats(ally, []);
-    ally.maxHp = eff.maxHp;
-    if (ally.currentHp <= 0) {
+    const nextMaxHp = Number.isFinite(Number(eff.maxHp)) && Number(eff.maxHp) > 0
+      ? Math.max(1, Math.round(eff.maxHp))
+      : Math.max(1, Math.round(Number(ally.maxHp || 100)));
+    ally.maxHp = nextMaxHp;
+    if (!isUnitAlive(ally)) {
       ally.currentHp = Math.max(1, Math.round(ally.maxHp * 0.5));
       bs.logs.push({ type: "heal", text: `✨ WAVEクリアの加護で ${ally.name} が復活！（HP: ${formatCompactNumber(ally.currentHp)}/${formatCompactNumber(ally.maxHp)}）` });
     } else {
-      ally.currentHp = Math.min(ally.maxHp, ally.currentHp + Math.round(ally.maxHp * 0.25));
+      applyHealToUnit(ally, Math.round(ally.maxHp * 0.25));
     }
     if (runState.plannedActions[ally.allyId]) {
       runState.plannedActions[ally.allyId].targetEnemyUid = bs.enemies[0]?.uid || null;
@@ -761,6 +1044,6 @@ export function advanceToNextWave() {
   const floorBonusNote = runState.goldFloorScaling
     ? ` ／ 上層ゴールドボーナス ×${(1 + (bs.majorWave - 1) * 0.35).toFixed(2)}`
     : "";
-  bs.logs.push({ type: "flip", text: `⚔️ WAVE ${bs.majorWave}-${bs.minorWave} 開始！（制限${FIXED_MAX_TURNS}T / 敵${bs.enemies.length}体 / 各キャラ手札上限${bs.handDrawLimitPerAlly}枚${floorBonusNote}）` });
+  bs.logs.push({ type: "flip", text: `⚔️ WAVE ${bs.majorWave}-${bs.minorWave} 開始！（制限${FIXED_MAX_TURNS}T / 敵${bs.enemies.length}体 / 各キャラ手札上限${bs.handDrawLimitPerAlly}枚・得意分野出やすめ${floorBonusNote}）` });
   persistSaveData();
 }

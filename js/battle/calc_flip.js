@@ -1,5 +1,5 @@
 // ==========================================
-// js/battle/calc_flip.js : ステータス計算・負の乗算反転・カード効果内訳＆差分返却・技ダメージ／回復計算
+// js/battle/calc_flip.js : ステータス計算・負の乗算反転・NaN/Infinity防止・カード効果内訳＆差分返却・技ダメージ／回復計算
 // ==========================================
 
 import {
@@ -8,18 +8,41 @@ import {
 import { resolveCard, resolveEquipment, STAT_LABELS } from "../core/masters.js";
 
 const STAT_KEYS = ["maxHp", "physAtk", "specAtk", "physDef", "specDef", "speed"];
+const MAX_SAFE_VALUE = 1e150;
+
+function toFiniteNumber(value, fallback = 0) {
+  if (value === null || value === undefined || value === "") return fallback;
+  const n = Number(value);
+  if (Number.isNaN(n)) return fallback;
+  if (n === Infinity) return MAX_SAFE_VALUE;
+  if (n === -Infinity) return -MAX_SAFE_VALUE;
+  if (Math.abs(n) > MAX_SAFE_VALUE) return Math.sign(n) * MAX_SAFE_VALUE;
+  return n;
+}
+
+function safeAdd(a, b) {
+  return toFiniteNumber(toFiniteNumber(a, 0) + toFiniteNumber(b, 0), 0);
+}
+
+function safeMultiply(a, b) {
+  return toFiniteNumber(toFiniteNumber(a, 0) * toFiniteNumber(b, 0), 0);
+}
+
+function safeRound(value, fallback = 0) {
+  return Math.round(toFiniteNumber(value, fallback));
+}
 
 export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
   const { saveData } = appState;
   const allyId = ally?.allyId || ally?.id;
 
   const baseStatsOnly = {
-    maxHp: Number(ally?.baseStats?.maxHp || 100),
-    physAtk: Number(ally?.baseStats?.physAtk || 0),
-    specAtk: Number(ally?.baseStats?.specAtk || 0),
-    physDef: Number(ally?.baseStats?.physDef || 0),
-    specDef: Number(ally?.baseStats?.specDef || 0),
-    speed: Number(ally?.baseStats?.speed || 0)
+    maxHp: Math.max(1, toFiniteNumber(ally?.baseStats?.maxHp, 100)),
+    physAtk: toFiniteNumber(ally?.baseStats?.physAtk, 0),
+    specAtk: toFiniteNumber(ally?.baseStats?.specAtk, 0),
+    physDef: toFiniteNumber(ally?.baseStats?.physDef, 0),
+    specDef: toFiniteNumber(ally?.baseStats?.specDef, 0),
+    speed: toFiniteNumber(ally?.baseStats?.speed, 0)
   };
 
   const baseAndEquip = { ...baseStatsOnly };
@@ -48,12 +71,12 @@ export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
     for (const slotKey of EQUIP_SLOT_KEYS) {
       const resEq = resolveEquipment(getAllyEquippedItem(allyId, slotKey));
       if (!resEq) continue;
-      baseAndEquip.maxHp += Number(resEq.maxHp || 0);
-      baseAndEquip.physAtk += Number(resEq.physAtk || 0);
-      baseAndEquip.specAtk += Number(resEq.specAtk || 0);
-      baseAndEquip.physDef += Number(resEq.physDef || 0);
-      baseAndEquip.specDef += Number(resEq.specDef || 0);
-      baseAndEquip.speed += Number(resEq.speed || 0);
+      baseAndEquip.maxHp = safeAdd(baseAndEquip.maxHp, resEq.maxHp);
+      baseAndEquip.physAtk = safeAdd(baseAndEquip.physAtk, resEq.physAtk);
+      baseAndEquip.specAtk = safeAdd(baseAndEquip.specAtk, resEq.specAtk);
+      baseAndEquip.physDef = safeAdd(baseAndEquip.physDef, resEq.physDef);
+      baseAndEquip.specDef = safeAdd(baseAndEquip.specDef, resEq.specDef);
+      baseAndEquip.speed = safeAdd(baseAndEquip.speed, resEq.speed);
       const slotLabel = EQUIP_SLOT_LABELS?.[slotKey] || slotKey;
       for (const uid of resEq.socketedCardUids || []) {
         const c = saveData?.ownedCards?.find(item => item.uid === uid);
@@ -74,8 +97,9 @@ export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
   const buckets = {};
   const statBreakdown = {};
   for (const k of STAT_KEYS) {
+    const initMod = toFiniteNumber(ally?.tempModifiers?.[k], 1);
     buckets[k] = {
-      posMult: Number(ally?.tempModifiers?.[k] || 1),
+      posMult: initMod !== 0 ? initMod : 1,
       plusLargeNegs: [],
       minusLargeNegs: [],
       minusSmallNegs: []
@@ -109,17 +133,19 @@ export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
     }
 
     // プラス効果枠：正の乗算と1超負乗算のみ（マイナス小数乗算は廃止）
-    for (const [k, v] of Object.entries(rc.plus || {})) {
-      if (typeof v !== "number" || !buckets[k]) continue;
+    for (const [k, rawV] of Object.entries(rc.plus || {})) {
+      if (typeof rawV !== "number" || Number.isNaN(rawV) || !buckets[k]) continue;
+      const v = toFiniteNumber(rawV, 0);
+      const dispV = Number.isFinite(rawV) ? rawV : v;
       if (v > 0) {
-        buckets[k].posMult *= v;
+        buckets[k].posMult = safeMultiply(buckets[k].posMult, v);
         statBreakdown[k].push({
           uid: rc.uid,
           name: rc.name,
           sourceKind: srcInfo.sourceKind,
           sourceLabel: srcInfo.sourceLabel,
           kind: "plus",
-          text: `×${v}`
+          text: `×${dispV}`
         });
       } else if (v <= -1) {
         buckets[k].plusLargeNegs.push(v);
@@ -129,44 +155,47 @@ export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
           sourceKind: srcInfo.sourceKind,
           sourceLabel: srcInfo.sourceLabel,
           kind: "plus_neg",
-          text: `×${v}`
+          text: `×${dispV}`
         });
       }
     }
 
     // マイナス効果枠：割合(%)・1超負乗算・マイナス小数乗算
     const m = rc.minus;
-    if (!m || !m.stat || typeof m.value !== "number" || !buckets[m.stat]) continue;
+    if (!m || !m.stat || typeof m.value !== "number" || Number.isNaN(m.value) || !buckets[m.stat]) continue;
+    const mv = toFiniteNumber(m.value, 0);
+    const dispMv = Number.isFinite(m.value) ? m.value : mv;
     if (m.type === "percent") {
-      buckets[m.stat].posMult *= Math.max(0.05, 1 + m.value / 100);
+      const pctMult = Math.max(0.05, toFiniteNumber(1 + mv / 100, 0.05));
+      buckets[m.stat].posMult = safeMultiply(buckets[m.stat].posMult, pctMult);
       statBreakdown[m.stat].push({
         uid: rc.uid,
         name: rc.name,
         sourceKind: srcInfo.sourceKind,
         sourceLabel: srcInfo.sourceLabel,
         kind: "minus",
-        text: `${m.value >= 0 ? "+" : ""}${m.value}%`
+        text: `${dispMv >= 0 ? "+" : ""}${dispMv}%`
       });
     } else if (m.type === "mult") {
-      if (m.value <= -1) {
-        buckets[m.stat].minusLargeNegs.push(m.value);
+      if (mv <= -1) {
+        buckets[m.stat].minusLargeNegs.push(mv);
         statBreakdown[m.stat].push({
           uid: rc.uid,
           name: rc.name,
           sourceKind: srcInfo.sourceKind,
           sourceLabel: srcInfo.sourceLabel,
           kind: "minus_neg",
-          text: `×${m.value}`
+          text: `×${dispMv}`
         });
-      } else if (m.value < 0) {
-        buckets[m.stat].minusSmallNegs.push(m.value);
+      } else if (mv < 0) {
+        buckets[m.stat].minusSmallNegs.push(mv);
         statBreakdown[m.stat].push({
           uid: rc.uid,
           name: rc.name,
           sourceKind: srcInfo.sourceKind,
           sourceLabel: srcInfo.sourceLabel,
           kind: "minus_small_neg",
-          text: `×${m.value}`
+          text: `×${dispMv}`
         });
       }
     }
@@ -182,7 +211,7 @@ export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
   for (const k of STAT_KEYS) {
     const b = buckets[k];
     const label = STAT_LABELS[k] || k;
-    let posMult = b.posMult;
+    let posMult = toFiniteNumber(b.posMult, 1);
     const unpairedNegs = [];
 
     const plusLarge = [...b.plusLargeNegs].sort((a, c) => Math.abs(c) - Math.abs(a));
@@ -192,8 +221,8 @@ export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
     // ステップ1：プラス枠の1超負乗算 × マイナス枠の1超負乗算
     const largePairs = Math.min(plusLarge.length, minusLarge.length);
     for (let i = 0; i < largePairs; i++) {
-      const comboMult = plusLarge[i] * minusLarge[i];
-      posMult *= comboMult;
+      const comboMult = safeMultiply(plusLarge[i], minusLarge[i]);
+      posMult = safeMultiply(posMult, comboMult);
       flippedDetails.push({ stat: k, label, mult: comboMult });
     }
     const remPlusLarge = plusLarge.slice(largePairs);
@@ -203,8 +232,8 @@ export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
     // 2a：マイナス小数乗算 × マイナス枠に残った1超負乗算
     const smallWithLargePairs = Math.min(minusSmall.length, remMinusLarge.length);
     for (let i = 0; i < smallWithLargePairs; i++) {
-      const comboMult = minusSmall[i] * remMinusLarge[i];
-      posMult *= comboMult;
+      const comboMult = safeMultiply(minusSmall[i], remMinusLarge[i]);
+      posMult = safeMultiply(posMult, comboMult);
       if (comboMult >= 1) flippedDetails.push({ stat: k, label, mult: comboMult });
       else mitigatedDetails.push({ stat: k, label, mult: comboMult });
     }
@@ -214,8 +243,8 @@ export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
     // 2b：残ったマイナス小数乗算同士
     const smallPairs = Math.floor(remMinusSmall.length / 2);
     for (let i = 0; i < smallPairs; i++) {
-      const easedMult = remMinusSmall[i * 2] * remMinusSmall[i * 2 + 1];
-      posMult *= easedMult;
+      const easedMult = safeMultiply(remMinusSmall[i * 2], remMinusSmall[i * 2 + 1]);
+      posMult = safeMultiply(posMult, easedMult);
       mitigatedDetails.push({ stat: k, label, mult: easedMult });
     }
     if (remMinusSmall.length % 2 === 1) {
@@ -226,17 +255,22 @@ export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
     unpairedNegs.push(...remPlusLarge);
     unpairedNegs.push(...finalRemMinusLarge);
 
-    const effectiveBase = baseAndEquip[k] * posMult;
+    const effectiveBase = safeMultiply(baseAndEquip[k], posMult);
     if (unpairedNegs.length === 0) {
-      results[k] = Math.round(effectiveBase);
+      results[k] = safeRound(effectiveBase, 0);
     } else {
-      const negSum = unpairedNegs.reduce((acc, v) => acc + v, 0);
-      results[k] = Math.round(effectiveBase * negSum);
-      activeNegDetails.push({ stat: k, label, negFactor: Number(negSum.toFixed(2)), finalVal: results[k] });
+      const negSum = unpairedNegs.reduce((acc, v) => safeAdd(acc, v), 0);
+      results[k] = safeRound(safeMultiply(effectiveBase, negSum), 0);
+      activeNegDetails.push({
+        stat: k,
+        label,
+        negFactor: Number(toFiniteNumber(negSum, 0).toFixed(2)),
+        finalVal: results[k]
+      });
     }
 
-    deltas[k] = results[k] - baseAndEquip[k];
-    totalDeltas[k] = results[k] - baseStatsOnly[k];
+    deltas[k] = safeRound(toFiniteNumber(results[k] - baseAndEquip[k], 0), 0);
+    totalDeltas[k] = safeRound(toFiniteNumber(results[k] - baseStatsOnly[k], 0), 0);
   }
 
   return {
@@ -263,31 +297,37 @@ export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
 }
 
 export function calculateSkillCardDamage(attackerEffStats, actionInfo, targetDefStats, elemMult = 1.0) {
-  const isSpecial = actionInfo.skillCategory === "special";
-  const atkVal = isSpecial ? attackerEffStats.specAtk : attackerEffStats.physAtk;
-  const defVal = isSpecial ? targetDefStats.specDef : targetDefStats.physDef;
-  const power = Number(actionInfo.power || 0.7);
+  const isSpecial = actionInfo?.skillCategory === "special";
+  const atkVal = toFiniteNumber(isSpecial ? attackerEffStats?.specAtk : attackerEffStats?.physAtk, 0);
+  const defVal = toFiniteNumber(isSpecial ? targetDefStats?.specDef : targetDefStats?.physDef, 0);
+  const power = actionInfo?.power ? Math.max(0, toFiniteNumber(actionInfo.power, 0.7)) : 0.7;
+  const safeElemMult = Math.max(0, toFiniteNumber(elemMult, 1.0));
 
   if (atkVal < 0) {
+    const healRaw = safeMultiply(Math.abs(atkVal), power);
     return {
       damage: 0,
       isEnemyHeal: true,
-      healAmount: Math.max(1, Math.round(Math.abs(atkVal) * power)),
+      healAmount: Math.max(1, safeRound(healRaw, 1)),
       isCrit: false
     };
   }
 
-  const raw = (atkVal * power - defVal * 0.42) * elemMult;
+  const atkPart = safeMultiply(atkVal, power);
+  const defPart = safeMultiply(defVal, 0.42);
+  const raw = safeMultiply(toFiniteNumber(atkPart - defPart, 0), safeElemMult);
   return {
-    damage: Math.max(5, Math.round(raw)),
+    damage: Math.max(5, safeRound(raw, 5)),
     isEnemyHeal: false,
     healAmount: 0,
-    isCrit: elemMult > 1.0
+    isCrit: safeElemMult > 1.0
   };
 }
 
 export function calculateHealCardAmount(healerEffStats, actionInfo) {
-  const power = Number(actionInfo.power || 1.5);
-  if (healerEffStats.specAtk < 0) return 0;
-  return Math.max(18, Math.round(healerEffStats.specAtk * power));
+  const specAtk = toFiniteNumber(healerEffStats?.specAtk, 0);
+  const power = actionInfo?.power ? Math.max(0, toFiniteNumber(actionInfo.power, 1.5)) : 1.5;
+  if (specAtk < 0) return 0;
+  const healRaw = safeMultiply(specAtk, power);
+  return Math.max(18, safeRound(healRaw, 18));
 }
