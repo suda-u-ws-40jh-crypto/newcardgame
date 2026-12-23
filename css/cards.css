@@ -1,5 +1,5 @@
 /* ==========================================
-   css/cards.css : カードUI・属性/種別バッジ・LR〜GOD特殊ホロ加工
+   css/cards.css : カードUI・属性/種別バッジ・LR〜GOD特殊ホロ加工・適用効果一覧・編成ステータス
    ========================================== */
 
 .card-grid {
@@ -116,21 +116,21 @@
   border-radius: 4px;
   margin-bottom: 2px;
 }
-.card-type-pill.type-equip          { background: rgba(16, 185, 129, 0.22); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.55); }
+.card-type-pill.type-equip { background: rgba(16, 185, 129, 0.22); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.55); }
 .card-type-pill.type-char_exclusive { background: rgba(56, 189, 248, 0.22); color: #7dd3fc; border: 1px solid #38bdf8; }
-.card-type-pill.type-battle         { background: rgba(245, 158, 11, 0.22); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.55); }
-.card-type-pill.type-skill_attack   { background: rgba(244, 63, 94, 0.24);  color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.6); }
-.card-type-pill.type-skill_heal     { background: rgba(52, 211, 153, 0.22); color: #86efac; border: 1px solid rgba(52, 211, 153, 0.6); }
+.card-type-pill.type-battle { background: rgba(245, 158, 11, 0.22); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.55); }
+.card-type-pill.type-skill_attack { background: rgba(244, 63, 94, 0.24); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.6); }
+.card-type-pill.type-skill_heal { background: rgba(52, 211, 153, 0.22); color: #86efac; border: 1px solid rgba(52, 211, 153, 0.6); }
 
 /* 効果文字カラー */
 .fx-color-plus-normal { color: #4ade80; font-weight: 700; }
-.fx-color-plus-neg    { color: #93b84c; font-weight: 700; }
-.fx-color-minus-pct   { color: #f9a8d4; font-weight: 700; }
+.fx-color-plus-neg { color: #93b84c; font-weight: 700; }
+.fx-color-minus-pct { color: #f9a8d4; font-weight: 700; }
 .fx-color-minus-small { color: #e83e8c; font-weight: 700; }
 .fx-color-minus-large { color: #e07a5f; font-weight: 700; }
-.fx-color-skill-info  { color: #fca5a5; font-weight: 700; }
-.fx-color-heal-info   { color: #6ee7b7; font-weight: 700; }
-.fx-color-char-ex     { color: #7dd3fc; font-weight: 700; }
+.fx-color-skill-info { color: #fca5a5; font-weight: 700; }
+.fx-color-heal-info { color: #6ee7b7; font-weight: 700; }
+.fx-color-char-ex { color: #7dd3fc; font-weight: 700; }
 
 /* 属性・ロールバッジ */
 .elem-badge {
@@ -144,18 +144,18 @@
   background: rgba(30, 41, 59, 0.9);
   border: 1px solid rgba(148, 163, 184, 0.35);
 }
-.elem-fire  { color: #fca5a5; border-color: rgba(248, 113, 113, 0.55); }
+.elem-fire { color: #fca5a5; border-color: rgba(248, 113, 113, 0.55); }
 .elem-water { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.55); }
-.elem-wind  { color: #6ee7b7; border-color: rgba(52, 211, 153, 0.55); }
+.elem-wind { color: #6ee7b7; border-color: rgba(52, 211, 153, 0.55); }
 .elem-light { color: #fde047; border-color: rgba(250, 204, 21, 0.55); }
-.elem-dark  { color: #d8b4fe; border-color: rgba(192, 132, 252, 0.55); }
-.elem-none  { color: #cbd5e1; }
+.elem-dark { color: #d8b4fe; border-color: rgba(192, 132, 252, 0.55); }
+.elem-none { color: #cbd5e1; }
 
-.elem-border-fire  { border-color: rgba(248, 113, 113, 0.55); }
+.elem-border-fire { border-color: rgba(248, 113, 113, 0.55); }
 .elem-border-water { border-color: rgba(56, 189, 248, 0.55); }
-.elem-border-wind  { border-color: rgba(52, 211, 153, 0.55); }
+.elem-border-wind { border-color: rgba(52, 211, 153, 0.55); }
 .elem-border-light { border-color: rgba(250, 204, 21, 0.55); }
-.elem-border-dark  { border-color: rgba(192, 132, 252, 0.55); }
+.elem-border-dark { border-color: rgba(192, 132, 252, 0.55); }
 
 .role-badge {
   display: inline-block;
@@ -178,32 +178,32 @@
   background: #334155;
   color: #f8fafc;
 }
-.card-rarity-badge.rarity-N   { background: #475569; color: #f1f5f9; }
-.card-rarity-badge.rarity-R   { background: #0284c7; color: #fff; }
-.card-rarity-badge.rarity-SR  { background: #7c3aed; color: #fff; }
-.card-rarity-badge.rarity-UR  { background: linear-gradient(135deg, #ec4899, #f97316); color: #fff; }
-.card-rarity-badge.rarity-LR  { background: linear-gradient(135deg, #f59e0b, #ef4444); color: #fff; box-shadow: 0 0 8px rgba(245, 158, 11, 0.6); }
-.card-rarity-badge.rarity-MR  { background: linear-gradient(135deg, #ec4899, #8b5cf6); color: #fff; box-shadow: 0 0 9px rgba(236, 72, 153, 0.65); }
-.card-rarity-badge.rarity-XR  { background: linear-gradient(135deg, #06b6d4, #3b82f6); color: #fff; box-shadow: 0 0 10px rgba(6, 182, 212, 0.7); }
-.card-rarity-badge.rarity-GR  { background: linear-gradient(135deg, #fde047, #f97316); color: #111827; box-shadow: 0 0 12px rgba(253, 224, 71, 0.85); }
+.card-rarity-badge.rarity-N { background: #475569; color: #f1f5f9; }
+.card-rarity-badge.rarity-R { background: #0284c7; color: #fff; }
+.card-rarity-badge.rarity-SR { background: #7c3aed; color: #fff; }
+.card-rarity-badge.rarity-UR { background: linear-gradient(135deg, #ec4899, #f97316); color: #fff; }
+.card-rarity-badge.rarity-LR { background: linear-gradient(135deg, #f59e0b, #ef4444); color: #fff; box-shadow: 0 0 8px rgba(245, 158, 11, 0.6); }
+.card-rarity-badge.rarity-MR { background: linear-gradient(135deg, #ec4899, #8b5cf6); color: #fff; box-shadow: 0 0 9px rgba(236, 72, 153, 0.65); }
+.card-rarity-badge.rarity-XR { background: linear-gradient(135deg, #06b6d4, #3b82f6); color: #fff; box-shadow: 0 0 10px rgba(6, 182, 212, 0.7); }
+.card-rarity-badge.rarity-GR { background: linear-gradient(135deg, #fde047, #f97316); color: #111827; box-shadow: 0 0 12px rgba(253, 224, 71, 0.85); }
 .card-rarity-badge.rarity-GOD { background: linear-gradient(135deg, #ff4d4d, #facc15, #34d399, #60a5fa, #c084fc); color: #0f172a; box-shadow: 0 0 14px rgba(255, 255, 255, 0.8); }
 
 /* ===== LR〜GOD 特殊ホログラム・フォイル加工 ===== */
 @keyframes foilSweep {
-  0%   { transform: translateX(-140%) skewX(-22deg); }
-  45%  { transform: translateX(160%) skewX(-22deg); }
+  0% { transform: translateX(-140%) skewX(-22deg); }
+  45% { transform: translateX(160%) skewX(-22deg); }
   100% { transform: translateX(160%) skewX(-22deg); }
 }
 
 @keyframes rainbowShift {
-  0%   { background-position: 0% 50%; }
-  50%  { background-position: 100% 50%; }
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
   100% { background-position: 0% 50%; }
 }
 
 @keyframes starSparkle {
   0%, 100% { opacity: 0.35; }
-  50%      { opacity: 0.88; }
+  50% { opacity: 0.88; }
 }
 
 /* LR: 灼熱金紅フォイル */
@@ -345,11 +345,11 @@
   background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.42), rgba(253, 224, 71, 0.28), rgba(103, 232, 249, 0.28), transparent);
   animation: foilSweep 2.1s ease-in-out infinite;
 }
+
 /* ==========================================
  * 追加UI：技カード区分・対象バッジ／カード詳細モーダル／合成揃い上位リスト／インスペクター詳細枠
  * ========================================== */
 
-/* 技カードの物理/特殊・単体/全体バッジ */
 .skill-meta-row {
   display: flex;
   flex-wrap: wrap;
@@ -414,7 +414,6 @@
   border-color: rgba(56, 189, 248, 0.7);
 }
 
-/* カード詳細モーダル */
 .card-detail-modal-layout {
   display: grid;
   grid-template-columns: 216px 1fr;
@@ -446,13 +445,6 @@
   word-break: break-word;
 }
 
-@media (max-width: 560px) {
-  .card-detail-modal-layout {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* 戦闘中カードインスペクター詳細枠 */
 .insp-spec-box {
   margin-top: 10px;
   padding: 8px 10px;
@@ -465,7 +457,6 @@
   text-align: left;
 }
 
-/* 合成：すでに揃っているカード（2枚以上）上位棚 */
 .fusion-ready-shelf {
   margin-bottom: 8px;
   padding: 7px 8px;
@@ -516,4 +507,206 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ==========================================
+ * 追加UI：今ターンのカード割当・適用効果一覧／手札1クリック使用＆解除強調／編成反映ステータス
+ * ========================================== */
+
+.applied-summary-panel {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(250, 204, 21, 0.4);
+}
+
+.applied-summary-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 7px;
+  margin-bottom: 4px;
+  border-radius: 6px;
+  background: rgba(30, 41, 59, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.applied-summary-row:last-child {
+  margin-bottom: 0;
+}
+
+.applied-summary-row:hover {
+  background: rgba(51, 65, 85, 0.72);
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.applied-summary-row.is-active-ally {
+  background: rgba(14, 116, 144, 0.25);
+  border-color: #38bdf8;
+  box-shadow: inset 3px 0 0 #38bdf8;
+}
+
+.applied-summary-ally {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 96px;
+  flex-shrink: 0;
+  font-size: 0.76rem;
+  color: #f1f5f9;
+}
+
+.applied-summary-chips {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.applied-effect-chip {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 0.69rem;
+  line-height: 1.3;
+  color: #f8fafc;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.4);
+}
+
+.applied-effect-chip.is-skill {
+  background: rgba(159, 18, 57, 0.34);
+  border-color: rgba(251, 113, 133, 0.75);
+}
+
+.applied-effect-chip.is-buff {
+  background: rgba(146, 64, 14, 0.36);
+  border-color: rgba(251, 191, 36, 0.75);
+}
+
+.btn-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin-left: 2px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(15, 23, 42, 0.8);
+  color: #e2e8f0;
+  font-size: 0.7rem;
+  font-weight: 900;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.btn-chip-remove:hover {
+  background: #e11d48;
+  border-color: #fda4af;
+  color: #fff;
+}
+
+/* キャラ別手札タブ */
+.btn-hand-ally-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+/* 手札カード：1クリック使用／再クリック解除の視覚フィードバック */
+.hand-arc-slot.hand-card-toggleable .tcg-card {
+  transition: box-shadow 0.14s ease, outline-color 0.14s ease, filter 0.14s ease;
+}
+
+.hand-arc-slot.hand-card-toggleable .tcg-card:hover {
+  outline: 2px solid #38bdf8;
+  outline-offset: 1px;
+  box-shadow: 0 0 16px rgba(56, 189, 248, 0.65), 0 6px 14px rgba(0, 0, 0, 0.55);
+}
+
+.hand-arc-slot.hand-card-toggleable.is-selected-card .tcg-card {
+  outline: 2px solid #facc15;
+  outline-offset: 1px;
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.72), 0 6px 14px rgba(0, 0, 0, 0.55);
+}
+
+.hand-arc-slot.hand-card-toggleable.is-selected-card .tcg-card:hover {
+  outline: 2px solid #fb7185;
+  box-shadow: 0 0 18px rgba(251, 113, 133, 0.78), 0 6px 14px rgba(0, 0, 0, 0.55);
+}
+
+.hand-arc-slot.is-selected-card .card-status-ribbon {
+  background: rgba(234, 179, 8, 0.34);
+  color: #fef08a;
+  border-color: rgba(250, 204, 21, 0.85);
+}
+
+/* パーティー編成：カード効果反映済みステータスグリッド */
+.roster-eff-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.roster-eff-stat-cell {
+  padding: 3px 5px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  text-align: center;
+}
+
+.roster-eff-stat-label {
+  font-size: 0.62rem;
+  font-weight: 600;
+  color: #94a3b8;
+  line-height: 1.2;
+}
+
+.roster-eff-stat-val {
+  font-size: 0.76rem;
+  color: #f8fafc;
+  line-height: 1.25;
+  margin-top: 1px;
+  word-break: break-all;
+}
+
+.roster-applied-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 5px;
+}
+
+.stat-neg {
+  color: #fb7185;
+}
+
+@media (max-width: 560px) {
+  .card-detail-modal-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .applied-summary-row {
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .roster-eff-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

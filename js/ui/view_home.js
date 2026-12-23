@@ -1,15 +1,21 @@
 // ==========================================
-// js/ui/view_home.js : 旧3カラム拠点UI × 拡充検索 × 合成揃い上位表示 × カード詳細確認
+// js/ui/view_home.js : 旧3カラム拠点UI × 倉庫破棄 × 編成カード効果反映ステータス × 拡充検索 × 合成揃い上位表示
 // ==========================================
 
 import {
   appState, persistSaveData, getAllEquippedCardUids,
-  getCurrentTurnConsumeLimit, getCurrentPackDrawCount,
-  getMaxSocketsPerEquipment, ENDLESS_CARRYOVER_CARD_LIMIT, getShopUpgradeCost
+  getCurrentTurnConsumeLimit, getCurrentTurnHandDrawCount,
+  getCurrentPackDrawCount, getMaxSocketsPerEquipment,
+  ENDLESS_CARRYOVER_CARD_LIMIT, getShopUpgradeCost,
+  discardCardByUid, discardCardsByUids
 } from "../core/state.js";
 
-import { STAGES, ALLIES, RARITIES, CARD_TYPE_LABELS, findCharacterMaster, resolveCard } from "../core/masters.js";
+import {
+  STAGES, ALLIES, RARITIES, CARD_TYPE_LABELS, STAT_LABELS,
+  findCharacterMaster, resolveCard, formatCompactNumber
+} from "../core/masters.js";
 import { getFusionCost, buildFusedCardInstance, executeCardFusion } from "../core/synthesis.js";
+import { computeAllyEffectiveStats } from "../battle/calc_flip.js";
 import {
   syncGlobalHeaderStats, getElementBadgeHtml, getRoleBadgeHtml, createCardElement,
   groupCardsIntoStacks, paginateItems, filterCardStacks, renderPartyGearEditor,
@@ -33,6 +39,8 @@ const warehouseState = {
   equipFilter: "ALL",
   page: 1
 };
+
+const ROSTER_STAT_KEYS = ["maxHp", "physAtk", "specAtk", "physDef", "specDef", "speed"];
 
 let selectedFusionBaseUid = null;
 let selectedFusionMatUid = null;
@@ -69,6 +77,162 @@ function buildDuplicateGroups(cards = []) {
     Number(b.rep.fusionCount || 0) - Number(a.rep.fusionCount || 0)
   );
   return { counts, readyGroups };
+}
+
+function renderAllyEffectiveStatsHtml(eff) {
+  if (!eff) return "";
+
+  const cellsHtml = ROSTER_STAT_KEYS.map(k => {
+    const label = k === "maxHp" ? "HP" : (STAT_LABELS[k] || k);
+    const finalVal = k === "maxHp" ? eff.rawMaxHp : eff[k];
+    const baseVal = eff.baseStatsOnly?.[k] ?? 0;
+    const cardDelta = eff.deltas?.[k] ?? 0;
+    const totalDelta = eff.totalDeltas?.[k] ?? 0;
+
+    const valCls = finalVal < 0 ? "stat-neg" : "";
+    let deltaHtml = "";
+    if (totalDelta !== 0) {
+      const sign = totalDelta > 0 ? "+" : "";
+      const color = totalDelta > 0 ? "#4ade80" : "#fb7185";
+      deltaHtml = `<span style="color:${color}; font-size:0.63rem; font-weight:700;">(${sign}${formatCompactNumber(totalDelta)})</span>`;
+    }
+
+    const cardTag = cardDelta !== 0
+      ? `<div style="font-size:0.59rem; color:${cardDelta > 0 ? "#7dd3fc" : "#fda4af"}; line-height:1.1;">カード${cardDelta > 0 ? "+" : ""}${formatCompactNumber(cardDelta)}</div>`
+      : `<div style="font-size:0.59rem; color:#64748b; line-height:1.1;">素:${formatCompactNumber(baseVal)}</div>`;
+
+    return `
+      <div class="roster-eff-stat-cell">
+        <div class="roster-eff-stat-label">${label}</div>
+        <div class="roster-eff-stat-val"><strong class="${valCls}">${formatCompactNumber(finalVal)}</strong> ${deltaHtml}</div>
+        ${cardTag}
+      </div>
+    `;
+  }).join("");
+
+  const cardsList = eff.appliedEquipCards || [];
+  const flipBadge = eff.flipTriggered
+    ? `<span class="socket-pill" style="font-size:0.62rem; padding:1px 5px; background:rgba(234,179,8,0.28); color:#fde047; border-color:#facc15;">⚡負乗算反転中</span>`
+    : "";
+  const negBadge = (eff.activeNegDetails || []).length > 0
+    ? `<span class="socket-pill" style="font-size:0.62rem; padding:1px 5px; background:rgba(244,63,94,0.25); color:#fda4af; border-color:#fb7185;">⚠️負値あり</span>`
+    : "";
+
+  const appliedPillsHtml = cardsList.length > 0
+    ? `<div class="roster-applied-cards">
+         ${cardsList.map(c => {
+           const plusName = `${c.name}${c.fusionCount > 0 ? `+${c.fusionCount}` : ""}`;
+           const tip = `[${c.sourceLabel}] ▲${c.plusText}${c.minusText && c.minusText !== "なし" ? ` / ▼${c.minusText}` : ""}`;
+           return `<span class="socket-pill" style="font-size:0.62rem; padding:1px 5px; border-color:rgba(56,189,248,0.5); color:#e0f2fe;" title="${tip}">[${c.sourceLabel}] ${plusName}</span>`;
+         }).join("")}
+       </div>`
+    : `<div style="font-size:0.64rem; color:#64748b; margin-top:4px;">装着カード効果：なし（素＋装備のみ）</div>`;
+
+  return `
+    ${(flipBadge || negBadge) ? `<div style="display:flex; flex-wrap:wrap; gap:3px; margin-top:4px;">${flipBadge}${negBadge}</div>` : ""}
+    <div class="roster-eff-stats-grid">${cellsHtml}</div>
+    ${appliedPillsHtml}
+  `;
+}
+
+function openDiscardCardModal(repCard, unequippedItems, equippedCount, onDiscarded) {
+  if (!Array.isArray(unequippedItems) || unequippedItems.length === 0) {
+    alert("装備中のカードは捨てられません。先に装備を解除してください。");
+    return;
+  }
+
+  // 強化値の低い（未強化）カードから先に破棄対象にする
+  const sortedItems = [...unequippedItems].sort((a, b) =>
+    Number(resolveCard(a)?.fusionCount || 0) - Number(resolveCard(b)?.fusionCount || 0)
+  );
+
+  const labelName = `${repCard.name}${repCard.fusionCount > 0 ? `+${repCard.fusionCount}` : ""}`;
+
+  // 未装備が1枚だけのときは確認ダイアログで手軽かつ安全に破棄
+  if (sortedItems.length === 1) {
+    const protectNote = equippedCount > 0 ? `\n（装備中の${equippedCount}枚は保護されます）` : "";
+    if (!confirm(`「[${repCard.rarity}] ${labelName}」を1枚捨てますか？\n捨てたカードは元に戻せません。${protectNote}`)) {
+      return;
+    }
+    const res = discardCardByUid(sortedItems[0].uid);
+    if (!res.ok) {
+      alert(res.reason || "カードを捨てられませんでした。");
+      return;
+    }
+    onDiscarded([sortedItems[0].uid]);
+    return;
+  }
+
+  // 未装備が2枚以上なら枚数指定モーダル
+  let qty = 1;
+  openModal("🗑️ カードを捨てる", (bodyEl, close) => {
+    const render = () => {
+      qty = Math.max(1, Math.min(sortedItems.length, Math.floor(Number(qty) || 1)));
+      bodyEl.innerHTML = `
+        <div class="card-detail-modal-layout">
+          <div id="discard-card-preview" style="display:flex; justify-content:center;"></div>
+          <div style="display:flex; flex-direction:column; gap:10px;">
+            <div class="insp-spec-box" style="margin-top:0;">
+              <div><strong>カード：</strong>[${repCard.rarity}] ${labelName}</div>
+              <div><strong>破棄可能な未装備枚数：</strong><span style="color:#fde047;">${sortedItems.length} 枚</span></div>
+              ${equippedCount > 0 ? `<div><strong>保護される装備中枚数：</strong><span style="color:#7dd3fc;">${equippedCount} 枚</span></div>` : ""}
+              <div style="margin-top:4px; color:#fda4af; font-size:0.76rem;">※ 捨てたカードは元に戻せません。</div>
+            </div>
+
+            <div style="display:flex; flex-direction:column; gap:6px;">
+              <label style="font-size:0.84rem; font-weight:700;">捨てる枚数：</label>
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-small btn-secondary" id="btn-disc-minus">−</button>
+                <input type="number" id="input-disc-qty" min="1" max="${sortedItems.length}" value="${qty}"
+                       style="width:74px; padding:5px 8px; background:#020617; color:#fde047; border:1px solid #475569; border-radius:6px; font-weight:800; text-align:center;" />
+                <button type="button" class="btn btn-small btn-secondary" id="btn-disc-plus">＋</button>
+                <button type="button" class="btn btn-small btn-secondary" id="btn-disc-one">1枚</button>
+                <button type="button" class="btn btn-small btn-secondary" id="btn-disc-all">全部(${sortedItems.length}枚)</button>
+              </div>
+            </div>
+
+            <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:6px;">
+              <button type="button" class="btn btn-small btn-secondary" id="btn-disc-cancel">キャンセル</button>
+              <button type="button" class="btn btn-small btn-danger" id="btn-disc-confirm">🗑️ ${qty}枚捨てる</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      bodyEl.querySelector("#discard-card-preview")?.appendChild(
+        createCardElement(repCard, { stackCount: sortedItems.length })
+      );
+
+      bodyEl.querySelector("#btn-disc-minus")?.addEventListener("click", () => {
+        if (qty > 1) { qty -= 1; render(); }
+      });
+      bodyEl.querySelector("#btn-disc-plus")?.addEventListener("click", () => {
+        if (qty < sortedItems.length) { qty += 1; render(); }
+      });
+      bodyEl.querySelector("#btn-disc-one")?.addEventListener("click", () => {
+        qty = 1; render();
+      });
+      bodyEl.querySelector("#btn-disc-all")?.addEventListener("click", () => {
+        qty = sortedItems.length; render();
+      });
+      bodyEl.querySelector("#input-disc-qty")?.addEventListener("change", e => {
+        qty = Math.max(1, Math.min(sortedItems.length, Math.floor(Number(e.target.value) || 1)));
+        render();
+      });
+      bodyEl.querySelector("#btn-disc-cancel")?.addEventListener("click", close);
+      bodyEl.querySelector("#btn-disc-confirm")?.addEventListener("click", () => {
+        const uidsToDrop = sortedItems.slice(0, qty).map(it => it.uid);
+        const res = discardCardsByUids(uidsToDrop);
+        if (!res.ok) {
+          alert(res.reason || "カードを捨てられませんでした。");
+          return;
+        }
+        close();
+        onDiscarded(uidsToDrop);
+      });
+    };
+    render();
+  });
 }
 
 export function renderHomeScreen(callbacks = {}) {
@@ -251,7 +415,8 @@ export function renderHomeScreen(callbacks = {}) {
             <button type="button" id="btn-home-show-rates" class="btn btn-small btn-secondary">排出率表</button>
           </div>
           <div class="upgrades-grid-mini">
-            <div>消費上限: <strong>${getCurrentTurnConsumeLimit()}枚/人</strong>（次 ${getShopUpgradeCost("consumeLimitLevel").toLocaleString("ja-JP")}G）</div>
+            <div>バフ消費上限: <strong>${getCurrentTurnConsumeLimit()}枚/人</strong>（次 ${getShopUpgradeCost("consumeLimitLevel").toLocaleString("ja-JP")}G）</div>
+            <div>毎T手札配布: <strong>${getCurrentTurnHandDrawCount()}枚/人</strong>（次 ${getShopUpgradeCost("handDrawLevel").toLocaleString("ja-JP")}G）</div>
             <div>パック排出: <strong>${getCurrentPackDrawCount()}枚</strong>（次 ${getShopUpgradeCost("packCountLevel").toLocaleString("ja-JP")}G）</div>
             <div>装備/キャラ枠: <strong>${getMaxSocketsPerEquipment()}枠</strong>（次 ${getShopUpgradeCost("socketLevel").toLocaleString("ja-JP")}G）</div>
             <div>運気Lv: <strong>Lv.${saveData.upgrades?.luckLevel || 0}</strong>（次 ${getShopUpgradeCost("luckLevel").toLocaleString("ja-JP")}G）</div>
@@ -264,7 +429,7 @@ export function renderHomeScreen(callbacks = {}) {
           <div class="section-header">
             <div>
               <h3>👥 パーティー編成（最大3名）・4部位装備＆カード枠</h3>
-              <p class="sub-text" style="margin:0;">解放済みメンバーから出撃パーティーを編成し、装備とカード枠を設定します（技は戦闘中に手札の技カードで発動）。</p>
+              <p class="sub-text" style="margin:0;">装備と装着カードの効果を反映したステータスを表示しています（カッコ内は素からの合計増減／青字・桃字はカード効果分）。</p>
             </div>
             <span class="socket-pill">出撃編成中：${partyAllies.length} / 3 名</span>
           </div>
@@ -272,6 +437,7 @@ export function renderHomeScreen(callbacks = {}) {
           <div class="home-roster-grid">
             ${unlockedAllies.map(char => {
               const inParty = partyAllyIds.includes(char.id);
+              const eff = computeAllyEffectiveStats(char, []);
               return `
                 <div class="detail-chip" style="margin:0; ${inParty ? "border-color:#38bdf8; background:linear-gradient(165deg, rgba(24,42,82,0.95), rgba(14,22,42,0.98));" : ""}">
                   <div style="display:flex; justify-content:space-between; align-items:center; gap:4px;">
@@ -280,9 +446,7 @@ export function renderHomeScreen(callbacks = {}) {
                       ? `<span class="socket-pill" style="background:rgba(56,189,248,0.28); color:#7dd3fc;">出撃中</span>`
                       : `<span class="socket-pill" style="opacity:0.65;">待機中</span>`}
                   </div>
-                  <div class="sub-text" style="font-size:0.72rem; margin-top:4px;">
-                    HP:${char.baseStats.maxHp} ｜ 物攻:${char.baseStats.physAtk} / 特攻:${char.baseStats.specAtk} ｜ 物防:${char.baseStats.physDef} / 特防:${char.baseStats.specDef} ｜ 速度:${char.baseStats.speed}
-                  </div>
+                  ${renderAllyEffectiveStatsHtml(eff)}
                   <div style="display:flex; gap:6px; margin-top:7px;">
                     <button type="button" class="btn btn-small ${inParty ? "btn-danger" : "btn-primary"} btn-toggle-party" data-ally="${char.id}" style="width:100%;">
                       ${inParty ? "編成から外す" : "パーティーに入れる"}
@@ -381,8 +545,8 @@ export function renderHomeScreen(callbacks = {}) {
         <div class="panel">
           <div class="section-header">
             <div>
-              <h3>📦 カード倉庫（10枚ページング＆詳細確認）</h3>
-              <p class="sub-text" style="margin:0;">カードをクリックすると物理/特殊・単体/全体などの詳細を表示</p>
+              <h3>📦 カード倉庫（10枚ページング＆詳細確認・破棄）</h3>
+              <p class="sub-text" style="margin:0;">カードクリックで詳細 ／ 「捨てる」で未装備カードを破棄できます</p>
             </div>
             <span class="socket-pill">総所持：${ownedCards.length} 枚</span>
           </div>
@@ -727,8 +891,9 @@ function renderWarehouseGrid(root, equippedSet) {
       btnRow.style.cssText = "display:flex; gap:3px;";
       if (unequippedItems.length > 0) {
         btnRow.innerHTML = `
-          <button type="button" class="btn btn-small btn-secondary btn-wh-set-base" style="flex:1; padding:3px 4px; font-size:0.68rem;">ベース</button>
-          <button type="button" class="btn btn-small btn-secondary btn-wh-set-mat" style="flex:1; padding:3px 4px; font-size:0.68rem;">素材</button>
+          <button type="button" class="btn btn-small btn-secondary btn-wh-set-base" style="flex:1; padding:3px 4px; font-size:0.66rem;">ベース</button>
+          <button type="button" class="btn btn-small btn-secondary btn-wh-set-mat" style="flex:1; padding:3px 4px; font-size:0.66rem;">素材</button>
+          <button type="button" class="btn btn-small btn-danger btn-wh-discard" style="flex:1; padding:3px 4px; font-size:0.66rem;">捨てる</button>
         `;
         btnRow.querySelector(".btn-wh-set-base")?.addEventListener("click", () => {
           selectedFusionBaseUid = selectedFusionBaseUid === targetInst.uid ? null : targetInst.uid;
@@ -746,8 +911,16 @@ function renderWarehouseGrid(root, equippedSet) {
           if (selectedFusionBaseUid === matCandidate.uid) selectedFusionBaseUid = null;
           renderHomeScreen();
         });
+        btnRow.querySelector(".btn-wh-discard")?.addEventListener("click", () => {
+          openDiscardCardModal(rep, unequippedItems, eqCnt, removedUids => {
+            const removedSet = new Set(removedUids);
+            if (selectedFusionBaseUid && removedSet.has(selectedFusionBaseUid)) selectedFusionBaseUid = null;
+            if (selectedFusionMatUid && removedSet.has(selectedFusionMatUid)) selectedFusionMatUid = null;
+            renderHomeScreen();
+          });
+        });
       } else {
-        btnRow.innerHTML = `<span class="sub-text" style="font-size:0.68rem; text-align:center; width:100%; margin:0;">装備解除で合成可</span>`;
+        btnRow.innerHTML = `<span class="sub-text" style="font-size:0.66rem; text-align:center; width:100%; margin:0;">装備解除で合成・破棄可</span>`;
       }
 
       wrap.appendChild(btnRow);

@@ -1,5 +1,5 @@
 // ==========================================
-// js/core/state.js : グローバル状態・初期パック5枚・急上昇ショップコスト・エンドレス記録・バランス移行
+// js/core/state.js : グローバル状態・初期パック5枚・急上昇ショップコスト・手札配布強化・カード破棄
 // ==========================================
 
 import { generateRandomCardInstance, ALLIES, resolveCard } from "./masters.js";
@@ -20,10 +20,17 @@ export const ENDLESS_CARRYOVER_CARD_LIMIT = 4;
 
 export const SHOP_UPGRADE_CONFIG = {
   consumeLimitLevel: {
-    label: "1ターンカード消費上限 +1",
-    desc: "1人あたり毎ターン消費できるカード上限が増えます。",
+    label: "1ターンバフ消費上限 +1",
+    desc: "1人あたり毎ターン消費できるバフカードの上限が増えます（技カードは別枠で各キャラ1枚まで）。",
     baseCost: 800,
     growth: 2.8,
+    mode: "exp"
+  },
+  handDrawLevel: {
+    label: "毎ターンの手札配布枚数 +1（各キャラ）",
+    desc: "戦闘中、毎ターン各キャラごとに倉庫から選ばれる使えるカード枚数が増えます（初期5枚）。",
+    baseCost: 900,
+    growth: 2.7,
     mode: "exp"
   },
   packCountLevel: {
@@ -162,7 +169,13 @@ export function createInitialSaveData() {
     ownedCards: starterCards,
     ownedEquipments: starterEquips,
     allyLoadouts: initialLoadouts,
-    upgrades: { consumeLimitLevel: 0, packCountLevel: 0, socketLevel: 0, luckLevel: 0 },
+    upgrades: {
+      consumeLimitLevel: 0,
+      handDrawLevel: 0,
+      packCountLevel: 0,
+      socketLevel: 0,
+      luckLevel: 0
+    },
     suspendedRun: null
   };
 }
@@ -243,6 +256,7 @@ export function ensureSaveDataDefaults(data) {
   const rawUpg = merged.upgrades && typeof merged.upgrades === "object" ? merged.upgrades : {};
   merged.upgrades = {
     consumeLimitLevel: Math.max(0, Number(rawUpg.consumeLimitLevel || 0)),
+    handDrawLevel: Math.max(0, Number(rawUpg.handDrawLevel || 0)),
     packCountLevel: Math.max(0, Number(rawUpg.packCountLevel || 0)),
     socketLevel: Math.max(0, Number(rawUpg.socketLevel || 0)),
     luckLevel: Math.max(0, Number(rawUpg.luckLevel || 0))
@@ -303,6 +317,11 @@ export function getCurrentTurnConsumeLimit() {
   return 3 + Number(appState.saveData?.upgrades?.consumeLimitLevel || 0);
 }
 
+// 毎ターン各キャラに選ばれる使用可能カード枚数（初期5枚）
+export function getCurrentTurnHandDrawCount() {
+  return 5 + Math.max(0, Number(appState.saveData?.upgrades?.handDrawLevel || 0));
+}
+
 // 初期パック排出枚数：5枚
 export function getCurrentPackDrawCount() {
   return 5 + Number(appState.saveData?.upgrades?.packCountLevel || 0);
@@ -329,6 +348,81 @@ export function getAllEquippedCardUids() {
     if (Array.isArray(eq?.socketedCardUids)) uids.push(...eq.socketedCardUids);
   }
   return uids;
+}
+
+// カード倉庫からカードを破棄する（装備中のカードは保護）
+export function discardCardsByUids(cardUids = []) {
+  const { saveData, runState } = appState;
+  if (!saveData) {
+    return { ok: false, removedCount: 0, skippedEquippedCount: 0, reason: "セーブデータがありません。" };
+  }
+
+  const targetSet = new Set((Array.isArray(cardUids) ? cardUids : []).filter(Boolean));
+  if (targetSet.size === 0) {
+    return { ok: false, removedCount: 0, skippedEquippedCount: 0, reason: "捨てるカードが選択されていません。" };
+  }
+
+  const equippedSet = new Set(getAllEquippedCardUids());
+  const removableSet = new Set();
+  let skippedEquippedCount = 0;
+
+  for (const uid of targetSet) {
+    if (equippedSet.has(uid)) {
+      skippedEquippedCount += 1;
+    } else {
+      removableSet.add(uid);
+    }
+  }
+
+  if (removableSet.size === 0) {
+    return {
+      ok: false,
+      removedCount: 0,
+      skippedEquippedCount,
+      reason: "装備中のカードは捨てられません。先に装備を解除してください。"
+    };
+  }
+
+  const beforeLen = (saveData.ownedCards || []).length;
+  saveData.ownedCards = (saveData.ownedCards || []).filter(c => !removableSet.has(c.uid));
+  const removedCount = beforeLen - saveData.ownedCards.length;
+
+  // 進行中ラン・中断データに破棄済みUIDが残っていたら整理
+  const cleanRunStateRefs = rs => {
+    if (!rs) return;
+    if (rs.plannedBuffTargets) {
+      for (const uid of removableSet) delete rs.plannedBuffTargets[uid];
+    }
+    if (rs.plannedActions) {
+      for (const plan of Object.values(rs.plannedActions)) {
+        if (plan?.skillCardUid && removableSet.has(plan.skillCardUid)) {
+          plan.skillCardUid = null;
+        }
+      }
+    }
+    if (rs.battleState?.allyHandCardUids) {
+      for (const allyId of Object.keys(rs.battleState.allyHandCardUids)) {
+        if (Array.isArray(rs.battleState.allyHandCardUids[allyId])) {
+          rs.battleState.allyHandCardUids[allyId] = rs.battleState.allyHandCardUids[allyId].filter(
+            uid => !removableSet.has(uid)
+          );
+        }
+      }
+    }
+    if (Array.isArray(rs.endlessDeckCardUids)) {
+      rs.endlessDeckCardUids = rs.endlessDeckCardUids.filter(uid => !removableSet.has(uid));
+    }
+  };
+
+  cleanRunStateRefs(runState);
+  cleanRunStateRefs(saveData.suspendedRun?.runState);
+
+  persistSaveData();
+  return { ok: removedCount > 0, removedCount, skippedEquippedCount };
+}
+
+export function discardCardByUid(cardUid) {
+  return discardCardsByUids(cardUid ? [cardUid] : []);
 }
 
 export function saveSuspendedBattleRun() {

@@ -1,9 +1,10 @@
 // ==========================================
-// js/battle/battle_engine.js : 固定3T・装備50%ドロップ＆装備周回・無限金策スケーリング・エンドレス完全対応
+// js/battle/battle_engine.js : 固定3T・毎ターン各キャラ別手札配布・技各キャラ1枚・装備ドロップ・無限金策・エンドレス完全対応
 // ==========================================
 
 import {
   appState, persistSaveData, getCurrentTurnConsumeLimit,
+  getCurrentTurnHandDrawCount, getAllEquippedCardUids,
   ENDLESS_CARRYOVER_CARD_LIMIT, updateEndlessMaxWave
 } from "../core/state.js";
 
@@ -18,6 +19,80 @@ import {
 } from "./calc_flip.js";
 
 const FIXED_MAX_TURNS = 3;
+
+function shuffleArray(list) {
+  const arr = [...list];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+export function getEligibleBattleHandCards(runStateOverride = null) {
+  const saveData = appState.saveData;
+  const runState = runStateOverride || appState.runState;
+  if (!saveData) return [];
+
+  const equippedSet = new Set(getAllEquippedCardUids());
+  let list = (saveData.ownedCards || []).filter(c =>
+    !equippedSet.has(c.uid) && ["battle", "skill_attack", "skill_heal"].includes(c.cardType)
+  );
+  if (runState?.isEndless && Array.isArray(runState.endlessDeckCardUids)) {
+    const allow = new Set([
+      ...runState.endlessDeckCardUids,
+      ...(runState.runObtainedCards || []).map(c => c.uid)
+    ]);
+    list = list.filter(c => allow.has(c.uid));
+  }
+  return list;
+}
+
+export function dealTurnHandsForAllies(bs, runState, prevHandsMap = null) {
+  if (!bs || !runState) return {};
+
+  const drawLimit = getCurrentTurnHandDrawCount();
+  bs.handDrawLimitPerAlly = drawLimit;
+
+  const aliveAllies = (bs.allies || []).filter(a => a.currentHp > 0);
+  const newHands = {};
+  for (const ally of bs.allies || []) {
+    newHands[ally.allyId] = [];
+  }
+
+  if (aliveAllies.length === 0) {
+    bs.allyHandCardUids = newHands;
+    return newHands;
+  }
+
+  const eligible = getEligibleBattleHandCards(runState);
+  const prevUsedSet = new Set();
+  if (prevHandsMap && typeof prevHandsMap === "object") {
+    for (const arr of Object.values(prevHandsMap)) {
+      if (Array.isArray(arr)) {
+        for (const uid of arr) prevUsedSet.add(uid);
+      }
+    }
+  }
+
+  const freshPool = shuffleArray(eligible.filter(c => !prevUsedSet.has(c.uid)));
+  const recycledPool = shuffleArray(eligible.filter(c => prevUsedSet.has(c.uid)));
+  const orderedPool = [...freshPool, ...recycledPool];
+
+  // 重複なしで生存キャラへラウンドロビン配布（最大 drawLimit 枚/人）
+  let cursor = 0;
+  for (let round = 0; round < drawLimit; round++) {
+    for (const ally of aliveAllies) {
+      if (cursor >= orderedPool.length) break;
+      newHands[ally.allyId].push(orderedPool[cursor].uid);
+      cursor += 1;
+    }
+    if (cursor >= orderedPool.length) break;
+  }
+
+  bs.allyHandCardUids = newHands;
+  return newHands;
+}
 
 export function startStageRun(stageId) {
   const stage = STAGES.find(s => s.id === stageId) || STAGES[0];
@@ -77,9 +152,34 @@ export function resumeSuspendedRun() {
   if (!Array.isArray(rs.lastWaveDroppedEquipments)) rs.lastWaveDroppedEquipments = [];
 
   if (rs.battleState) {
-    rs.battleState.maxTurns = FIXED_MAX_TURNS;
+    const bs = rs.battleState;
+    bs.maxTurns = FIXED_MAX_TURNS;
+    bs.handDrawLimitPerAlly = getCurrentTurnHandDrawCount();
+    bs.consumeCardLimitTotal = getCurrentTurnConsumeLimit() * Math.max(1, (bs.allies || []).length);
     if (rs.isEndless || rs.isEndlessLike) {
-      rs.battleState.majorWaves = Infinity;
+      bs.majorWaves = Infinity;
+    }
+
+    if (bs.status === "ongoing") {
+      const eligibleCards = getEligibleBattleHandCards(rs);
+      const eligibleSet = new Set(eligibleCards.map(c => c.uid));
+      let hasAnyCard = false;
+
+      if (bs.allyHandCardUids && typeof bs.allyHandCardUids === "object") {
+        for (const ally of bs.allies || []) {
+          const cur = Array.isArray(bs.allyHandCardUids[ally.allyId])
+            ? bs.allyHandCardUids[ally.allyId].filter(uid => eligibleSet.has(uid))
+            : [];
+          bs.allyHandCardUids[ally.allyId] = ally.currentHp > 0 ? cur : [];
+          if (ally.currentHp > 0 && cur.length > 0) hasAnyCard = true;
+        }
+      }
+
+      if (!hasAnyCard && eligibleCards.length > 0) {
+        dealTurnHandsForAllies(bs, rs, null);
+      } else if (!bs.allyHandCardUids) {
+        dealTurnHandsForAllies(bs, rs, null);
+      }
     }
   }
   return true;
@@ -149,6 +249,7 @@ function initializeRunSession(cfg) {
     };
   }
 
+  const handDrawLimitPerAlly = getCurrentTurnHandDrawCount();
   const startFloorNote = cfg.goldFloorScaling
     ? ` ／ 上層ゴールドボーナス ×${(1 + (majorWave - 1) * 0.35).toFixed(2)}`
     : "";
@@ -185,12 +286,16 @@ function initializeRunSession(cfg) {
       maxTurns: FIXED_MAX_TURNS,
       status: "ongoing",
       consumeCardLimitTotal: getCurrentTurnConsumeLimit() * Math.max(1, allies.length),
+      handDrawLimitPerAlly,
+      allyHandCardUids: {},
       allies,
       enemies,
-      lastTurnFeed: [`⚔️ ${cfg.stageName} WAVE ${majorWave}-${minorWave} 開始！（制限${FIXED_MAX_TURNS}T${startFloorNote}）`],
-      logs: [{ type: "flip", text: `⚔️ WAVE ${majorWave}-${minorWave} 開始！（制限${FIXED_MAX_TURNS}T / 敵${enemies.length}体${startFloorNote}）` }]
+      lastTurnFeed: [`⚔️ ${cfg.stageName} WAVE ${majorWave}-${minorWave} 開始！（制限${FIXED_MAX_TURNS}T / 各キャラ手札上限${handDrawLimitPerAlly}枚${startFloorNote}）`],
+      logs: [{ type: "flip", text: `⚔️ WAVE ${majorWave}-${minorWave} 開始！（制限${FIXED_MAX_TURNS}T / 敵${enemies.length}体 / 各キャラ手札上限${handDrawLimitPerAlly}枚${startFloorNote}）` }]
     }
   };
+
+  dealTurnHandsForAllies(appState.runState.battleState, appState.runState, null);
 
   if (cfg.isEndless) updateEndlessMaxWave(majorWave, minorWave);
   saveData.suspendedRun = null;
@@ -377,6 +482,10 @@ export function executeBattleTurn() {
   const bs = runState?.battleState;
   if (!saveData || !bs || bs.status !== "ongoing") return { outcome: "none", actionSteps: [] };
 
+  const prevHands = bs.allyHandCardUids
+    ? JSON.parse(JSON.stringify(bs.allyHandCardUids))
+    : null;
+
   const actionSteps = [];
   const turnFeed = [];
   const consumedUids = new Set();
@@ -390,23 +499,45 @@ export function executeBattleTurn() {
     const eff = computeAllyEffectiveStats(ally, buffUids);
     allyEffMap[ally.allyId] = eff;
 
+    if (buffUids.length > 0) {
+      const buffSummaries = [];
+      for (const uid of buffUids) {
+        const raw = saveData.ownedCards.find(c => c.uid === uid);
+        if (!raw) continue;
+        consumedUids.add(uid);
+        const rc = resolveCard(raw);
+        if (!rc) continue;
+        const minusPart = rc.minusText && rc.minusText !== "なし" ? ` / ${rc.minusText}` : "";
+        buffSummaries.push(`「${rc.name}」(${rc.plusText || ""}${minusPart})`);
+      }
+      if (buffSummaries.length > 0) {
+        const bMsg = `✨【バフ適用】${ally.name} ◀ ${buffSummaries.join("・")}`;
+        turnFeed.push(bMsg);
+        bs.logs.push({ type: "flip", text: bMsg });
+      }
+    }
+
     if (eff.flipTriggered && buffUids.length > 0) {
       const desc = eff.flippedDetails.map(d => `${d.label}×${formatCompactNumber(d.mult)}`).join("/");
       const msg = `⚡【負乗算強化】${ally.name}: ${desc}`;
       turnFeed.push(msg);
       bs.logs.push({ type: "flip", text: msg });
     }
-    buffUids.forEach(uid => consumedUids.add(uid));
 
     const plan = runState.plannedActions[ally.allyId] || {};
     savedPlans[ally.allyId] = { ...plan };
     if (plan.fallbackAction === "guard" && !plan.skillCardUid) guardingAllies.add(ally.allyId);
-    if (plan.skillCardUid) consumedUids.add(plan.skillCardUid);
   }
 
+  // 技カードは各キャラ独立で1枚ずつ発動・消費可能
   const allyActionInfos = {};
   for (const ally of bs.allies) {
-    allyActionInfos[ally.allyId] = getAllyPlannedActionInfo(ally, savedPlans[ally.allyId]);
+    if (ally.currentHp <= 0) continue;
+    const actInfo = getAllyPlannedActionInfo(ally, savedPlans[ally.allyId]);
+    allyActionInfos[ally.allyId] = actInfo;
+    if (actInfo.isCard && actInfo.cardUid) {
+      consumedUids.add(actInfo.cardUid);
+    }
   }
 
   if (consumedUids.size > 0) {
@@ -540,6 +671,7 @@ export function executeBattleTurn() {
   let outcome = "ongoing";
   if (allEnemiesDead) {
     bs.status = "victory";
+    bs.allyHandCardUids = {};
     const waveGold = bs.enemies.reduce((s, e) => s + (e.goldReward || 60), 0);
     saveData.gold = Number(saveData.gold || 0) + waveGold;
     runState.earnedGold = Number(runState.earnedGold || 0) + waveGold;
@@ -559,10 +691,15 @@ export function executeBattleTurn() {
     outcome = "wave_victory";
   } else if (allAlliesDead || bs.turn > bs.maxTurns) {
     bs.status = "defeat";
+    bs.allyHandCardUids = {};
     runState.lastWaveDroppedEquipments = [];
     outcome = bs.turn > bs.maxTurns && !allAlliesDead ? "turn_limit_over" : "defeat";
   } else {
     runState.lastWaveDroppedEquipments = [];
+    dealTurnHandsForAllies(bs, runState, prevHands);
+    const dealMsg = `🃏 ターン${bs.turn}開始：各キャラに新しいカードを配布！（上限${bs.handDrawLimitPerAlly}枚/人）`;
+    bs.logs.push({ type: "flip", text: dealMsg });
+    turnFeed.push(dealMsg);
   }
 
   bs.lastTurnFeed = turnFeed.length > 0 ? turnFeed : ["行動なし"];
@@ -580,6 +717,10 @@ export function advanceToNextWave() {
   const { runState } = appState;
   const bs = runState?.battleState;
   if (!bs) return;
+
+  const prevHands = bs.allyHandCardUids
+    ? JSON.parse(JSON.stringify(bs.allyHandCardUids))
+    : null;
 
   if (bs.minorWave < bs.minorWavesPerMajor) {
     bs.minorWave += 1;
@@ -615,9 +756,11 @@ export function advanceToNextWave() {
   }
   runState.plannedBuffTargets = {};
 
+  dealTurnHandsForAllies(bs, runState, prevHands);
+
   const floorBonusNote = runState.goldFloorScaling
     ? ` ／ 上層ゴールドボーナス ×${(1 + (bs.majorWave - 1) * 0.35).toFixed(2)}`
     : "";
-  bs.logs.push({ type: "flip", text: `⚔️ WAVE ${bs.majorWave}-${bs.minorWave} 開始！（制限${FIXED_MAX_TURNS}T / 敵${bs.enemies.length}体${floorBonusNote}）` });
+  bs.logs.push({ type: "flip", text: `⚔️ WAVE ${bs.majorWave}-${bs.minorWave} 開始！（制限${FIXED_MAX_TURNS}T / 敵${bs.enemies.length}体 / 各キャラ手札上限${bs.handDrawLimitPerAlly}枚${floorBonusNote}）` });
   persistSaveData();
 }
