@@ -1,5 +1,5 @@
 // ==========================================
-// js/battle/battle_engine.js : 固定3T・得意分野重み付き手札配布・技各キャラ1枚・敵全滅バグ修正・装備ドロップ・無限金策・エンドレス対応
+// js/battle/battle_engine.js : 固定3T・攻撃5枚に1枚・キャラ別配布種別指定・得意分野重み付き手札・敵全滅バグ修正・装備ドロップ・エンドレス対応
 // ==========================================
 
 import {
@@ -28,6 +28,39 @@ const ELEM_LABELS = {
   light: "光",
   dark: "闇"
 };
+
+// キャラごとに選択できる「戦闘中に配られるカードの希望種別」
+export const DEAL_PREFERENCE_OPTIONS = [
+  { value: "auto", label: "おまかせ（得意優先）", shortLabel: "おまかせ" },
+  { value: "battle", label: "バフカード重視", shortLabel: "バフ重視" },
+  { value: "physical", label: "物理攻撃重視", shortLabel: "物理重視" },
+  { value: "special", label: "特殊攻撃重視", shortLabel: "特殊重視" },
+  { value: "heal", label: "回復カード重視", shortLabel: "回復重視" }
+];
+
+const VALID_DEAL_PREFS = new Set(DEAL_PREFERENCE_OPTIONS.map(o => o.value));
+
+export function getAllyDealPreference(allyId) {
+  if (!allyId) return "auto";
+  const raw = appState.saveData?.allyDealPreferences?.[allyId];
+  return VALID_DEAL_PREFS.has(raw) ? raw : "auto";
+}
+
+export function setAllyDealPreference(allyId, pref) {
+  if (!allyId || !appState.saveData) return "auto";
+  const next = VALID_DEAL_PREFS.has(pref) ? pref : "auto";
+  if (!appState.saveData.allyDealPreferences || typeof appState.saveData.allyDealPreferences !== "object") {
+    appState.saveData.allyDealPreferences = {};
+  }
+  appState.saveData.allyDealPreferences[allyId] = next;
+  persistSaveData();
+  return next;
+}
+
+export function getAllyDealPreferenceLabel(allyId) {
+  const pref = getAllyDealPreference(allyId);
+  return DEAL_PREFERENCE_OPTIONS.find(o => o.value === pref)?.shortLabel || "おまかせ";
+}
 
 function isUnitAlive(unit) {
   if (!unit) return false;
@@ -166,7 +199,7 @@ export function getAllySpecialtyLabel(ally) {
   return [...new Set(tags)].join("・");
 }
 
-function getCardSpecialtyWeight(cardInst, ally) {
+function getCardSpecialtyWeight(cardInst, ally, dealPref = "auto") {
   const rc = resolveCard(cardInst);
   if (!rc || !ally) return 1.0;
   const profile = getAllySpecialtyProfile(ally);
@@ -178,7 +211,11 @@ function getCardSpecialtyWeight(cardInst, ally) {
   }
 
   if (rc.cardType === "skill_attack") {
-    if (rc.skillCategory === "physical") {
+    if (dealPref === "physical") {
+      weight += rc.skillCategory === "physical" ? 8.0 : 0.2;
+    } else if (dealPref === "special") {
+      weight += rc.skillCategory === "special" ? 8.0 : 0.2;
+    } else if (rc.skillCategory === "physical") {
       if (profile.prefersPhysical) weight += 4.0;
       else if (profile.prefersSpecial) weight *= 0.85;
     } else if (rc.skillCategory === "special") {
@@ -186,35 +223,81 @@ function getCardSpecialtyWeight(cardInst, ally) {
       else if (profile.prefersPhysical) weight *= 0.85;
     }
   } else if (rc.cardType === "skill_heal") {
-    if (profile.prefersHeal) weight += 5.5;
-    else if (profile.prefersSpecial) weight += 2.0;
-    else if (profile.isTankRole) weight += 1.0;
+    if (dealPref === "heal") {
+      weight += 7.0;
+    } else if (dealPref === "special") {
+      weight += 1.5;
+    } else if (profile.prefersHeal) {
+      weight += 5.5;
+    } else if (profile.prefersSpecial) {
+      weight += 2.0;
+    } else if (profile.isTankRole) {
+      weight += 1.0;
+    }
   } else if (rc.cardType === "battle") {
-    for (const [statKey, val] of Object.entries(rc.plus || {})) {
+    const plus = rc.plus || {};
+    for (const [statKey, val] of Object.entries(plus)) {
       if (typeof val !== "number") continue;
       if (profile.favoredBuffStats.has(statKey)) {
         weight += statKey === profile.topStat ? 3.5 : 2.2;
       }
+      if (dealPref === "physical" && statKey === "physAtk") weight += 4.0;
+      if (dealPref === "special" && statKey === "specAtk") weight += 4.0;
+      if (dealPref === "heal" && (statKey === "specAtk" || statKey === "maxHp")) weight += 2.5;
+      if (dealPref === "battle") weight += 1.5;
     }
   }
 
   return Math.max(0.25, weight);
 }
 
-function pickWeightedCardIndex(pool, ally) {
-  if (!Array.isArray(pool) || pool.length <= 1) return 0;
-  const weights = pool.map(c => getCardSpecialtyWeight(c, ally));
-  const total = weights.reduce((sum, w) => sum + w, 0);
-  if (!Number.isFinite(total) || total <= 0) {
-    return Math.floor(Math.random() * pool.length);
-  }
-  let r = Math.random() * total;
+function takeWeightedMatch(pool, ally, predicate, dealPref = "auto") {
+  if (!Array.isArray(pool) || pool.length === 0) return null;
+  const matchedIndices = [];
   for (let i = 0; i < pool.length; i++) {
-    r -= weights[i];
-    if (r <= 0) return i;
+    const rc = resolveCard(pool[i]);
+    if (rc && predicate(rc)) matchedIndices.push(i);
   }
-  return pool.length - 1;
+  if (matchedIndices.length === 0) return null;
+  if (matchedIndices.length === 1) {
+    return pool.splice(matchedIndices[0], 1)[0];
+  }
+
+  const weights = matchedIndices.map(idx => getCardSpecialtyWeight(pool[idx], ally, dealPref));
+  const total = weights.reduce((sum, w) => sum + w, 0);
+  let pickPos = matchedIndices.length - 1;
+  if (Number.isFinite(total) && total > 0) {
+    let r = Math.random() * total;
+    for (let j = 0; j < matchedIndices.length; j++) {
+      r -= weights[j];
+      if (r <= 0) {
+        pickPos = j;
+        break;
+      }
+    }
+  } else {
+    pickPos = Math.floor(Math.random() * matchedIndices.length);
+  }
+  return pool.splice(matchedIndices[pickPos], 1)[0];
 }
+
+function pickByPredicates(freshPool, recycledPool, ally, predicates, dealPref) {
+  for (const pred of predicates) {
+    const fromFresh = takeWeightedMatch(freshPool, ally, pred, dealPref);
+    if (fromFresh) return fromFresh;
+    const fromRecycled = takeWeightedMatch(recycledPool, ally, pred, dealPref);
+    if (fromRecycled) return fromRecycled;
+  }
+  return null;
+}
+
+const isAnyAttack = rc => rc.cardType === "skill_attack";
+const isPhysicalAttack = rc => rc.cardType === "skill_attack" && rc.skillCategory === "physical";
+const isSpecialAttack = rc => rc.cardType === "skill_attack" && rc.skillCategory === "special";
+const isHealCard = rc => rc.cardType === "skill_heal";
+const isBuffCard = rc => rc.cardType === "battle";
+const isNonAttack = rc => rc.cardType !== "skill_attack";
+const isAnyCard = () => true;
 
 export function getEligibleBattleHandCards(runStateOverride = null) {
   const saveData = appState.saveData;
@@ -262,20 +345,56 @@ export function dealTurnHandsForAllies(bs, runState, prevHandsMap = null) {
     }
   }
 
-  // 直前ターン未使用カードを優先しつつ、各キャラの得意分野を重み付けして重複なし配布
   const freshPool = eligible.filter(c => !prevUsedSet.has(c.uid));
   const recycledPool = eligible.filter(c => prevUsedSet.has(c.uid));
 
-  for (let round = 0; round < drawLimit; round++) {
+  // 攻撃カードは手札5枚につき1枚ずつ割り当てる（例：5〜9枚→1枚、10〜14枚→2枚）
+  const attackQuotaPerAlly = Math.floor(drawLimit / 5);
+
+  // ステップ1：各キャラの攻撃カード枠を確保（物理/特殊希望を最優先）
+  for (let round = 0; round < attackQuotaPerAlly; round++) {
     for (let i = 0; i < aliveAllies.length; i++) {
       if (freshPool.length === 0 && recycledPool.length === 0) break;
       const ally = aliveAllies[(i + round) % aliveAllies.length];
-      const pool = freshPool.length > 0 ? freshPool : recycledPool;
-      const idx = pickWeightedCardIndex(pool, ally);
-      const [picked] = pool.splice(idx, 1);
+      const pref = getAllyDealPreference(ally.allyId);
+      const preds = pref === "physical"
+        ? [isPhysicalAttack, isAnyAttack]
+        : pref === "special"
+          ? [isSpecialAttack, isAnyAttack]
+          : [isAnyAttack];
+
+      const picked = pickByPredicates(freshPool, recycledPool, ally, preds, pref);
       if (picked) newHands[ally.allyId].push(picked.uid);
     }
     if (freshPool.length === 0 && recycledPool.length === 0) break;
+  }
+
+  // ステップ2：残りの枠は非攻撃カード（バフ・回復）から希望種別＆得意分野に沿って配布
+  // （非攻撃カードが枯渇した場合のみ手札総数維持のため攻撃カードで補充）
+  for (let round = 0; round < drawLimit; round++) {
+    let anyPicked = false;
+    for (let i = 0; i < aliveAllies.length; i++) {
+      if (freshPool.length === 0 && recycledPool.length === 0) break;
+      const ally = aliveAllies[(i + round) % aliveAllies.length];
+      if (newHands[ally.allyId].length >= drawLimit) continue;
+
+      const pref = getAllyDealPreference(ally.allyId);
+      let preds;
+      if (pref === "heal") {
+        preds = [isHealCard, isNonAttack, isAnyCard];
+      } else if (pref === "battle") {
+        preds = [isBuffCard, isNonAttack, isAnyCard];
+      } else {
+        preds = [isNonAttack, isAnyCard];
+      }
+
+      const picked = pickByPredicates(freshPool, recycledPool, ally, preds, pref);
+      if (picked) {
+        newHands[ally.allyId].push(picked.uid);
+        anyPicked = true;
+      }
+    }
+    if (!anyPicked || (freshPool.length === 0 && recycledPool.length === 0)) break;
   }
 
   bs.allyHandCardUids = newHands;
@@ -446,6 +565,7 @@ function initializeRunSession(cfg) {
   }
 
   const handDrawLimitPerAlly = getCurrentTurnHandDrawCount();
+  const atkQuota = Math.floor(handDrawLimitPerAlly / 5);
   const startFloorNote = cfg.goldFloorScaling
     ? ` ／ 上層ゴールドボーナス ×${(1 + (majorWave - 1) * 0.35).toFixed(2)}`
     : "";
@@ -486,8 +606,8 @@ function initializeRunSession(cfg) {
       allyHandCardUids: {},
       allies,
       enemies,
-      lastTurnFeed: [`⚔️ ${cfg.stageName} WAVE ${majorWave}-${minorWave} 開始！（制限${FIXED_MAX_TURNS}T / 各キャラ手札上限${handDrawLimitPerAlly}枚・得意分野出やすめ${startFloorNote}）`],
-      logs: [{ type: "flip", text: `⚔️ WAVE ${majorWave}-${minorWave} 開始！（制限${FIXED_MAX_TURNS}T / 敵${enemies.length}体 / 各キャラ手札上限${handDrawLimitPerAlly}枚・得意分野出やすめ${startFloorNote}）` }]
+      lastTurnFeed: [`⚔️ ${cfg.stageName} WAVE ${majorWave}-${minorWave} 開始！（制限${FIXED_MAX_TURNS}T / 各キャラ${handDrawLimitPerAlly}枚・攻撃枠${atkQuota}枚・希望種別優先${startFloorNote}）`],
+      logs: [{ type: "flip", text: `⚔️ WAVE ${majorWave}-${minorWave} 開始！（制限${FIXED_MAX_TURNS}T / 敵${enemies.length}体 / 各キャラ${handDrawLimitPerAlly}枚・攻撃枠${atkQuota}枚・希望種別優先${startFloorNote}）` }]
     }
   };
 
@@ -977,7 +1097,8 @@ export function executeBattleTurn() {
   } else {
     runState.lastWaveDroppedEquipments = [];
     dealTurnHandsForAllies(bs, runState, prevHands);
-    const dealMsg = `🃏 ターン${bs.turn}開始：各キャラに得意分野が出やすい新しいカードを配布！（上限${bs.handDrawLimitPerAlly}枚/人）`;
+    const atkQuota = Math.floor(bs.handDrawLimitPerAlly / 5);
+    const dealMsg = `🃏 ターン${bs.turn}開始：各キャラに${bs.handDrawLimitPerAlly}枚を配布（攻撃枠${atkQuota}枚・希望種別優先）`;
     bs.logs.push({ type: "flip", text: dealMsg });
     turnFeed.push(dealMsg);
     bs.lastTurnFeed = turnFeed.length > 0 ? turnFeed : ["行動なし"];
@@ -1041,9 +1162,10 @@ export function advanceToNextWave() {
 
   dealTurnHandsForAllies(bs, runState, prevHands);
 
+  const atkQuota = Math.floor(bs.handDrawLimitPerAlly / 5);
   const floorBonusNote = runState.goldFloorScaling
     ? ` ／ 上層ゴールドボーナス ×${(1 + (bs.majorWave - 1) * 0.35).toFixed(2)}`
     : "";
-  bs.logs.push({ type: "flip", text: `⚔️ WAVE ${bs.majorWave}-${bs.minorWave} 開始！（制限${FIXED_MAX_TURNS}T / 敵${bs.enemies.length}体 / 各キャラ手札上限${bs.handDrawLimitPerAlly}枚・得意分野出やすめ${floorBonusNote}）` });
+  bs.logs.push({ type: "flip", text: `⚔️ WAVE ${bs.majorWave}-${bs.minorWave} 開始！（制限${FIXED_MAX_TURNS}T / 敵${bs.enemies.length}体 / 各キャラ${bs.handDrawLimitPerAlly}枚・攻撃枠${atkQuota}枚・希望種別優先${floorBonusNote}）` });
   persistSaveData();
 }

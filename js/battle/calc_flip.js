@@ -1,5 +1,5 @@
 // ==========================================
-// js/battle/calc_flip.js : ステータス計算・負の乗算反転・NaN/Infinity防止・カード効果内訳＆差分返却・技ダメージ／回復計算
+// js/battle/calc_flip.js : ステータス計算・専用カード50%弱体化・負の乗算反転・NaN/Infinity防止・カード効果内訳＆差分返却・技ダメージ／回復計算
 // ==========================================
 
 import {
@@ -9,6 +9,10 @@ import { resolveCard, resolveEquipment, STAT_LABELS } from "../core/masters.js";
 
 const STAT_KEYS = ["maxHp", "physAtk", "specAtk", "physDef", "specDef", "speed"];
 const MAX_SAFE_VALUE = 1e150;
+
+// キャラ専用・装備専用カードの強化効果倍率（0.5 = 強化量を今の50%に弱体化）
+const EXCLUSIVE_CARD_TYPES = new Set(["equip", "char_exclusive"]);
+const EXCLUSIVE_CARD_POWER_MULT = 1.0;
 
 function toFiniteNumber(value, fallback = 0) {
   if (value === null || value === undefined || value === "") return fallback;
@@ -30,6 +34,26 @@ function safeMultiply(a, b) {
 
 function safeRound(value, fallback = 0) {
   return Math.round(toFiniteNumber(value, fallback));
+}
+
+function cleanDisplayNumber(value) {
+  const n = toFiniteNumber(value, 0);
+  if (Math.abs(n) < 1e12) return Number(n.toFixed(4));
+  return n;
+}
+
+// 専用カードのプラス枠の強化量を50%に抑える
+// - 正の乗算(>1): 1 + (v - 1) * 0.5 （例: ×2.0 → ×1.5, ×1.4 → ×1.2）
+// - 1超負乗算(<=-1): -(1 + (|v| - 1) * 0.5) （例: ×-3.0 → ×-2.0）
+function scaleExclusivePlusValue(value) {
+  const v = toFiniteNumber(value, 0);
+  if (v > 1) {
+    return toFiniteNumber(1 + (v - 1) * EXCLUSIVE_CARD_POWER_MULT, 1);
+  }
+  if (v < -1) {
+    return toFiniteNumber(-(1 + (Math.abs(v) - 1) * EXCLUSIVE_CARD_POWER_MULT), -1);
+  }
+  return v;
 }
 
 export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
@@ -114,6 +138,9 @@ export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
     const rc = resolveCard(saveData?.ownedCards?.find(c => c.uid === cUid));
     if (!rc) continue;
 
+    const isExclusiveCard = EXCLUSIVE_CARD_TYPES.has(rc.cardType);
+    const rawPlusText = rc.plusText || "";
+
     const summary = {
       uid: rc.uid,
       name: rc.name,
@@ -121,10 +148,11 @@ export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
       rarity: rc.rarity,
       element: rc.element,
       fusionCount: Number(rc.fusionCount || 0),
-      plusText: rc.plusText || "",
+      plusText: rawPlusText,
       minusText: rc.minusText || "なし",
       sourceKind: srcInfo.sourceKind,
-      sourceLabel: srcInfo.sourceLabel
+      sourceLabel: srcInfo.sourceLabel,
+      isNerfedExclusive: isExclusiveCard
     };
     if (srcInfo.sourceKind === "buff") {
       appliedBuffCards.push(summary);
@@ -132,11 +160,15 @@ export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
       appliedEquipCards.push(summary);
     }
 
-    // プラス効果枠：正の乗算と1超負乗算のみ（マイナス小数乗算は廃止）
+    // プラス効果枠：正の乗算と1超負乗算のみ（専用カードは強化量を50%に調整）
     for (const [k, rawV] of Object.entries(rc.plus || {})) {
       if (typeof rawV !== "number" || Number.isNaN(rawV) || !buckets[k]) continue;
-      const v = toFiniteNumber(rawV, 0);
-      const dispV = Number.isFinite(rawV) ? rawV : v;
+      const baseV = toFiniteNumber(rawV, 0);
+      const v = isExclusiveCard ? scaleExclusivePlusValue(baseV) : baseV;
+      const wasScaled = isExclusiveCard && v !== baseV;
+      const dispV = cleanDisplayNumber(v);
+      const nerfTag = wasScaled ? "(-50%)" : "";
+
       if (v > 0) {
         buckets[k].posMult = safeMultiply(buckets[k].posMult, v);
         statBreakdown[k].push({
@@ -145,7 +177,7 @@ export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
           sourceKind: srcInfo.sourceKind,
           sourceLabel: srcInfo.sourceLabel,
           kind: "plus",
-          text: `×${dispV}`
+          text: `×${dispV}${nerfTag}`
         });
       } else if (v <= -1) {
         buckets[k].plusLargeNegs.push(v);
@@ -155,12 +187,12 @@ export function computeAllyEffectiveStats(ally, tempBuffCardUids = []) {
           sourceKind: srcInfo.sourceKind,
           sourceLabel: srcInfo.sourceLabel,
           kind: "plus_neg",
-          text: `×${dispV}`
+          text: `×${dispV}${nerfTag}`
         });
       }
     }
 
-    // マイナス効果枠：割合(%)・1超負乗算・マイナス小数乗算
+    // マイナス効果枠：割合(%)・1超負乗算・マイナス小数乗算（軽減せずそのまま適用）
     const m = rc.minus;
     if (!m || !m.stat || typeof m.value !== "number" || Number.isNaN(m.value) || !buckets[m.stat]) continue;
     const mv = toFiniteNumber(m.value, 0);

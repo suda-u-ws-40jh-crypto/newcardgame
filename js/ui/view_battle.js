@@ -1,5 +1,5 @@
 // ==========================================
-// js/ui/view_battle.js : 毎ターン各キャラ別手札配布(得意分野表示)・1クリック使用/解除・技各キャラ1枚・勝利進行保証
+// js/ui/view_battle.js : 毎ターン各キャラ別手札配布(攻撃5枚に1枚・キャラ別配布希望設定・得意分野表示)・1クリック使用/解除・技各キャラ1枚・勝利進行保証
 // ==========================================
 
 import {
@@ -16,7 +16,9 @@ import { computeAllyEffectiveStats } from "../battle/calc_flip.js";
 import {
   buildTurnOrderTimeline, executeBattleTurn, advanceToNextWave,
   getBuffUidsAssignedToAlly, isFinalStageWave, dealTurnHandsForAllies,
-  ensureBattleVictoryIfEnemiesCleared, getAllySpecialtyLabel
+  ensureBattleVictoryIfEnemiesCleared, getAllySpecialtyLabel,
+  DEAL_PREFERENCE_OPTIONS, getAllyDealPreference, setAllyDealPreference,
+  getAllyDealPreferenceLabel
 } from "../battle/battle_engine.js";
 
 import {
@@ -68,6 +70,12 @@ function getSafeMaxHp(unit, fallback = 1) {
 
 function shortAllyName(name) {
   return String(name || "").split("・")[0];
+}
+
+function buildDealPrefOptionsHtml(selectedVal) {
+  return DEAL_PREFERENCE_OPTIONS.map(opt =>
+    `<option value="${opt.value}" ${opt.value === selectedVal ? "selected" : ""}>${opt.label}</option>`
+  ).join("");
 }
 
 function formatStatCellWithDelta(val, delta = 0) {
@@ -536,6 +544,7 @@ export function renderBattleScreen(callbacks = {}) {
     persistSaveData();
   }
   const handDrawLimit = Number(bs.handDrawLimitPerAlly || getCurrentTurnHandDrawCount());
+  const atkQuota = Math.floor(handDrawLimit / 5);
 
   const activeEl = document.activeElement;
   const restoreKwFocus = activeEl?.id === "btl-filter-kw"
@@ -562,6 +571,7 @@ export function renderBattleScreen(callbacks = {}) {
   if (selectedAlly) runState.selectedBattleAllyId = selectedAlly.allyId;
 
   const selectedSpecialty = selectedAlly ? getAllySpecialtyLabel(selectedAlly) : "";
+  const selectedPrefVal = selectedAlly ? getAllyDealPreference(selectedAlly.allyId) : "auto";
   const activePlan = selectedAlly ? (runState.plannedActions[selectedAlly.allyId] ||= {}) : null;
   const aliveEnemies = bs.enemies.filter(isUnitAlive);
   const aliveAllies = bs.allies.filter(isUnitAlive);
@@ -612,10 +622,14 @@ export function renderBattleScreen(callbacks = {}) {
     const p = runState.plannedActions[a.allyId] || {};
     const hasSkill = Boolean(p.skillCardUid);
     const specLabel = getAllySpecialtyLabel(a);
+    const prefLabel = getAllyDealPreferenceLabel(a.allyId);
+    const tipParts = [];
+    if (specLabel) tipParts.push(`得意：${specLabel}`);
+    tipParts.push(`配布希望：${prefLabel}`);
     return `
       <button type="button" class="btn btn-small ${isSel ? "btn-primary" : "btn-secondary"} btn-hand-ally-tab"
               data-sb-ally-id="${a.allyId}"
-              title="${specLabel ? `得意分野：${specLabel} のカードが出やすくなります` : ""}">
+              title="${tipParts.join(" ／ ")}">
         ${getElementBadgeHtml(a.element)} ${shortAllyName(a.name)}の手札 (${cardsInHand}/${handDrawLimit})${hasSkill ? " ⚔" : ""}
       </button>
     `;
@@ -646,19 +660,30 @@ export function renderBattleScreen(callbacks = {}) {
             const buffCnt = getBuffUidsAssignedToAlly(ally.allyId).length;
             const handCnt = isDead || isVictory ? 0 : getAvailableBattleHandCards(ally.allyId).length;
             const specLabel = getAllySpecialtyLabel(ally);
+            const prefVal = getAllyDealPreference(ally.allyId);
             return `
-              <button type="button" class="left-choice-btn btn-left-select-ally ${isActive ? "is-active" : ""} ${isDead ? "is-dead" : ""}"
-                      data-sb-ally-id="${ally.allyId}" ${isDead ? "disabled" : ""}>
-                <div style="display:flex; justify-content:space-between; align-items:center;">
-                  <span>${getElementBadgeHtml(ally.element)} <strong>${ally.name}</strong></span>
-                  <span class="socket-pill">手札${handCnt} / バフ${buffCnt}</span>
-                </div>
-                <div style="display:flex; justify-content:space-between; font-size:0.72rem; color:#cbd5e1; margin-top:3px;">
-                  <span>HP: ${formatCompactNumber(getSafeCurrentHp(ally))}/${formatCompactNumber(getSafeMaxHp(ally))}</span>
-                  <span>${sk ? `技:${sk.name}` : p.fallbackAction === "guard" ? "防御" : "基本攻撃"}</span>
-                </div>
-                ${specLabel ? `<div style="font-size:0.66rem; color:#93c5fd; margin-top:2px;">★ 得意：${specLabel}</div>` : ""}
-              </button>
+              <div style="display:flex; flex-direction:column; gap:3px; margin-bottom:6px;">
+                <button type="button" class="left-choice-btn btn-left-select-ally ${isActive ? "is-active" : ""} ${isDead ? "is-dead" : ""}"
+                        data-sb-ally-id="${ally.allyId}" ${isDead ? "disabled" : ""} style="margin-bottom:0;">
+                  <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <span>${getElementBadgeHtml(ally.element)} <strong>${ally.name}</strong></span>
+                    <span class="socket-pill">手札${handCnt} / バフ${buffCnt}</span>
+                  </div>
+                  <div style="display:flex; justify-content:space-between; font-size:0.72rem; color:#cbd5e1; margin-top:3px;">
+                    <span>HP: ${formatCompactNumber(getSafeCurrentHp(ally))}/${formatCompactNumber(getSafeMaxHp(ally))}</span>
+                    <span>${sk ? `技:${sk.name}` : p.fallbackAction === "guard" ? "防御" : "基本攻撃"}</span>
+                  </div>
+                  ${specLabel ? `<div style="font-size:0.66rem; color:#93c5fd; margin-top:2px;">★ 得意：${specLabel}</div>` : ""}
+                </button>
+                <label style="display:flex; align-items:center; gap:5px; font-size:0.67rem; color:#cbd5e1; padding:0 4px;"
+                       title="次ターン以降のカード配布で優先する種別を選べます（攻撃カードは5枚につき1枚）">
+                  <span style="white-space:nowrap;">🃏 配布希望:</span>
+                  <select class="sel-ally-deal-pref" data-pref-ally-id="${ally.allyId}"
+                          style="flex:1; min-width:0; padding:2px 4px; font-size:0.67rem; background:#020617; color:#fde047; border:1px solid #475569; border-radius:4px;">
+                    ${buildDealPrefOptionsHtml(prefVal)}
+                  </select>
+                </label>
+              </div>
             `;
           }).join("")}
         </div>
@@ -761,7 +786,7 @@ export function renderBattleScreen(callbacks = {}) {
                 ⚔ 技カード：${totalSkillUsed} / ${aliveAllies.length} 名（各1枚）
               </span>
               <span class="socket-pill" style="background:rgba(16,185,129,0.2); color:#6ee7b7;">
-                🃏 配布：${handDrawLimit}枚/人
+                🃏 配布：${handDrawLimit}枚/人（攻撃枠${atkQuota}）
               </span>
               ${floorGoldMult ? `<span class="socket-pill" style="background:rgba(202,138,4,0.28); color:#fde047; border-color:#ca8a04;">💰 上層G ×${floorGoldMult}</span>` : ""}
               ${runState.isEndless ? `<span class="socket-pill" style="background:rgba(168,85,247,0.28); color:#e9d5ff; border-color:#a855f7;">♾️ 持帰最大4枚選択可</span>` : ""}
@@ -836,6 +861,7 @@ export function renderBattleScreen(callbacks = {}) {
               const sk = plan.skillCardUid ? resolveCard(saveData.ownedCards.find(c => c.uid === plan.skillCardUid)) : null;
               const pct = Math.max(0, Math.min(100, Math.round((curHp / Math.max(1, eff.maxHp)) * 100)));
               const specLabel = getAllySpecialtyLabel(ally);
+              const prefLabel = getAllyDealPreferenceLabel(ally.allyId);
               const buffTagHtml = myBuffUids.map(uid => {
                 const rc = resolveCard(saveData.ownedCards.find(c => c.uid === uid));
                 return rc ? `<span class="socket-pill" style="font-size:0.62rem; padding:1px 5px; border-color:#f59e0b; color:#fde047;">⚡${rc.name}</span>` : "";
@@ -846,7 +872,9 @@ export function renderBattleScreen(callbacks = {}) {
                     <span>${getElementBadgeHtml(ally.element)} <strong>${ally.name}</strong> ${getRoleBadgeHtml(ally.role)}</span>
                     ${eff.flipTriggered ? `<span class="flip-badge">⚡強化!</span>` : selectedAlly?.allyId === ally.allyId ? `<span class="socket-pill" style="background:rgba(56,189,248,0.28); color:#7dd3fc;">操作中</span>` : ""}
                   </div>
-                  ${specLabel ? `<div style="font-size:0.65rem; color:#93c5fd; margin-bottom:2px;">★ 得意：${specLabel}</div>` : ""}
+                  <div style="font-size:0.65rem; color:#93c5fd; margin-bottom:2px;">
+                    ${specLabel ? `★ 得意：${specLabel} ｜ ` : ""}<span style="color:#fde047;">配布：${prefLabel}</span>
+                  </div>
                   <div class="hp-bar-bg"><div class="hp-bar-fill ally-hp" style="width:${pct}%;"></div></div>
                   <div class="combatant-hp-text">
                     <span>HP: <strong class="hp-current-num">${formatCompactNumber(curHp)}</strong> / ${formatCompactNumber(eff.rawMaxHp)}</span>
@@ -869,12 +897,22 @@ export function renderBattleScreen(callbacks = {}) {
         <div class="battle-center-bottom-hand">
           <div class="section-header" style="margin-bottom:6px; gap:8px; flex-wrap:wrap;">
             <div>
-              <h3>🃏 【${selectedAlly ? shortAllyName(selectedAlly.name) : ""}】の今ターン手札（毎ターン更新・各キャラ${handDrawLimit}枚）</h3>
+              <h3>🃏 【${selectedAlly ? shortAllyName(selectedAlly.name) : ""}】の今ターン手札（毎ターン更新・各キャラ${handDrawLimit}枚／攻撃枠${atkQuota}枚）</h3>
               <p class="sub-text" style="margin:0;">
-                ${selectedSpecialty ? `<span style="color:#7dd3fc; font-weight:700;">★ 得意分野（${selectedSpecialty}）が出やすい</span> ／ ` : ""}カードをクリックで即使用 ／ 使用中を再クリックで解除 ／ <kbd>←</kbd><kbd>→</kbd> 移動・<kbd>Space</kbd> 使用/解除・<kbd>Enter</kbd> 詳細
+                ${selectedSpecialty ? `<span style="color:#7dd3fc; font-weight:700;">★ 得意（${selectedSpecialty}）</span> ／ ` : ""}希望種別は次ターン以降に反映 ／ クリックで即使用・再クリックで解除 ／ <kbd>←</kbd><kbd>→</kbd> 移動・<kbd>Space</kbd> 使用/解除・<kbd>Enter</kbd> 詳細
               </p>
             </div>
-            <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+            <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+              ${selectedAlly ? `
+                <label style="display:inline-flex; align-items:center; gap:4px; font-size:0.74rem; color:#fde047; background:rgba(15,23,42,0.85); padding:3px 6px; border:1px solid rgba(250,204,21,0.4); border-radius:6px;"
+                       title="次ターン以降に${shortAllyName(selectedAlly.name)}へ配られるカードの希望種別（攻撃カードは5枚につき1枚）">
+                  <span>配布希望:</span>
+                  <select class="sel-ally-deal-pref" data-pref-ally-id="${selectedAlly.allyId}"
+                          style="padding:2px 5px; font-size:0.72rem; background:#020617; color:#fde047; border:1px solid #475569; border-radius:4px;">
+                    ${buildDealPrefOptionsHtml(selectedPrefVal)}
+                  </select>
+                </label>
+              ` : ""}
               ${allyHandTabsHtml}
             </div>
           </div>
@@ -986,6 +1024,16 @@ export function renderBattleScreen(callbacks = {}) {
       input.setSelectionRange(restoreKwFocus.start ?? input.value.length, restoreKwFocus.end ?? input.value.length);
     }
   }
+
+  dynamicRoot.querySelectorAll(".sel-ally-deal-pref").forEach(sel => {
+    sel.addEventListener("click", e => e.stopPropagation());
+    sel.addEventListener("change", e => {
+      const allyId = sel.dataset.prefAllyId;
+      if (!allyId) return;
+      setAllyDealPreference(allyId, e.target.value);
+      renderBattleScreen();
+    });
+  });
 
   dynamicRoot.querySelector("#btn-battle-suspend")?.addEventListener("click", () => {
     isAnimatingTurn = false;
